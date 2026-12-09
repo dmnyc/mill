@@ -1,7 +1,7 @@
 import { Coins, KeyRound, RefreshCw, Settings, Shield } from 'lucide-react';
 import { useState } from 'react';
 import type { EngineStatusSnapshot } from '../../engine/protocol';
-import { formatScruple } from '../../lib/amount';
+import { formatScruple, XSL_GLYPH, XSL_TICKER } from '../../lib/amount';
 import { HiddenValue } from '../components/HiddenValue';
 import { useToast } from '../components/Toast';
 import { Button, Card, InlineCopyText, LoadingPill, TelemetryNumber } from '../components/ui';
@@ -26,14 +26,24 @@ export function CoinsTab({ status, onStatusChange, onOpenSettings }: CoinsTabPro
   const utxos = activeWalletSync?.utxos ?? [];
   const isSyncing = rescanning || Boolean(activeWalletSync?.syncing);
 
-  const spendable = formatScruple(activeWallet?.balanceGrains ?? '0', {
-    unit: metadata.unit,
-    minDecimals: metadata.unit === 'xsl' ? 2 : 0,
+  const spendableGrains = activeWallet?.balanceGrains ?? '0';
+  const immatureGrains = activeWallet?.immatureBalanceGrains ?? '0';
+  const unit = metadata.unit;
+
+  const spendableFormatted = formatScruple(spendableGrains, {
+    unit,
+    showSymbol: false,
+    minDecimals: unit === 'xsl' ? 2 : 0,
   });
-  const immature = formatScruple(activeWallet?.immatureBalanceGrains ?? '0', {
-    unit: metadata.unit,
-    minDecimals: metadata.unit === 'xsl' ? 2 : 0,
+  const immatureFormatted = formatScruple(immatureGrains, {
+    unit,
+    showSymbol: false,
+    minDecimals: unit === 'xsl' ? 2 : 0,
   });
+  const spendableUnit =
+    unit === 'xsl' ? XSL_TICKER : BigInt(spendableGrains) === 1n ? 'grain' : 'grains';
+  const immatureUnit =
+    unit === 'xsl' ? XSL_TICKER : BigInt(immatureGrains) === 1n ? 'grain' : 'grains';
 
   async function handleRescan() {
     if (!activeWallet) return;
@@ -63,59 +73,74 @@ export function CoinsTab({ status, onStatusChange, onOpenSettings }: CoinsTabPro
     <div className="space-y-3">
       <Card className="space-y-3">
         <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <Coins className="h-4 w-4" style={{ color: 'var(--accent)' }} />
-            <h2 className="text-xs font-semibold" style={{ color: 'var(--text-strong)' }}>
-              UTXO Coin Control
-            </h2>
+          <div className="flex min-w-0 items-center gap-2">
+            <Coins className="h-4 w-4 shrink-0" style={{ color: 'var(--accent)' }} />
+            <div className="min-w-0">
+              <h2
+                className="truncate text-xs font-semibold leading-tight"
+                style={{ color: 'var(--text-strong)' }}
+              >
+                UTXO Coin Control
+              </h2>
+              <p
+                className="mt-0.5 font-mono text-[10px] leading-none whitespace-nowrap"
+                style={{ color: 'var(--text-subtle)' }}
+              >
+                {utxos.length} {utxos.length === 1 ? 'output' : 'outputs'}
+              </p>
+            </div>
           </div>
-          <div className="flex items-center gap-1.5">
-            <span className="font-mono text-[10px]" style={{ color: 'var(--text-subtle)' }}>
-              {utxos.length} {utxos.length === 1 ? 'output' : 'outputs'}
-            </span>
-            <Button
-              variant="secondary"
-              size="sm"
-              loading={isSyncing}
-              onClick={() => void handleRescan()}
-            >
-              <RefreshCw className={`h-3 w-3 ${isSyncing ? 'animate-spin' : ''}`} />
-              <span>Rescan</span>
-            </Button>
-          </div>
+          <Button
+            variant="secondary"
+            size="sm"
+            className="shrink-0"
+            loading={isSyncing}
+            onClick={() => void handleRescan()}
+          >
+            <RefreshCw className={`h-3 w-3 ${isSyncing ? 'animate-spin' : ''}`} />
+            <span>Rescan</span>
+          </Button>
         </div>
 
-        <div className="grid grid-cols-2 gap-2">
-          <div
-            className="rounded-xl border p-2.5"
-            style={{
-              backgroundColor: 'var(--surface-soft)',
-              borderColor: 'var(--border-default)',
-            }}
-          >
-            <p className="text-[10px] uppercase tracking-wider" style={{ color: 'var(--text-subtle)' }}>
+        <div
+          className="divide-y rounded-xl border"
+          style={{
+            backgroundColor: 'var(--surface-soft)',
+            borderColor: 'var(--border-default)',
+          }}
+        >
+          <div className="px-3 py-2.5">
+            <p
+              className="text-[10px] font-semibold uppercase tracking-[0.08em]"
+              style={{ color: 'var(--text-subtle)' }}
+            >
               Spendable
             </p>
-            <div className="mt-1">
-              <HiddenValue hidden={metadata.hideBalances} size="sm" grains={3}>
-                <TelemetryNumber size="sm" value={spendable} />
+            <div className="mt-1 overflow-x-auto">
+              <HiddenValue hidden={metadata.hideBalances} size="sm" grains={4}>
+                <TelemetryNumber
+                  size="md"
+                  value={unit === 'xsl' ? `${XSL_GLYPH} ${spendableFormatted}` : spendableFormatted}
+                  unit={spendableUnit}
+                />
               </HiddenValue>
             </div>
           </div>
 
-          <div
-            className="rounded-xl border p-2.5"
-            style={{
-              backgroundColor: 'var(--surface-soft)',
-              borderColor: 'var(--border-default)',
-            }}
-          >
-            <p className="text-[10px] uppercase tracking-wider" style={{ color: 'var(--text-subtle)' }}>
+          <div className="px-3 py-2.5" style={{ borderColor: 'var(--border-default)' }}>
+            <p
+              className="text-[10px] font-semibold uppercase tracking-[0.08em]"
+              style={{ color: 'var(--text-subtle)' }}
+            >
               Immature Coinbase
             </p>
-            <div className="mt-1">
+            <div className="mt-1 overflow-x-auto">
               <HiddenValue hidden={metadata.hideBalances} size="sm" grains={3}>
-                <TelemetryNumber size="sm" value={immature} />
+                <TelemetryNumber
+                  size="md"
+                  value={unit === 'xsl' ? `${XSL_GLYPH} ${immatureFormatted}` : immatureFormatted}
+                  unit={immatureUnit}
+                />
               </HiddenValue>
             </div>
           </div>
@@ -123,7 +148,7 @@ export function CoinsTab({ status, onStatusChange, onOpenSettings }: CoinsTabPro
 
         {activeWalletSync?.discoveredAddresses ? (
           <div
-            className="flex items-center justify-between text-[10px] font-mono"
+            className="flex items-center justify-between gap-2 text-[10px] font-mono whitespace-nowrap"
             style={{ color: 'var(--text-subtle)' }}
           >
             <span>{activeWalletSync.discoveredAddresses} HD addresses tracked</span>
