@@ -11,6 +11,7 @@ import {
   Edit3,
   ExternalLink,
   Eye,
+  EyeOff,
   FileDown,
   Globe,
   HelpCircle,
@@ -33,8 +34,9 @@ import {
   Zap,
 } from 'lucide-react';
 import { QRCodeSVG } from 'qrcode.react';
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import type {
+  EngineResponseMap,
   EngineStatusSnapshot,
   IdentityPermissionsSnapshot,
   NostrProfileMetadata,
@@ -58,6 +60,7 @@ import {
   IconButton,
   Input,
   Modal,
+  Spinner,
   Textarea,
 } from '../components/ui';
 import { walletClient } from '../wallet-client';
@@ -71,12 +74,17 @@ interface ScannedQrRecord {
 }
 
 export type NostrTabSubview = 'main' | 'security';
+export type NostrKeyPreviewResult = EngineResponseMap['NOSTR_PREVIEW_KEY'];
 
 export interface NostrTabProps {
   status: EngineStatusSnapshot;
   onStatusChange: (next: EngineStatusSnapshot) => void;
   /** Optional initial state for the Add/Import Nostr Key modal (used by the Design Board). */
   initialImportOpen?: boolean;
+  /** Optional prefilled key for the Design Board Import preview. */
+  initialImportSecret?: string;
+  /** Optional preloaded kind:0 preview for the Design Board Import artboard. */
+  initialImportPreview?: NostrKeyPreviewResult;
   /** Optional initial subview ('main' or 'security') for the Design Board. */
   initialSubview?: NostrTabSubview;
   /** Optional initial state for the Kind 0 profile editor modal (used by the Design Board). */
@@ -94,13 +102,30 @@ function shortenKey(key: string, lead = 12, tail = 8): string {
   return `${key.slice(0, lead)}\u2026${key.slice(-tail)}`;
 }
 
+function stripNostrUriPrefix(raw: string): string {
+  return raw.trim().replace(/^nostr:/i, '');
+}
+
 function detectNostrSecretFormat(raw: string): 'nsec' | 'ncryptsec' | 'hex' | null {
-  const trimmed = raw.trim().toLowerCase();
+  const trimmed = stripNostrUriPrefix(raw).toLowerCase();
   if (!trimmed) return null;
   if (trimmed.startsWith('nsec1')) return 'nsec';
   if (trimmed.startsWith('ncryptsec1')) return 'ncryptsec';
   if (/^[0-9a-f]{64}$/.test(trimmed)) return 'hex';
   return null;
+}
+
+function isCompletePlaintextNostrSecret(raw: string): boolean {
+  const trimmed = stripNostrUriPrefix(raw);
+  return (
+    /^nsec1[qpzry9x8gf2tvdw0s3jn54khce6mua7l]{58}$/i.test(trimmed) ||
+    /^[0-9a-f]{64}$/i.test(trimmed)
+  );
+}
+
+function isCompleteNip49Secret(raw: string): boolean {
+  const trimmed = stripNostrUriPrefix(raw);
+  return /^ncryptsec1[qpzry9x8gf2tvdw0s3jn54khce6mua7l]{140,}$/i.test(trimmed);
 }
 
 function formatWebsiteHost(url: string): string {
@@ -403,6 +428,8 @@ export function NostrTab({
   status,
   onStatusChange,
   initialImportOpen = false,
+  initialImportSecret = '',
+  initialImportPreview,
   initialSubview = 'main',
   initialEditProfileOpen = false,
 }: NostrTabProps) {
@@ -422,9 +449,21 @@ export function NostrTab({
   );
   const [createName, setCreateName] = useState('');
   const [importName, setImportName] = useState('');
-  const [importSecret, setImportSecret] = useState('');
+  const [importSecret, setImportSecret] = useState(initialImportSecret);
+  const [showImportSecret, setShowImportSecret] = useState(false);
   const [importNip49Pass, setImportNip49Pass] = useState('');
   const [importError, setImportError] = useState<string | null>(null);
+  const [importPreviewState, setImportPreviewState] = useState<
+    'idle' | 'loading' | 'ready' | 'error'
+  >(initialImportPreview ? 'ready' : 'idle');
+  const [importPreview, setImportPreview] = useState<NostrKeyPreviewResult | null>(
+    initialImportPreview ?? null,
+  );
+  const [importPreviewError, setImportPreviewError] = useState<string | null>(null);
+  const [previewedKeySig, setPreviewedKeySig] = useState<string | null>(
+    initialImportPreview && initialImportSecret ? stripNostrUriPrefix(initialImportSecret) : null,
+  );
+  const previewReqIdRef = useRef(0);
 
   // Kind 0 Profile editor modal
   const [editProfileOpen, setEditProfileOpen] = useState(initialEditProfileOpen);
@@ -572,9 +611,77 @@ export function NostrTab({
     return () => window.removeEventListener('focus', onFocus);
   }, [consumeNostrQr]);
 
+  const resetImportPreview = useCallback(() => {
+    previewReqIdRef.current += 1;
+    setImportPreviewState('idle');
+    setImportPreview(null);
+    setImportPreviewError(null);
+    setPreviewedKeySig(null);
+  }, []);
+
+  const runImportKeyPreview = useCallback(async (secret: string, nip49Password?: string) => {
+    const cleaned = stripNostrUriPrefix(secret);
+    const sig = nip49Password ? `${cleaned}::${nip49Password}` : cleaned;
+    const reqId = ++previewReqIdRef.current;
+    setImportPreviewState('loading');
+    setImportPreviewError(null);
+    setImportError(null);
+    try {
+      const res = await walletClient.previewNostrKey({
+        secret: cleaned,
+        nip49Password,
+      });
+      if (reqId !== previewReqIdRef.current) return;
+      setImportPreview(res);
+      setImportPreviewState('ready');
+      setPreviewedKeySig(sig);
+    } catch (err) {
+      if (reqId !== previewReqIdRef.current) return;
+      setImportPreview(null);
+      setImportPreviewState('error');
+      setImportPreviewError(err instanceof Error ? err.message : 'Unable to decode Nostr key');
+      setPreviewedKeySig(null);
+    }
+  }, []);
+
+  // Automatically read kind:0 & NIP-65 relays as soon as a complete nsec1 or 64-hex key is pasted.
+  useEffect(() => {
+    if (!addOpen || addMode !== 'import') return;
+    const cleaned = stripNostrUriPrefix(importSecret);
+    if (!cleaned) {
+      resetImportPreview();
+      return;
+    }
+    if (cleaned === previewedKeySig && importPreviewState === 'ready') {
+      return;
+    }
+    if (!isCompletePlaintextNostrSecret(cleaned)) {
+      if (importPreviewState !== 'idle' && !isCompleteNip49Secret(cleaned)) {
+        resetImportPreview();
+      }
+      return;
+    }
+    const timer = setTimeout(() => {
+      void runImportKeyPreview(cleaned);
+    }, 80);
+    return () => clearTimeout(timer);
+  }, [
+    addOpen,
+    addMode,
+    importSecret,
+    previewedKeySig,
+    importPreviewState,
+    resetImportPreview,
+    runImportKeyPreview,
+  ]);
+
   function openAddModal(mode: 'create' | 'import') {
     setAddMode(mode);
     setImportError(null);
+    setShowImportSecret(false);
+    if (mode === 'import' && !importSecret.trim()) {
+      resetImportPreview();
+    }
     setAddOpen(true);
   }
 
@@ -597,28 +704,45 @@ export function NostrTab({
 
   async function handleImportIdentity(e: FormEvent) {
     e.preventDefault();
-    const trimmed = importSecret.trim();
-    if (!trimmed) {
+    const cleaned = stripNostrUriPrefix(importSecret);
+    if (!cleaned) {
       setImportError('Paste an nsec1\u2026, ncryptsec1\u2026, or 64-character hex private key.');
       return;
     }
-    const needsPass = trimmed.toLowerCase().startsWith('ncryptsec1');
+    const needsPass = cleaned.toLowerCase().startsWith('ncryptsec1');
     if (needsPass && !importNip49Pass) {
       setImportError('Enter the NIP-49 passphrase to decrypt this ncryptsec1 key.');
       return;
     }
+    const currentSig = needsPass ? `${cleaned}::${importNip49Pass}` : cleaned;
+    const hasMatchingPreview =
+      importPreviewState === 'ready' && importPreview && previewedKeySig === currentSig;
+    if (hasMatchingPreview && importPreview.alreadyImported) {
+      setImportError('This Nostr identity is already in your vault.');
+      return;
+    }
+
     setBusy(true);
     setImportError(null);
     try {
       const res = await walletClient.importNostrIdentity({
         name: importName.trim() || undefined,
-        secret: trimmed,
+        secret: cleaned,
         nip49Password: needsPass ? importNip49Pass : undefined,
+        ...(hasMatchingPreview
+          ? {
+              skipProfileFetch: true,
+              prefetchedProfile: importPreview.profile ?? undefined,
+              prefetchedRelays: importPreview.relays ?? undefined,
+            }
+          : {}),
       });
       onStatusChange(res.status);
       setImportName('');
       setImportSecret('');
       setImportNip49Pass('');
+      setShowImportSecret(false);
+      resetImportPreview();
       setAddOpen(false);
       setSubview('main');
       if (res.profileFound && res.relaysFound) {
@@ -2724,25 +2848,7 @@ export function NostrTab({
               </div>
             </form>
           ) : (
-            <form onSubmit={(e) => void handleImportIdentity(e)} className="space-y-4">
-              <Field
-                label="Local Label"
-                htmlFor="mill-nostr-import-name"
-                trailing={
-                  <span className="text-[11px]" style={{ color: 'var(--text-subtle)' }}>
-                    Auto-filled
-                  </span>
-                }
-                hint="Leave blank to use your published kind:0 profile name automatically."
-              >
-                <Input
-                  id="mill-nostr-import-name"
-                  value={importName}
-                  onChange={(e) => setImportName(e.target.value)}
-                  placeholder="Auto-populated from kind:0 relays"
-                />
-              </Field>
-
+            <form onSubmit={(e) => void handleImportIdentity(e)} className="space-y-3.5">
               <Field
                 label="Private Key"
                 htmlFor="mill-nostr-import-secret"
@@ -2762,7 +2868,7 @@ export function NostrTab({
                   </button>
                 }
                 hint={
-                  <span className="inline-flex flex-wrap items-center gap-1.5 pt-0.5">
+                  <span className="inline-flex flex-wrap items-center gap-1.5">
                     <span>Supports</span>
                     {(
                       [
@@ -2789,37 +2895,265 @@ export function NostrTab({
                   </span>
                 }
               >
-                <Textarea
-                  id="mill-nostr-import-secret"
-                  rows={3}
-                  value={importSecret}
-                  onChange={(e) => {
-                    setImportSecret(e.target.value);
-                    if (importError) setImportError(null);
-                  }}
-                  placeholder="Paste nsec1\u2026, ncryptsec1\u2026, or 64-char hex"
-                  className="font-mono text-xs break-all"
-                  hasError={Boolean(importError)}
-                  autoComplete="off"
-                  autoCorrect="off"
-                  autoCapitalize="off"
-                  spellCheck={false}
-                  autoFocus
-                />
+                <div className="relative">
+                  <Input
+                    id="mill-nostr-import-secret"
+                    type={showImportSecret ? 'text' : 'password'}
+                    value={importSecret}
+                    onChange={(e) => {
+                      setImportSecret(e.target.value);
+                      if (importError) setImportError(null);
+                    }}
+                    placeholder="Paste nsec1\u2026, ncryptsec1\u2026, or 64-hex"
+                    className="h-9 pr-9 font-mono text-xs"
+                    hasError={Boolean(importError || importPreviewState === 'error')}
+                    autoComplete="off"
+                    autoCorrect="off"
+                    autoCapitalize="off"
+                    spellCheck={false}
+                    autoFocus
+                  />
+                  <button
+                    type="button"
+                    aria-label={showImportSecret ? 'Hide private key' : 'Show private key'}
+                    title={showImportSecret ? 'Hide key' : 'Show key'}
+                    onClick={() => setShowImportSecret((v) => !v)}
+                    className="absolute right-2 top-1/2 -translate-y-1/2 p-1 rounded-md cursor-pointer transition-opacity hover:opacity-80"
+                    style={{ color: 'var(--text-subtle)' }}
+                  >
+                    {showImportSecret ? (
+                      <EyeOff className="h-3.5 w-3.5" />
+                    ) : (
+                      <Eye className="h-3.5 w-3.5" />
+                    )}
+                  </button>
+                </div>
               </Field>
 
               {isImportNip49 && (
                 <Field label="NIP-49 Passphrase" htmlFor="mill-nostr-import-pass">
-                  <Input
-                    id="mill-nostr-import-pass"
-                    type="password"
-                    value={importNip49Pass}
-                    onChange={(e) => setImportNip49Pass(e.target.value)}
-                    placeholder="Enter decryption passphrase"
-                    hasError={Boolean(importError)}
-                  />
+                  <div className="flex gap-1.5">
+                    <Input
+                      id="mill-nostr-import-pass"
+                      type="password"
+                      value={importNip49Pass}
+                      onChange={(e) => {
+                        setImportNip49Pass(e.target.value);
+                        if (importError) setImportError(null);
+                      }}
+                      placeholder="Enter decryption passphrase"
+                      className="h-9 text-xs"
+                      hasError={Boolean(importError || importPreviewState === 'error')}
+                    />
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      disabled={!importNip49Pass || importPreviewState === 'loading'}
+                      onClick={() => void runImportKeyPreview(importSecret, importNip49Pass)}
+                    >
+                      Preview
+                    </Button>
+                  </div>
                 </Field>
               )}
+
+              {/* Live kind:0 Profile Preview (auto-read on key paste) */}
+              {importPreviewState === 'loading' && (
+                <div
+                  className="flex items-center gap-2.5 rounded-xl border px-3 py-2.5"
+                  style={{
+                    backgroundColor: 'var(--surface-soft)',
+                    borderColor: 'var(--border-default)',
+                  }}
+                >
+                  <Spinner size="sm" />
+                  <div className="min-w-0">
+                    <p
+                      className="text-xs font-semibold leading-snug"
+                      style={{ color: 'var(--text-strong)' }}
+                    >
+                      Reading kind:0 profile from relays&hellip;
+                    </p>
+                    <p className="text-[10px]" style={{ color: 'var(--text-subtle)' }}>
+                      Checking profile metadata and NIP-65 relay list
+                    </p>
+                  </div>
+                </div>
+              )}
+
+              {importPreviewState === 'error' && importPreviewError && (
+                <div
+                  className="rounded-xl border px-3 py-2 text-[11px] leading-relaxed"
+                  style={{
+                    backgroundColor: 'var(--danger-soft)',
+                    borderColor: 'var(--danger-border)',
+                    color: 'var(--danger-text)',
+                  }}
+                >
+                  {importPreviewError}
+                </div>
+              )}
+
+              {importPreviewState === 'ready' && importPreview && (
+                <div
+                  className="rounded-xl border p-3 space-y-2"
+                  style={{
+                    backgroundColor: importPreview.alreadyImported
+                      ? 'var(--warning-soft)'
+                      : 'var(--surface-soft)',
+                    borderColor: importPreview.alreadyImported
+                      ? 'var(--warning-border)'
+                      : 'var(--accent-border)',
+                  }}
+                >
+                  {(() => {
+                    const p = importPreview.profile;
+                    const title = p?.displayName || p?.name || 'No kind:0 profile found yet';
+                    const handle =
+                      p?.name && p.name !== title ? `@${p.name}` : null;
+                    const subline = [handle, p?.nip05].filter(Boolean).join(' \u00b7 ');
+                    const relayCount = importPreview.relays
+                      ? Object.keys(importPreview.relays).length
+                      : 0;
+                    return (
+                      <>
+                        <div className="flex items-start gap-2.5">
+                          <IdentityAvatar
+                            picture={p?.picture}
+                            label={p?.displayName || p?.name || importPreview.npub.slice(4, 6)}
+                            size="md"
+                          />
+                          <div className="min-w-0 flex-1 space-y-0.5">
+                            <div className="flex items-center justify-between gap-1.5">
+                              <p
+                                className="truncate text-xs font-semibold leading-snug"
+                                style={{ color: 'var(--text-strong)' }}
+                              >
+                                {title}
+                              </p>
+                              <span
+                                className="shrink-0 rounded-md border px-1.5 py-0.5 font-mono text-[9px] font-semibold uppercase leading-none"
+                                style={{
+                                  backgroundColor: importPreview.alreadyImported
+                                    ? 'var(--surface-card)'
+                                    : p
+                                      ? 'var(--accent-soft)'
+                                      : 'var(--surface-card)',
+                                  borderColor: importPreview.alreadyImported
+                                    ? 'var(--warning-border)'
+                                    : p
+                                      ? 'var(--accent-border)'
+                                      : 'var(--border-default)',
+                                  color: importPreview.alreadyImported
+                                    ? 'var(--warning-text)'
+                                    : p
+                                      ? 'var(--accent-strong)'
+                                      : 'var(--text-subtle)',
+                                }}
+                              >
+                                {importPreview.alreadyImported
+                                  ? 'In vault'
+                                  : p
+                                    ? 'kind:0'
+                                    : 'Valid key'}
+                              </span>
+                            </div>
+                            {subline ? (
+                              <p
+                                className="truncate font-mono text-[10px]"
+                                style={{ color: 'var(--text-subtle)' }}
+                              >
+                                {subline}
+                              </p>
+                            ) : null}
+                            <p
+                              className="truncate font-mono text-[10px]"
+                              style={{ color: 'var(--text-subtle)' }}
+                            >
+                              {shortenKey(importPreview.npub, 12, 8)}
+                            </p>
+                          </div>
+                        </div>
+
+                        {p?.about ? (
+                          <p
+                            className="text-[11px] leading-relaxed line-clamp-2 text-pretty"
+                            style={{ color: 'var(--text-secondary)' }}
+                          >
+                            {p.about}
+                          </p>
+                        ) : !p ? (
+                          <p
+                            className="text-[10.5px] leading-relaxed text-pretty"
+                            style={{ color: 'var(--text-subtle)' }}
+                          >
+                            No published profile found on indexers yet. You can edit and publish
+                            your <code className="font-mono">kind:0</code> right after importing.
+                          </p>
+                        ) : null}
+
+                        <div
+                          className="flex flex-wrap items-center justify-between gap-1.5 pt-1 border-t"
+                          style={{ borderColor: 'var(--border-default)' }}
+                        >
+                          <span
+                            className="inline-flex items-center gap-1 font-mono text-[10px]"
+                            style={{ color: 'var(--text-subtle)' }}
+                          >
+                            <Globe className="h-3 w-3 shrink-0" />
+                            <span>
+                              {relayCount > 0
+                                ? `${relayCount} NIP-65 ${relayCount === 1 ? 'relay' : 'relays'} found`
+                                : '3 Sidecar starter relays'}
+                            </span>
+                          </span>
+                          {importPreview.alreadyImported ? (
+                            <span
+                              className="text-[10px] font-semibold"
+                              style={{ color: 'var(--warning-text)' }}
+                            >
+                              Already imported
+                            </span>
+                          ) : p?.lud16 ? (
+                            <span
+                              className="inline-flex items-center gap-1 truncate max-w-[140px] font-mono text-[10px]"
+                              style={{ color: 'var(--text-subtle)' }}
+                            >
+                              <Zap
+                                className="h-2.5 w-2.5 shrink-0"
+                                style={{ color: 'var(--accent-strong)' }}
+                              />
+                              <span className="truncate">{p.lud16}</span>
+                            </span>
+                          ) : null}
+                        </div>
+                      </>
+                    );
+                  })()}
+                </div>
+              )}
+
+              <Field
+                label="Local Label"
+                htmlFor="mill-nostr-import-name"
+                trailing={
+                  <span className="text-[11px]" style={{ color: 'var(--text-subtle)' }}>
+                    Optional
+                  </span>
+                }
+              >
+                <Input
+                  id="mill-nostr-import-name"
+                  value={importName}
+                  onChange={(e) => setImportName(e.target.value)}
+                  className="h-9 text-xs"
+                  placeholder={
+                    importPreview?.profile?.displayName || importPreview?.profile?.name
+                      ? `${importPreview.profile.displayName || importPreview.profile.name} (from kind:0)`
+                      : 'Auto-filled from kind:0 profile'
+                  }
+                />
+              </Field>
 
               {importError && <ErrorText>{importError}</ErrorText>}
 
@@ -2827,8 +3161,16 @@ export function NostrTab({
                 <Button variant="secondary" fullWidth onClick={() => setAddOpen(false)}>
                   Cancel
                 </Button>
-                <Button type="submit" variant="primary" fullWidth loading={busy}>
-                  {busy ? 'Importing & Syncing\u2026' : 'Import & Sync'}
+                <Button
+                  type="submit"
+                  variant="primary"
+                  fullWidth
+                  loading={busy}
+                  disabled={
+                    Boolean(importPreview?.alreadyImported) || importPreviewState === 'error'
+                  }
+                >
+                  {busy ? 'Importing\u2026' : 'Import Identity'}
                 </Button>
               </div>
             </form>

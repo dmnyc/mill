@@ -28,6 +28,7 @@ interface PendingRequest {
 const LONG_TIMEOUT_TYPES = new Set<EngineRequest['type']>([
   'WALLET_SYNC',
   'TX_SEND',
+  'NOSTR_PREVIEW_KEY',
   'NOSTR_IMPORT',
   'NOSTR_FETCH_PROFILE',
   'NOSTR_UPDATE_PROFILE',
@@ -262,7 +263,18 @@ class ExtensionWalletClient {
     return this.request({ type: 'NOSTR_CREATE', payload: { name } });
   }
 
-  importNostrIdentity(payload: { name?: string; secret: string; nip49Password?: string }) {
+  previewNostrKey(payload: { secret: string; nip49Password?: string }) {
+    return this.request({ type: 'NOSTR_PREVIEW_KEY', payload });
+  }
+
+  importNostrIdentity(payload: {
+    name?: string;
+    secret: string;
+    nip49Password?: string;
+    skipProfileFetch?: boolean;
+    prefetchedProfile?: NostrProfileMetadata;
+    prefetchedRelays?: NostrRelayMap;
+  }) {
     return this.request({ type: 'NOSTR_IMPORT', payload });
   }
 
@@ -804,6 +816,28 @@ const previewFallbackClient = (() => {
       case 'NOSTR_UPDATE_RELAYS':
       case 'NOSTR_DELETE':
         return structuredClone(snapshot) as EngineResponseMap[R['type']];
+      case 'NOSTR_PREVIEW_KEY': {
+        const res: EngineResponseMap['NOSTR_PREVIEW_KEY'] = {
+          pubkey: 'e469138e6d53c59573b3a6f7f1614c98e2524c2838c569dc41c1343e1b448b84',
+          npub: 'npub1u3538rnda4ze2uanytmhzr2vnr39ynpg8rzkn8zpc26rux6y3wzq36x6e0',
+          alreadyImported: false,
+          profile: {
+            displayName: 'Alice Miller',
+            name: 'alice',
+            nip05: 'alice@scruple.money',
+            about: 'Building self-custodial post-quantum wallets and local-first Nostr tools.',
+            lud16: 'alice@getalby.com',
+            website: 'https://scruple.money',
+          },
+          relays: {
+            'wss://relay.btcforplebs.com': { read: true, write: true },
+            'wss://nostr.data.haus': { read: true, write: true },
+            'wss://nostr.bitcoiner.social': { read: true, write: true },
+          },
+          respondedRelays: ['wss://purplepag.es', 'wss://relay.nostr.band'],
+        };
+        return res as unknown as EngineResponseMap[R['type']];
+      }
       case 'NOSTR_FETCH_PROFILE': {
         const res: EngineResponseMap['NOSTR_FETCH_PROFILE'] = {
           status: structuredClone(snapshot),

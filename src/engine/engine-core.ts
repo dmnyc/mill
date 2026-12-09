@@ -31,6 +31,8 @@ import {
   type DerivedAddressRecord,
   type NodeProfile,
   type NostrIdentitySecretRecord,
+  type NostrProfileMetadata,
+  type NostrRelayMap,
   type PublicMetadata,
   type ScrupleNetwork,
   type VaultPayloadV2,
@@ -1804,6 +1806,54 @@ export class MillEngine {
         } as EngineResponseMap[R['type']];
       }
 
+      case 'NOSTR_PREVIEW_KEY': {
+        if (this.getVaultState() !== 'unlocked' || !this.unlockedPayload) {
+          throw new Error('Vault must be unlocked to preview a Nostr key');
+        }
+        await this.touchActivity();
+        const rawSecret = request.payload.secret.trim();
+        let privkeyHex: string;
+        if (rawSecret.toLowerCase().startsWith('ncryptsec1')) {
+          if (!request.payload.nip49Password) {
+            throw new Error('Passphrase is required to decrypt a NIP-49 ncryptsec1 key');
+          }
+          const decrypted = await nip49DecryptOffThread(rawSecret, request.payload.nip49Password);
+          privkeyHex = decrypted.privkeyHex;
+        } else {
+          privkeyHex = decodeNostrSecret(rawSecret).privkeyHex;
+        }
+        const pubkey = getPublicKeyHex(privkeyHex).toLowerCase();
+        const npub = encodeNpub(pubkey);
+        const alreadyImported = this.unlockedPayload.nostrIdentities.some(
+          (n) => n.pubkey.toLowerCase() === pubkey,
+        );
+
+        let profile: NostrProfileMetadata | null = null;
+        let relays: NostrRelayMap | null = null;
+        let respondedRelays: string[] = [];
+        try {
+          const discovered = await this.nostrRelayClient.fetchProfileAndRelays(pubkey);
+          respondedRelays = discovered.respondedRelays;
+          if (discovered.profile) {
+            profile = normalizeNostrProfile(discovered.profile) ?? null;
+          }
+          if (discovered.relays && Object.keys(discovered.relays).length > 0) {
+            relays = normalizeNostrRelays(discovered.relays);
+          }
+        } catch {
+          // Relay lookup is best-effort; still return derived npub so the user can import offline.
+        }
+
+        return {
+          pubkey,
+          npub,
+          alreadyImported,
+          profile,
+          relays,
+          respondedRelays,
+        } as EngineResponseMap[R['type']];
+      }
+
       case 'NOSTR_IMPORT': {
         if (this.getVaultState() !== 'unlocked' || !this.unlockedPayload || !this.sessionKey) {
           throw new Error('Vault must be unlocked to import a Nostr identity');
@@ -1826,9 +1876,14 @@ export class MillEngine {
           throw new Error('This Nostr identity is already in your vault');
         }
 
-        let fetchedProfile = undefined;
-        let fetchedRelays = null;
-        if (!request.payload.skipProfileFetch) {
+        let fetchedProfile = request.payload.prefetchedProfile
+          ? normalizeNostrProfile(request.payload.prefetchedProfile)
+          : undefined;
+        let fetchedRelays =
+          request.payload.prefetchedRelays && Object.keys(request.payload.prefetchedRelays).length > 0
+            ? normalizeNostrRelays(request.payload.prefetchedRelays)
+            : null;
+        if (!request.payload.skipProfileFetch && !fetchedProfile && !fetchedRelays) {
           try {
             const discovered = await this.nostrRelayClient.fetchProfileAndRelays(pubkey);
             if (discovered.profile) {

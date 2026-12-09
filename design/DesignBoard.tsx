@@ -722,7 +722,7 @@ export function DesignBoard() {
 
           {screen === 'nostr-import' ? (
             <SidePanelFrame
-              title="03b · Import Nostr Key Modal"
+              title="03b · Import Nostr Key (Live kind:0 Preview)"
               width={width}
               activeTab="nostr"
               status={nostrEmptyStatus}
@@ -732,6 +732,27 @@ export function DesignBoard() {
                 status={nostrEmptyStatus}
                 onStatusChange={setNostrEmptyStatus}
                 initialImportOpen
+                initialImportSecret="nsec1vl029mgpspedva04g90vltkh6fvh240zqtv9k0t9af8935ke9laqsnlfe5"
+                initialImportPreview={{
+                  pubkey: 'e469138e6d53c59573b3a6f7f1614c98e2524c2838c569dc41c1343e1b448b84',
+                  npub: 'npub1u3538rnda4ze2uanytmhzr2vnr39ynpg8rzkn8zpc26rux6y3wzq36x6e0',
+                  alreadyImported: false,
+                  profile: {
+                    displayName: 'Alice Miller',
+                    name: 'alice',
+                    nip05: 'alice@scruple.money',
+                    about:
+                      'Building self-custodial post-quantum wallets and local-first Nostr tools.',
+                    lud16: 'alice@getalby.com',
+                    website: 'https://scruple.money',
+                  },
+                  relays: {
+                    'wss://relay.btcforplebs.com': { read: true, write: true },
+                    'wss://nostr.data.haus': { read: true, write: true },
+                    'wss://nostr.bitcoiner.social': { read: true, write: true },
+                  },
+                  respondedRelays: ['wss://purplepag.es', 'wss://relay.nostr.band'],
+                }}
               />
             </SidePanelFrame>
           ) : null}

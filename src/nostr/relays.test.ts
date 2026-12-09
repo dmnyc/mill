@@ -262,10 +262,29 @@ describe('MillEngine Nostr kind:0 auto-populate, editing, and NIP-65 publishing'
     expect(Object.keys(created.identity.relays)[0]).toBe(STARTER_PRIMARY_RELAY);
     expect(created.identity.relays).not.toHaveProperty('wss://nos.lol');
 
-    // 2. Imported identity auto-populates kind:0 profile, displayName label, and NIP-65 relays
+    // 1b. Previewing an nsec reads kind:0 & NIP-65 relays immediately without mutating vault
+    const previewBefore = await engine.handle({
+      type: 'NOSTR_PREVIEW_KEY',
+      payload: { secret: kp.nsec },
+    });
+    expect(previewBefore.pubkey).toBe(kp.pubkey);
+    expect(previewBefore.npub).toBe(kp.npub);
+    expect(previewBefore.alreadyImported).toBe(false);
+    expect(previewBefore.profile?.displayName).toBe('Satoshi Miller');
+    expect(previewBefore.relays).toEqual({
+      'wss://relay.btcforplebs.com': { read: true, write: true },
+      'wss://nostr.data.haus': { read: true, write: true },
+    });
+
+    // 2. Imported identity reuses prefetched kind:0 profile, displayName label, and NIP-65 relays
     const imported = await engine.handle({
       type: 'NOSTR_IMPORT',
-      payload: { secret: kp.nsec },
+      payload: {
+        secret: kp.nsec,
+        skipProfileFetch: true,
+        prefetchedProfile: previewBefore.profile ?? undefined,
+        prefetchedRelays: previewBefore.relays ?? undefined,
+      },
     });
     expect(imported.profileFound).toBe(true);
     expect(imported.relaysFound).toBe(true);
@@ -275,6 +294,13 @@ describe('MillEngine Nostr kind:0 auto-populate, editing, and NIP-65 publishing'
       'wss://relay.btcforplebs.com': { read: true, write: true },
       'wss://nostr.data.haus': { read: true, write: true },
     });
+
+    // 2b. Previewing the same key again flags alreadyImported = true
+    const previewAfter = await engine.handle({
+      type: 'NOSTR_PREVIEW_KEY',
+      payload: { secret: kp.nsec },
+    });
+    expect(previewAfter.alreadyImported).toBe(true);
 
     // 3. Updating profile signs kind:0 and broadcasts to write relays + INDEXER_RELAYS
     const updated = await engine.handle({

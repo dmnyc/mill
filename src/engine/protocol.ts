@@ -344,12 +344,21 @@ export type EngineRequest =
     }
   | { type: 'NOSTR_CREATE'; payload?: { name?: string } }
   | {
+      type: 'NOSTR_PREVIEW_KEY';
+      payload: {
+        secret: string;
+        nip49Password?: string;
+      };
+    }
+  | {
       type: 'NOSTR_IMPORT';
       payload: {
         name?: string;
         secret: string;
         nip49Password?: string;
         skipProfileFetch?: boolean;
+        prefetchedProfile?: NostrProfileMetadata;
+        prefetchedRelays?: NostrRelayMap;
       };
     }
   | { type: 'NOSTR_SELECT'; payload: { identityId: string } }
@@ -491,6 +500,14 @@ export interface EngineResponseMap {
   NOSTR_CREATE: {
     status: EngineStatusSnapshot;
     identity: NostrIdentitySummary;
+  };
+  NOSTR_PREVIEW_KEY: {
+    pubkey: string;
+    npub: string;
+    alreadyImported: boolean;
+    profile: NostrProfileMetadata | null;
+    relays: NostrRelayMap | null;
+    respondedRelays: string[];
   };
   NOSTR_IMPORT: {
     status: EngineStatusSnapshot;
