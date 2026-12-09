@@ -8,27 +8,31 @@ export interface ConnectionBarProps {
   onOpenSettings?: () => void;
 }
 
-function getNodeTone(state: NodeStatusSnapshot['state']): StatusTone {
-  switch (state) {
+function getNodeTone(node: NodeStatusSnapshot): StatusTone {
+  switch (node.state) {
     case 'connected':
       return 'success';
     case 'connecting':
       return 'warning';
     case 'error':
-      return 'danger';
+      return node.errorCode === 'UNAUTHORIZED' ? 'warning' : 'danger';
     default:
       return 'neutral';
   }
 }
 
 export function ConnectionBar({ node, miner, onOpenSettings }: ConnectionBarProps) {
-  const tone = getNodeTone(node.state);
+  const tone = getNodeTone(node);
   const statusLabel =
     node.state === 'connected' && node.blockHeight !== null
       ? `#${node.blockHeight.toLocaleString()}`
       : node.state === 'connecting'
         ? 'Syncing…'
-        : 'Offline';
+        : node.errorCode === 'UNAUTHORIZED'
+          ? 'Auth needed'
+          : node.errorCode === 'NETWORK_MISMATCH'
+            ? 'Wrong net'
+            : 'Offline';
 
   return (
     <footer

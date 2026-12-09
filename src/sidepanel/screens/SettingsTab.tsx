@@ -1,4 +1,6 @@
 import {
+  CheckCircle2,
+  FileKey2,
   KeyRound,
   Lock,
   Moon,
@@ -7,7 +9,7 @@ import {
   Sun,
   Trash2,
 } from 'lucide-react';
-import { useState } from 'react';
+import { type ChangeEvent, useEffect, useRef, useState } from 'react';
 import type {
   DisplayUnit,
   EngineStatusSnapshot,
@@ -15,9 +17,10 @@ import type {
   SettingsPatch,
   ThemeMode,
 } from '../../engine/protocol';
+import { requestHostPermissionForUrl } from '../../lib/ext';
 import { RecoveryWords } from '../components/RecoveryWords';
 import { useToast } from '../components/Toast';
-import { Button, Card, Modal, Switch } from '../components/ui';
+import { Button, Card, CopyButton, Field, Input, Modal, Switch } from '../components/ui';
 import { walletClient } from '../wallet-client';
 
 export interface SettingsTabProps {
@@ -44,11 +47,22 @@ export function SettingsTab({
   const { pushToast } = useToast();
   const { metadata, node } = status;
 
-  const [pingBusy, setPingBusy] = useState(false);
+  const activeProfile =
+    metadata.nodeProfiles.find((n) => n.id === metadata.activeNodeId) ?? metadata.nodeProfiles[0]!;
+
+  const [nodeUrlInput, setNodeUrlInput] = useState(activeProfile.url);
+  const [rpcTokenInput, setRpcTokenInput] = useState(activeProfile.rpcToken ?? '');
+  const [syncBusy, setSyncBusy] = useState(false);
   const [wordsModalOpen, setWordsModalOpen] = useState(false);
   const [exportedWords, setExportedWords] = useState<string[]>([]);
   const [resetModalOpen, setResetModalOpen] = useState(false);
   const [resetBusy, setResetBusy] = useState(false);
+  const cookieFileRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    setNodeUrlInput(activeProfile.url);
+    setRpcTokenInput(activeProfile.rpcToken ?? '');
+  }, [activeProfile.id, activeProfile.url, activeProfile.rpcToken]);
 
   async function handleOpenWords() {
     try {
@@ -60,17 +74,71 @@ export function SettingsTab({
     }
   }
 
-  async function handlePingNode() {
-    setPingBusy(true);
+  async function handleSaveAndSyncNode(overrideToken?: string) {
+    const trimmedUrl = nodeUrlInput.trim();
+    const trimmedToken = (overrideToken ?? rpcTokenInput).trim();
+    if (!/^https?:\/\/.+/i.test(trimmedUrl)) {
+      pushToast('Enter a valid http:// or https:// Scruple node RPC URL', 'danger');
+      return;
+    }
+
+    setSyncBusy(true);
     try {
-      const pinged = await walletClient.pingNode(metadata.activeNodeId);
-      const next = await walletClient.getStatus();
-      onStatusChange(next);
-      pushToast(pinged.errorMessage ?? 'Node checked', 'info');
+      const granted = await requestHostPermissionForUrl(trimmedUrl);
+      if (!granted) {
+        pushToast('Host permission is required to connect to a remote Scruple node', 'warning');
+        return;
+      }
+
+      const updatedProfiles = metadata.nodeProfiles.map((p) =>
+        p.id === activeProfile.id
+          ? {
+              ...p,
+              url: trimmedUrl,
+              ...(trimmedToken ? { rpcToken: trimmedToken } : { rpcToken: undefined }),
+            }
+          : p,
+      );
+
+      await onUpdateSettings({
+        nodeProfiles: updatedProfiles,
+        activeNodeId: activeProfile.id,
+      });
+
+      const synced = await walletClient.syncWallet({ rescan: true });
+      onStatusChange(synced);
+
+      if (synced.node.state === 'connected') {
+        const heightText =
+          synced.node.blockHeight !== null ? `#${synced.node.blockHeight.toLocaleString()}` : '';
+        pushToast(
+          `Synced with ${synced.node.label} ${heightText}`.trim(),
+          'success',
+        );
+      } else {
+        pushToast(synced.node.errorMessage ?? 'Unable to reach Scruple node', 'warning');
+      }
     } catch (err) {
-      pushToast(err instanceof Error ? err.message : 'Ping failed', 'danger');
+      pushToast(err instanceof Error ? err.message : 'Node sync failed', 'danger');
     } finally {
-      setPingBusy(false);
+      setSyncBusy(false);
+    }
+  }
+
+  async function handleCookieFileSelected(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    try {
+      const content = (await file.text()).trim();
+      if (!content) {
+        pushToast('Selected .cookie file is empty', 'warning');
+        return;
+      }
+      setRpcTokenInput(content);
+      await handleSaveAndSyncNode(content);
+    } catch {
+      pushToast('Could not read .cookie file', 'danger');
     }
   }
 
@@ -85,6 +153,11 @@ export function SettingsTab({
       setResetBusy(false);
     }
   }
+
+  const cookieCopyCmd =
+    metadata.network === 'mainnet'
+      ? 'cat ~/Library/Application\\ Support/Scruple/.cookie | pbcopy'
+      : `cat ~/Library/Application\\ Support/Scruple/${metadata.network}/.cookie | pbcopy`;
 
   return (
     <div className="space-y-3">
@@ -266,9 +339,22 @@ export function SettingsTab({
                 }}
               >
                 <div className="min-w-0">
-                  <p className="truncate text-xs font-medium" style={{ color: 'var(--text-strong)' }}>
-                    {profile.label}
-                  </p>
+                  <div className="flex items-center gap-1.5">
+                    <p className="truncate text-xs font-medium" style={{ color: 'var(--text-strong)' }}>
+                      {profile.label}
+                    </p>
+                    {profile.rpcToken ? (
+                      <span
+                        className="shrink-0 rounded px-1 py-0.5 font-mono text-[9px]"
+                        style={{
+                          backgroundColor: 'var(--success-soft)',
+                          color: 'var(--success-text)',
+                        }}
+                      >
+                        auth
+                      </span>
+                    ) : null}
+                  </div>
                   <p className="truncate font-mono text-[10px]" style={{ color: 'var(--text-subtle)' }}>
                     {profile.url}
                   </p>
@@ -287,14 +373,121 @@ export function SettingsTab({
           })}
         </div>
 
-        <div className="flex items-center justify-between gap-2">
-          <span className="truncate text-[11px]" style={{ color: 'var(--text-subtle)' }}>
-            {node.errorMessage ?? '17 Scruple JSON-RPC endpoints connect in Phase 2'}
-          </span>
-          <Button variant="secondary" size="sm" loading={pingBusy} onClick={() => void handlePingNode()}>
-            <RefreshCw className="h-3 w-3" />
-            <span>Check</span>
-          </Button>
+        {/* Active Node Endpoint & RPC Auth Editor */}
+        <div
+          className="space-y-2.5 rounded-xl border p-3"
+          style={{
+            backgroundColor: 'var(--surface-soft)',
+            borderColor: 'var(--border-default)',
+          }}
+        >
+          <Field label="RPC Endpoint URL" htmlFor="mill-node-url">
+            <Input
+              id="mill-node-url"
+              value={nodeUrlInput}
+              onChange={(e) => setNodeUrlInput(e.target.value)}
+              placeholder="http://127.0.0.1:18332"
+              className="font-mono text-xs"
+              disabled={syncBusy}
+            />
+          </Field>
+
+          <Field
+            label="RPC Cookie / Token"
+            htmlFor="mill-node-token"
+            trailing={
+              <button
+                type="button"
+                onClick={() => cookieFileRef.current?.click()}
+                disabled={syncBusy}
+                className="inline-flex items-center gap-1 text-[11px] font-medium cursor-pointer hover:underline"
+                style={{ color: 'var(--accent-strong)' }}
+              >
+                <FileKey2 className="h-3 w-3" />
+                <span>Load .cookie</span>
+              </button>
+            }
+            hint="Required by Scruple node RPC (X-Scruple-Cookie). Paste your .cookie hex or static --rpc-token."
+          >
+            <Input
+              id="mill-node-token"
+              type="password"
+              value={rpcTokenInput}
+              onChange={(e) => setRpcTokenInput(e.target.value)}
+              placeholder="Paste 64-char .cookie hex or RPC token"
+              className="font-mono text-xs"
+              autoComplete="off"
+              spellCheck={false}
+              disabled={syncBusy}
+            />
+          </Field>
+
+          <input
+            ref={cookieFileRef}
+            type="file"
+            accept=".cookie,text/plain,*"
+            className="hidden"
+            onChange={(e) => void handleCookieFileSelected(e)}
+          />
+
+          <div
+            className="flex items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5"
+            style={{
+              backgroundColor: 'var(--surface-card)',
+              borderColor: 'var(--border-default)',
+            }}
+          >
+            <code
+              className="min-w-0 flex-1 truncate font-mono text-[10px]"
+              style={{ color: 'var(--text-subtle)' }}
+              title={cookieCopyCmd}
+            >
+              {cookieCopyCmd}
+            </code>
+            <CopyButton
+              value={cookieCopyCmd}
+              label="Copy"
+              compact
+              onCopied={() => pushToast('Terminal command copied — run it then paste above', 'info')}
+            />
+          </div>
+
+          <div className="flex items-center justify-between gap-2 pt-0.5">
+            {node.state === 'connected' ? (
+              <span
+                className="inline-flex min-w-0 items-center gap-1.5 truncate font-mono text-[11px]"
+                style={{ color: 'var(--success-text)' }}
+              >
+                <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                <span className="truncate">
+                  #{node.blockHeight?.toLocaleString() ?? 0} · {node.peerCount ?? 0} peers
+                </span>
+              </span>
+            ) : (
+              <span
+                className="min-w-0 flex-1 text-[11px] leading-snug text-pretty"
+                style={{
+                  color:
+                    node.errorCode === 'UNAUTHORIZED'
+                      ? 'var(--warning-text)'
+                      : node.errorCode === 'NETWORK_MISMATCH'
+                        ? 'var(--danger-text)'
+                        : 'var(--text-subtle)',
+                }}
+              >
+                {node.errorMessage ?? 'Enter your node .cookie token and sync'}
+              </span>
+            )}
+            <Button
+              variant="primary"
+              size="sm"
+              loading={syncBusy}
+              onClick={() => void handleSaveAndSyncNode()}
+            >
+              <RefreshCw className="h-3 w-3" />
+              <span>Save &amp; Sync</span>
+            </Button>
+          </div>
         </div>
       </Card>
 

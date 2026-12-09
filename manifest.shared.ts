@@ -35,9 +35,12 @@ export const MILL_ICONS = {
   '128': 'icons/icon-128.png',
 } as const;
 
-export const MILL_OPTIONAL_HOST_PERMISSIONS = [
+export const MILL_LOOPBACK_HOST_PERMISSIONS = [
   'http://127.0.0.1/*',
   'http://localhost/*',
+] as const;
+
+export const MILL_OPTIONAL_HOST_PERMISSIONS = [
   'http://*/*',
   'https://*/*',
 ] as const;
@@ -57,6 +60,7 @@ export function buildSharedManifest(flavor: MillFlavor = resolveMillFlavor()) {
       default_title: MILL_SHORT_NAME,
       default_icon: { ...MILL_ICONS },
     },
+    host_permissions: [...MILL_LOOPBACK_HOST_PERMISSIONS],
     optional_host_permissions: [...MILL_OPTIONAL_HOST_PERMISSIONS],
     content_security_policy: {
       extension_pages: MILL_EXTENSION_CSP,

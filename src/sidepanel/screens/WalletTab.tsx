@@ -1,20 +1,28 @@
 import {
+  ArrowDownLeft,
   ArrowLeft,
   ArrowRight,
   ArrowUpRight,
   CheckCircle2,
+  KeyRound,
   Plus,
   QrCode,
+  RefreshCw,
   ScanLine,
+  Send,
+  Settings,
   ShieldAlert,
   ShieldCheck,
   Sparkles,
+  WifiOff,
 } from 'lucide-react';
 import { QRCodeSVG } from 'qrcode.react';
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
 import type {
   AddressValidationResult,
   EngineStatusSnapshot,
+  SendTxResult,
+  WalletHistoryRecord,
 } from '../../engine/protocol';
 import {
   formatScruple,
@@ -46,6 +54,7 @@ import {
 import { walletClient } from '../wallet-client';
 
 const STORAGE_KEY_SCANNED_QR = 'mill:scanned_qr';
+const DUST_FLOOR_GRAINS = 5_000n;
 
 interface ScannedQrRecord {
   payload: string;
@@ -56,6 +65,7 @@ export interface WalletTabProps {
   status: EngineStatusSnapshot;
   onToggleUnit: (unit: DisplayUnit) => void;
   onStatusChange: (next: EngineStatusSnapshot) => void;
+  onOpenSettings?: () => void;
 }
 
 function readComputedToken(token: string, fallback: string): string {
@@ -90,15 +100,63 @@ function pickVerificationIndices(wordCount: number): number[] {
   return picked.sort((a, b) => a - b);
 }
 
-export function WalletTab({ status, onToggleUnit, onStatusChange }: WalletTabProps) {
+function shortHash(hex: string, lead = 8, tail = 6): string {
+  if (hex.length <= lead + tail + 3) return hex;
+  return `${hex.slice(0, lead)}…${hex.slice(-tail)}`;
+}
+
+function historyDirectionMeta(direction: WalletHistoryRecord['direction']) {
+  switch (direction) {
+    case 'mined':
+      return {
+        label: 'Mined',
+        sign: '+',
+        color: 'var(--accent-strong)',
+        bg: 'var(--accent-soft)',
+      };
+    case 'received':
+      return {
+        label: 'Received',
+        sign: '+',
+        color: 'var(--success-text)',
+        bg: 'var(--success-soft)',
+      };
+    case 'sent':
+      return {
+        label: 'Sent',
+        sign: '-',
+        color: 'var(--danger-text)',
+        bg: 'var(--danger-soft)',
+      };
+    case 'self':
+      return {
+        label: 'Self',
+        sign: '',
+        color: 'var(--text-secondary)',
+        bg: 'var(--surface-soft)',
+      };
+  }
+}
+
+export function WalletTab({
+  status,
+  onToggleUnit,
+  onStatusChange,
+  onOpenSettings,
+}: WalletTabProps) {
   const { pushToast } = useToast();
   const [receiveOpen, setReceiveOpen] = useState(false);
   const [selectedReceiveIdx, setSelectedReceiveIdx] = useState<number>(0);
   const [derivingAddress, setDerivingAddress] = useState(false);
+  const [manualSyncing, setManualSyncing] = useState(false);
 
   const [sendOpen, setSendOpen] = useState(false);
   const [sendRecipient, setSendRecipient] = useState('');
   const [sendAmount, setSendAmount] = useState('');
+  const [sendFeeRate, setSendFeeRate] = useState<number>(1);
+  const [sendingTx, setSendingTx] = useState(false);
+  const [sendError, setSendError] = useState<string | null>(null);
+  const [sendReceipt, setSendReceipt] = useState<SendTxResult | null>(null);
   const [addressCheck, setAddressCheck] = useState<AddressValidationResult | null>(null);
   const [validatingAddr, setValidatingAddr] = useState(false);
 
@@ -119,10 +177,14 @@ export function WalletTab({ status, onToggleUnit, onStatusChange }: WalletTabPro
   const [backupBusy, setBackupBusy] = useState(false);
   const [backupError, setBackupError] = useState<string | null>(null);
 
-  const { metadata, activeWallet, wallets } = status;
+  const { metadata, activeWallet, activeWalletSync, wallets, node } = status;
   const balanceGrains = activeWallet?.balanceGrains ?? '0';
+  const immatureGrains = activeWallet?.immatureBalanceGrains ?? '0';
+  const hasImmature = BigInt(immatureGrains) > 0n;
   const unit = metadata.unit;
   const primaryAddress = activeWallet?.primaryAddress ?? '';
+  const isSyncing = manualSyncing || Boolean(activeWalletSync?.syncing);
+  const history = activeWalletSync?.history ?? [];
 
   const receiveAddresses = useMemo(() => {
     const list = (activeWallet?.addresses ?? []).filter((a) => a.kind === 'receive');
@@ -163,6 +225,8 @@ export function WalletTab({ status, onToggleUnit, onStatusChange }: WalletTabPro
       if (parsed.address) {
         setSendRecipient(parsed.address);
         if (parsed.amount) setSendAmount(parsed.amount);
+        setSendReceipt(null);
+        setSendError(null);
         setSendOpen(true);
         pushToast('Scanned Scruple address loaded', 'success');
       }
@@ -228,6 +292,12 @@ export function WalletTab({ status, onToggleUnit, onStatusChange }: WalletTabPro
     minDecimals: 2,
   });
 
+  const formattedImmature = formatScruple(immatureGrains, {
+    unit,
+    showSymbol: true,
+    minDecimals: unit === 'xsl' ? 2 : 0,
+  });
+
   const qrColors = useMemo(() => {
     void metadata.theme;
     return {
@@ -240,8 +310,14 @@ export function WalletTab({ status, onToggleUnit, onStatusChange }: WalletTabPro
     if (!sendAmount.trim()) return { grains: null as bigint | null, error: null as string | null };
     try {
       const grains = parseScrupleToGrains(sendAmount, unit);
-      if (grains < 0n) {
-        return { grains: null, error: 'Amount must be non-negative.' };
+      if (grains <= 0n) {
+        return { grains: null, error: 'Amount must be greater than zero.' };
+      }
+      if (grains < DUST_FLOOR_GRAINS) {
+        return { grains, error: `Below Scruple dust floor (${DUST_FLOOR_GRAINS.toLocaleString()} grains).` };
+      }
+      if (grains > BigInt(balanceGrains)) {
+        return { grains, error: 'Exceeds available spendable balance.' };
       }
       return { grains, error: null };
     } catch (err) {
@@ -250,9 +326,34 @@ export function WalletTab({ status, onToggleUnit, onStatusChange }: WalletTabPro
         error: err instanceof Error ? err.message : 'Invalid amount',
       };
     }
-  }, [sendAmount, unit]);
+  }, [sendAmount, unit, balanceGrains]);
 
   const nextUnit: DisplayUnit = unit === 'xsl' ? 'grains' : 'xsl';
+
+  async function handleSyncWallet(rescan = false) {
+    if (!activeWallet) return;
+    setManualSyncing(true);
+    try {
+      const next = await walletClient.syncWallet({ walletId: activeWallet.id, rescan });
+      onStatusChange(next);
+      if (next.node.state === 'connected') {
+        const heightStr =
+          next.node.blockHeight !== null ? `#${next.node.blockHeight.toLocaleString()}` : '';
+        pushToast(
+          rescan ? `Rescanned wallet at ${heightStr}`.trim() : `Synced at ${heightStr}`.trim(),
+          'success',
+        );
+      } else if (next.node.errorCode === 'UNAUTHORIZED') {
+        pushToast('Scruple node requires RPC cookie authentication in Settings', 'warning');
+      } else if (next.node.errorMessage) {
+        pushToast(next.node.errorMessage, 'warning');
+      }
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : 'Failed to sync wallet', 'danger');
+    } finally {
+      setManualSyncing(false);
+    }
+  }
 
   async function handleSelectWallet(walletId: string) {
     try {
@@ -278,6 +379,50 @@ export function WalletTab({ status, onToggleUnit, onStatusChange }: WalletTabPro
       pushToast(err instanceof Error ? err.message : 'Failed to derive address', 'danger');
     } finally {
       setDerivingAddress(false);
+    }
+  }
+
+  function closeSendModal() {
+    setSendOpen(false);
+    setSendError(null);
+    setSendReceipt(null);
+  }
+
+  async function handleSendSubmit(event: FormEvent) {
+    event.preventDefault();
+    if (!activeWallet) return;
+    setSendError(null);
+
+    if (!addressCheck?.valid) {
+      setSendError(addressCheck?.error ?? 'Enter a valid Scruple Bech32m recipient address.');
+      return;
+    }
+    if (parsedSendPreview.grains === null || parsedSendPreview.error) {
+      setSendError(parsedSendPreview.error ?? 'Enter a valid amount.');
+      return;
+    }
+    if (node.state !== 'connected') {
+      setSendError('Connect and authenticate your Scruple node in Settings before sending.');
+      return;
+    }
+
+    setSendingTx(true);
+    try {
+      const res = await walletClient.sendTransaction({
+        walletId: activeWallet.id,
+        toAddress: addressCheck.canonical ?? sendRecipient.trim(),
+        amountGrains: parsedSendPreview.grains.toString(),
+        feeRateGrainsPerByte: sendFeeRate,
+      });
+      onStatusChange(res.status);
+      setSendReceipt(res);
+      setSendRecipient('');
+      setSendAmount('');
+      pushToast(`Broadcast transaction ${shortHash(res.txid, 8, 6)}`, 'success');
+    } catch (err) {
+      setSendError(err instanceof Error ? err.message : 'Transaction broadcast failed');
+    } finally {
+      setSendingTx(false);
     }
   }
 
@@ -391,6 +536,12 @@ export function WalletTab({ status, onToggleUnit, onStatusChange }: WalletTabPro
   }
 
   const needsSeedBackup = Boolean(activeWallet && activeWallet.backedUpAt === null);
+  const canBroadcast =
+    Boolean(addressCheck?.valid) &&
+    parsedSendPreview.grains !== null &&
+    !parsedSendPreview.error &&
+    node.state === 'connected' &&
+    !sendingTx;
 
   return (
     <div className="space-y-3">
@@ -480,6 +631,96 @@ export function WalletTab({ status, onToggleUnit, onStatusChange }: WalletTabPro
         </Card>
       ) : null}
 
+      {/* Node Auth / Network Mismatch / Offline Banner */}
+      {node.errorCode === 'UNAUTHORIZED' ? (
+        <Card
+          className="space-y-2.5"
+          style={{
+            backgroundColor: 'var(--warning-soft)',
+            borderColor: 'var(--warning-text)',
+          }}
+        >
+          <div className="flex items-start gap-2">
+            <KeyRound
+              className="mt-0.5 h-4 w-4 shrink-0"
+              style={{ color: 'var(--warning-text)' }}
+            />
+            <div className="min-w-0 space-y-0.5">
+              <p className="text-xs font-semibold" style={{ color: 'var(--text-strong)' }}>
+                Node RPC cookie required
+              </p>
+              <p className="text-[11px] leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
+                Your Scruple node at <code className="font-mono">{node.url}</code> is online, but
+                requires its <code className="font-mono">.cookie</code> token to read balances and
+                UTXOs.
+              </p>
+            </div>
+          </div>
+          {onOpenSettings ? (
+            <Button fullWidth variant="secondary" size="sm" onClick={onOpenSettings}>
+              <Settings className="h-3.5 w-3.5" />
+              <span>Configure Node Cookie</span>
+            </Button>
+          ) : null}
+        </Card>
+      ) : node.errorCode === 'NETWORK_MISMATCH' ? (
+        <Card
+          className="space-y-2.5"
+          style={{
+            backgroundColor: 'var(--danger-soft)',
+            borderColor: 'var(--danger-text)',
+          }}
+        >
+          <div className="flex items-start gap-2">
+            <ShieldAlert
+              className="mt-0.5 h-4 w-4 shrink-0"
+              style={{ color: 'var(--danger-text)' }}
+            />
+            <div className="min-w-0 space-y-0.5">
+              <p className="text-xs font-semibold" style={{ color: 'var(--text-strong)' }}>
+                Node network mismatch
+              </p>
+              <p className="text-[11px] leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
+                {node.errorMessage}
+              </p>
+            </div>
+          </div>
+          {onOpenSettings ? (
+            <Button fullWidth variant="secondary" size="sm" onClick={onOpenSettings}>
+              <Settings className="h-3.5 w-3.5" />
+              <span>Switch Network in Settings</span>
+            </Button>
+          ) : null}
+        </Card>
+      ) : node.state === 'error' && node.errorCode === 'OFFLINE' ? (
+        <Card className="flex items-center justify-between gap-2 py-2.5">
+          <div className="flex min-w-0 items-center gap-2">
+            <WifiOff
+              className="h-3.5 w-3.5 shrink-0"
+              style={{ color: 'var(--danger-text)' }}
+            />
+            <span className="truncate text-[11px]" style={{ color: 'var(--text-secondary)' }}>
+              Node offline ({node.url})
+            </span>
+          </div>
+          <div className="flex shrink-0 items-center gap-1">
+            <Button
+              variant="ghost"
+              size="sm"
+              loading={isSyncing}
+              onClick={() => void handleSyncWallet(false)}
+            >
+              Retry
+            </Button>
+            {onOpenSettings ? (
+              <Button variant="ghost" size="sm" onClick={onOpenSettings}>
+                Settings
+              </Button>
+            ) : null}
+          </div>
+        </Card>
+      ) : null}
+
       {/* Balance Card */}
       <Card className="space-y-4">
         <div className="flex items-start justify-between gap-2">
@@ -510,26 +751,55 @@ export function WalletTab({ status, onToggleUnit, onStatusChange }: WalletTabPro
                 />
               </HiddenValue>
             </div>
-            <div className="mt-1 text-[11px]" style={{ color: 'var(--text-subtle)' }}>
-              <HiddenValue hidden={metadata.hideBalances} size="sm" grains={3}>
-                <span className="font-mono">{formattedSecondary}</span>
-              </HiddenValue>
+            <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px]">
+              <span style={{ color: 'var(--text-subtle)' }}>
+                <HiddenValue hidden={metadata.hideBalances} size="sm" grains={3}>
+                  <span className="font-mono">{formattedSecondary}</span>
+                </HiddenValue>
+              </span>
+              {hasImmature ? (
+                <span className="font-mono text-[10px]" style={{ color: 'var(--warning-text)' }}>
+                  +{' '}
+                  <HiddenValue hidden={metadata.hideBalances} size="sm" grains={2}>
+                    <span>{formattedImmature}</span>
+                  </HiddenValue>{' '}
+                  immature
+                </span>
+              ) : null}
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={() => onToggleUnit(nextUnit)}
-            className="shrink-0 rounded-lg border px-2 py-1 font-mono text-[10px] font-medium cursor-pointer transition-colors"
-            style={{
-              backgroundColor: 'var(--surface-soft)',
-              borderColor: 'var(--border-default)',
-              color: 'var(--text-secondary)',
-            }}
-            title="Switch display unit (1 ℈ = 100,000,000 grains)"
-          >
-            {unit === 'xsl' ? '℈ XSL ⇄ grains' : 'grains ⇄ ℈ XSL'}
-          </button>
+          <div className="flex shrink-0 items-center gap-1">
+            <button
+              type="button"
+              onClick={() => void handleSyncWallet(false)}
+              disabled={isSyncing}
+              className="flex h-7 w-7 items-center justify-center rounded-lg border transition-colors cursor-pointer disabled:opacity-50"
+              style={{
+                backgroundColor: 'var(--surface-soft)',
+                borderColor: 'var(--border-default)',
+                color: 'var(--text-secondary)',
+              }}
+              title="Sync balance & UTXOs with Scruple node"
+              aria-label="Sync wallet"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${isSyncing ? 'animate-spin' : ''}`} />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onToggleUnit(nextUnit)}
+              className="shrink-0 rounded-lg border px-2 py-1 font-mono text-[10px] font-medium cursor-pointer transition-colors"
+              style={{
+                backgroundColor: 'var(--surface-soft)',
+                borderColor: 'var(--border-default)',
+                color: 'var(--text-secondary)',
+              }}
+              title="Switch display unit (1 ℈ = 100,000,000 grains)"
+            >
+              {unit === 'xsl' ? '℈ XSL ⇄ grains' : 'grains ⇄ ℈ XSL'}
+            </button>
+          </div>
         </div>
 
         <div className="grid grid-cols-3 gap-2">
@@ -537,7 +807,15 @@ export function WalletTab({ status, onToggleUnit, onStatusChange }: WalletTabPro
             <QrCode className="h-3.5 w-3.5" />
             <span>Receive</span>
           </Button>
-          <Button variant="secondary" size="md" onClick={() => setSendOpen(true)}>
+          <Button
+            variant="secondary"
+            size="md"
+            onClick={() => {
+              setSendReceipt(null);
+              setSendError(null);
+              setSendOpen(true);
+            }}
+          >
             <ArrowUpRight className="h-3.5 w-3.5" />
             <span>Send</span>
           </Button>
@@ -597,7 +875,10 @@ export function WalletTab({ status, onToggleUnit, onStatusChange }: WalletTabPro
           ) : null}
         </div>
 
-        <div className="flex items-center justify-between text-[11px]" style={{ color: 'var(--text-subtle)' }}>
+        <div
+          className="flex items-center justify-between text-[11px]"
+          style={{ color: 'var(--text-subtle)' }}
+        >
           <span>
             {receiveAddresses.length}{' '}
             {receiveAddresses.length === 1 ? 'derived address' : 'derived addresses'}
@@ -614,21 +895,132 @@ export function WalletTab({ status, onToggleUnit, onStatusChange }: WalletTabPro
       </Card>
 
       {/* Recent Activity Card */}
-      <Card className="space-y-1.5">
-        <div className="flex items-center justify-between">
+      <Card className="space-y-2">
+        <div className="flex items-center justify-between gap-2">
           <span
             className="text-[11px] font-medium uppercase tracking-wide"
             style={{ color: 'var(--text-secondary)' }}
           >
             Recent Activity
           </span>
-          <span className="font-mono text-[10px]" style={{ color: 'var(--text-subtle)' }}>
-            0 txs
-          </span>
+          <div className="flex items-center gap-2">
+            {activeWalletSync?.syncedHeight !== null &&
+            activeWalletSync?.syncedHeight !== undefined ? (
+              <span className="font-mono text-[10px]" style={{ color: 'var(--text-subtle)' }}>
+                #{activeWalletSync.syncedHeight.toLocaleString()}
+              </span>
+            ) : null}
+            <span className="font-mono text-[10px]" style={{ color: 'var(--text-subtle)' }}>
+              {history.length} {history.length === 1 ? 'tx' : 'txs'}
+            </span>
+          </div>
         </div>
-        <p className="py-3 text-center text-xs" style={{ color: 'var(--text-subtle)' }}>
-          Connect a Scruple node in Phase 2 to sync UTXOs and broadcast signed transactions.
-        </p>
+
+        {isSyncing && history.length === 0 ? (
+          <div className="flex justify-center py-3">
+            <LoadingPill label="Scanning HD addresses & UTXOs…" />
+          </div>
+        ) : history.length === 0 ? (
+          <div className="space-y-2 py-2.5 text-center">
+            <p className="text-xs" style={{ color: 'var(--text-subtle)' }}>
+              {node.state === 'connected'
+                ? 'No transactions found on your derived addresses yet.'
+                : 'Connect your Scruple node in Settings to sync balance, UTXOs, and history.'}
+            </p>
+            {node.state === 'connected' ? (
+              <Button
+                variant="ghost"
+                size="sm"
+                loading={isSyncing}
+                onClick={() => void handleSyncWallet(true)}
+              >
+                <RefreshCw className="h-3 w-3" />
+                <span>Full HD Rescan</span>
+              </Button>
+            ) : null}
+          </div>
+        ) : (
+          <div className="space-y-1.5">
+            {history.slice(0, 12).map((tx) => {
+              const meta = historyDirectionMeta(tx.direction);
+              const rawGrains = BigInt(tx.amountGrains);
+              const absGrains = rawGrains < 0n ? -rawGrains : rawGrains;
+              const formattedAmt = formatScruple(absGrains, {
+                unit,
+                showSymbol: true,
+                minDecimals: unit === 'xsl' ? 2 : 0,
+              });
+              return (
+                <div
+                  key={`${tx.txid}-${tx.direction}`}
+                  className="flex items-center justify-between gap-2 rounded-xl border px-2.5 py-2"
+                  style={{
+                    backgroundColor: 'var(--surface-soft)',
+                    borderColor: 'var(--border-default)',
+                  }}
+                >
+                  <div className="flex min-w-0 items-center gap-2">
+                    <div
+                      className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg"
+                      style={{ backgroundColor: meta.bg, color: meta.color }}
+                    >
+                      {tx.direction === 'sent' ? (
+                        <ArrowUpRight className="h-3.5 w-3.5" />
+                      ) : tx.direction === 'mined' ? (
+                        <Sparkles className="h-3.5 w-3.5" />
+                      ) : tx.direction === 'self' ? (
+                        <RefreshCw className="h-3.5 w-3.5" />
+                      ) : (
+                        <ArrowDownLeft className="h-3.5 w-3.5" />
+                      )}
+                    </div>
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5">
+                        <span
+                          className="text-xs font-semibold"
+                          style={{ color: 'var(--text-strong)' }}
+                        >
+                          {meta.label}
+                        </span>
+                        <span
+                          className="font-mono text-[10px]"
+                          style={{ color: 'var(--text-subtle)' }}
+                        >
+                          {tx.confirmations === 0 || tx.blockHeight === null
+                            ? 'Mempool'
+                            : `${tx.confirmations.toLocaleString()} conf`}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-1">
+                        <code
+                          className="truncate font-mono text-[10px]"
+                          style={{ color: 'var(--text-subtle)' }}
+                        >
+                          {shortHash(tx.txid, 8, 6)}
+                        </code>
+                        <CopyButton
+                          value={tx.txid}
+                          label="Copy txid"
+                          compact
+                          onCopied={() => pushToast('Transaction ID copied', 'success')}
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="shrink-0 text-right font-mono text-xs font-semibold">
+                    <HiddenValue hidden={metadata.hideBalances} size="sm" grains={3}>
+                      <span style={{ color: meta.color }}>
+                        {meta.sign}
+                        {formattedAmt}
+                      </span>
+                    </HiddenValue>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
       </Card>
 
       {/* Receive & HD Address Manager Modal */}
@@ -737,109 +1129,262 @@ export function WalletTab({ status, onToggleUnit, onStatusChange }: WalletTabPro
         </div>
       </Modal>
 
-      {/* Send Preview & Bech32m Validator Modal */}
-      <Modal open={sendOpen} title="Send Scruple (℈ XSL)" onClose={() => setSendOpen(false)}>
-        <div className="space-y-3">
-          <Field
-            label="Recipient Address"
-            htmlFor="mill-send-recipient"
-            hint={`Bech32m (${metadata.network === 'mainnet' ? 'xsl1' : metadata.network === 'testnet' ? 'txsl1' : 'dxsl1'}) validated via scruple-wasm`}
-          >
-            <Input
-              id="mill-send-recipient"
-              value={sendRecipient}
-              onChange={(e) => setSendRecipient(e.target.value)}
-              placeholder={
-                metadata.network === 'mainnet'
-                  ? 'xsl1p...'
-                  : metadata.network === 'testnet'
-                    ? 'txsl1p...'
-                    : 'dxsl1p...'
-              }
-              className="font-mono"
-              hasError={Boolean(addressCheck && !addressCheck.valid)}
-            />
-          </Field>
-
-          {validatingAddr ? (
-            <LoadingPill label="Validating Bech32m checksum…" />
-          ) : addressCheck ? (
-            addressCheck.valid ? (
-              <div
-                className="flex items-center gap-1.5 text-xs font-medium"
-                style={{ color: 'var(--success-text)' }}
-              >
-                <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
-                <span>
-                  Valid {addressCheck.network} {addressCheck.kind === 'multisig' ? 'multisig' : 'single-sig'} address
-                </span>
-              </div>
-            ) : (
-              <ErrorText>{addressCheck.error ?? 'Invalid Scruple address'}</ErrorText>
-            )
-          ) : null}
-
-          <Field
-            label={`Exact Amount (${unit === 'xsl' ? '℈ XSL' : 'grains'})`}
-            htmlFor="mill-send-preview"
-            hint="1 ℈ = 100,000,000 grains · dust floor 5,000 grains"
-          >
-            <Input
-              id="mill-send-preview"
-              value={sendAmount}
-              onChange={(e) => setSendAmount(e.target.value)}
-              placeholder={unit === 'xsl' ? '1.25000000' : '125000000'}
-              className="font-mono"
-              hasError={Boolean(parsedSendPreview.error)}
-            />
-          </Field>
-
-          {parsedSendPreview.error ? <ErrorText>{parsedSendPreview.error}</ErrorText> : null}
-
-          {parsedSendPreview.grains !== null ? (
+      {/* Live Send & Broadcast Modal */}
+      <Modal open={sendOpen} title="Send Scruple (℈ XSL)" onClose={closeSendModal}>
+        {sendReceipt ? (
+          <div className="space-y-3">
             <div
-              className="rounded-xl border p-2.5 space-y-1 text-xs font-mono"
+              className="flex items-start gap-2.5 rounded-xl border p-3"
+              style={{
+                backgroundColor: 'var(--success-soft)',
+                borderColor: 'var(--success-text)',
+              }}
+            >
+              <CheckCircle2
+                className="mt-0.5 h-4 w-4 shrink-0"
+                style={{ color: 'var(--success-text)' }}
+              />
+              <div className="min-w-0 space-y-0.5">
+                <p className="text-xs font-semibold" style={{ color: 'var(--text-strong)' }}>
+                  Transaction broadcast to Scruple mempool
+                </p>
+                <p className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>
+                  Signed with SQIsign L1 ({sendReceipt.sizeBytes.toLocaleString()} bytes) · Fee{' '}
+                  {formatScruple(sendReceipt.feeGrains, { unit: 'grains', showSymbol: true })}
+                </p>
+              </div>
+            </div>
+
+            <div className="space-y-1">
+              <p
+                className="text-[11px] font-medium uppercase tracking-wide"
+                style={{ color: 'var(--text-secondary)' }}
+              >
+                Transaction ID
+              </p>
+              <div
+                className="flex items-center justify-between gap-2 rounded-xl border px-2.5 py-2"
+                style={{
+                  backgroundColor: 'var(--surface-soft)',
+                  borderColor: 'var(--border-default)',
+                }}
+              >
+                <code
+                  className="truncate font-mono text-[11px]"
+                  style={{ color: 'var(--text-strong)' }}
+                >
+                  {sendReceipt.txid}
+                </code>
+                <CopyButton
+                  value={sendReceipt.txid}
+                  label="Copy txid"
+                  compact
+                  onCopied={() => pushToast('Transaction ID copied', 'success')}
+                />
+              </div>
+            </div>
+
+            <Button fullWidth variant="primary" size="md" onClick={closeSendModal}>
+              Done
+            </Button>
+          </div>
+        ) : (
+          <form className="space-y-3" onSubmit={(e) => void handleSendSubmit(e)}>
+            <div
+              className="flex items-center justify-between rounded-xl border px-3 py-2 text-xs"
               style={{
                 backgroundColor: 'var(--surface-soft)',
                 borderColor: 'var(--border-default)',
               }}
             >
-              <div className="flex justify-between">
-                <span style={{ color: 'var(--text-subtle)' }}>XSL</span>
-                <span style={{ color: 'var(--telemetry-fg)' }}>
-                  {formatScruple(parsedSendPreview.grains, { unit: 'xsl' })}
-                </span>
+              <span style={{ color: 'var(--text-subtle)' }}>Available Spendable</span>
+              <span className="font-mono font-semibold" style={{ color: 'var(--telemetry-fg)' }}>
+                <HiddenValue hidden={metadata.hideBalances} size="sm" grains={3}>
+                  <span>
+                    {formatScruple(balanceGrains, {
+                      unit,
+                      showSymbol: true,
+                      minDecimals: unit === 'xsl' ? 2 : 0,
+                    })}
+                  </span>
+                </HiddenValue>
+              </span>
+            </div>
+
+            <Field
+              label="Recipient Address"
+              htmlFor="mill-send-recipient"
+              hint={`Bech32m (${metadata.network === 'mainnet' ? 'xsl1' : metadata.network === 'testnet' ? 'txsl1' : 'dxsl1'}) validated via scruple-wasm`}
+            >
+              <Input
+                id="mill-send-recipient"
+                value={sendRecipient}
+                onChange={(e) => {
+                  setSendRecipient(e.target.value);
+                  setSendError(null);
+                }}
+                placeholder={
+                  metadata.network === 'mainnet'
+                    ? 'xsl1p...'
+                    : metadata.network === 'testnet'
+                      ? 'txsl1p...'
+                      : 'dxsl1p...'
+                }
+                className="font-mono"
+                disabled={sendingTx}
+                hasError={Boolean(addressCheck && !addressCheck.valid)}
+              />
+            </Field>
+
+            {validatingAddr ? (
+              <LoadingPill label="Validating Bech32m checksum…" />
+            ) : addressCheck ? (
+              addressCheck.valid ? (
+                <div
+                  className="flex items-center gap-1.5 text-xs font-medium"
+                  style={{ color: 'var(--success-text)' }}
+                >
+                  <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
+                  <span>
+                    Valid {addressCheck.network}{' '}
+                    {addressCheck.kind === 'multisig' ? 'multisig' : 'single-sig'} address
+                  </span>
+                </div>
+              ) : (
+                <ErrorText>{addressCheck.error ?? 'Invalid Scruple address'}</ErrorText>
+              )
+            ) : null}
+
+            <Field
+              label={`Exact Amount (${unit === 'xsl' ? '℈ XSL' : 'grains'})`}
+              htmlFor="mill-send-preview"
+              hint="1 ℈ = 100,000,000 grains · dust floor 5,000 grains"
+            >
+              <Input
+                id="mill-send-preview"
+                value={sendAmount}
+                onChange={(e) => {
+                  setSendAmount(e.target.value);
+                  setSendError(null);
+                }}
+                placeholder={unit === 'xsl' ? '1.25000000' : '125000000'}
+                className="font-mono"
+                disabled={sendingTx}
+                hasError={Boolean(parsedSendPreview.error)}
+              />
+            </Field>
+
+            {parsedSendPreview.error ? <ErrorText>{parsedSendPreview.error}</ErrorText> : null}
+
+            {parsedSendPreview.grains !== null && !parsedSendPreview.error ? (
+              <div
+                className="rounded-xl border p-2.5 space-y-1 text-xs font-mono"
+                style={{
+                  backgroundColor: 'var(--surface-soft)',
+                  borderColor: 'var(--border-default)',
+                }}
+              >
+                <div className="flex justify-between">
+                  <span style={{ color: 'var(--text-subtle)' }}>XSL</span>
+                  <span style={{ color: 'var(--telemetry-fg)' }}>
+                    {formatScruple(parsedSendPreview.grains, { unit: 'xsl' })}
+                  </span>
+                </div>
+                <div className="flex justify-between">
+                  <span style={{ color: 'var(--text-subtle)' }}>Grains</span>
+                  <span style={{ color: 'var(--text-strong)' }}>
+                    {formatScruple(parsedSendPreview.grains, { unit: 'grains' })}
+                  </span>
+                </div>
               </div>
-              <div className="flex justify-between">
-                <span style={{ color: 'var(--text-subtle)' }}>Grains</span>
-                <span style={{ color: 'var(--text-strong)' }}>
-                  {formatScruple(parsedSendPreview.grains, { unit: 'grains' })}
-                </span>
+            ) : null}
+
+            <div className="space-y-1.5">
+              <span
+                className="block text-[11px] font-medium"
+                style={{ color: 'var(--text-secondary)' }}
+              >
+                Fee Rate
+              </span>
+              <div className="grid grid-cols-3 gap-1.5">
+                {[
+                  { rate: 1, label: 'Min · 1 g/B' },
+                  { rate: 2, label: 'Normal · 2 g/B' },
+                  { rate: 5, label: 'Priority · 5 g/B' },
+                ].map((opt) => {
+                  const active = sendFeeRate === opt.rate;
+                  return (
+                    <button
+                      key={opt.rate}
+                      type="button"
+                      disabled={sendingTx}
+                      onClick={() => setSendFeeRate(opt.rate)}
+                      className="rounded-lg border px-2 py-1.5 font-mono text-[10px] font-semibold transition-colors cursor-pointer"
+                      style={{
+                        backgroundColor: active ? 'var(--accent-soft)' : 'var(--surface-soft)',
+                        borderColor: active ? 'var(--accent-border)' : 'var(--border-default)',
+                        color: active ? 'var(--accent-strong)' : 'var(--text-secondary)',
+                      }}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
               </div>
             </div>
-          ) : null}
 
-          <p className="text-[11px]" style={{ color: 'var(--text-subtle)' }}>
-            Offline SQIsign transaction signing is ready in <code className="font-mono">scruple-wasm</code>.
-            Live UTXO selection and broadcast wire up with Scruple JSON-RPC in Phase 2.
-          </p>
+            {node.state !== 'connected' ? (
+              <ErrorText>
+                Node is not connected. Configure your Scruple node &amp; cookie in Settings to
+                broadcast transactions.
+              </ErrorText>
+            ) : null}
 
-          <div className="flex justify-end gap-2">
-            <Button
-              variant="secondary"
-              size="sm"
-              onClick={() => {
-                void openScannerTab();
-              }}
-            >
-              <ScanLine className="h-3.5 w-3.5" />
-              <span>Scan QR</span>
-            </Button>
-            <Button variant="primary" size="sm" onClick={() => setSendOpen(false)}>
-              Done
-            </Button>
-          </div>
-        </div>
+            {sendError ? <ErrorText>{sendError}</ErrorText> : null}
+
+            {sendingTx ? (
+              <div className="flex justify-center">
+                <LoadingPill label="Signing SQIsign L1 transaction & broadcasting…" />
+              </div>
+            ) : null}
+
+            <div className="flex items-center justify-between gap-2 pt-1">
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                disabled={sendingTx}
+                onClick={() => {
+                  void openScannerTab();
+                }}
+              >
+                <ScanLine className="h-3.5 w-3.5" />
+                <span>Scan QR</span>
+              </Button>
+              <div className="flex items-center gap-2">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  disabled={sendingTx}
+                  onClick={closeSendModal}
+                >
+                  Cancel
+                </Button>
+                <Button
+                  type="submit"
+                  variant="primary"
+                  size="sm"
+                  loading={sendingTx}
+                  disabled={!canBroadcast}
+                >
+                  <Send className="h-3.5 w-3.5" />
+                  <span>Sign &amp; Send</span>
+                </Button>
+              </div>
+            </div>
+          </form>
+        )}
       </Modal>
 
       {/* Add / Import Wallet Modal */}
@@ -850,7 +1395,10 @@ export function WalletTab({ status, onToggleUnit, onStatusChange }: WalletTabPro
       >
         {addedWords ? (
           <div className="space-y-3">
-            <p className="text-xs leading-relaxed text-pretty" style={{ color: 'var(--text-secondary)' }}>
+            <p
+              className="text-xs leading-relaxed text-pretty"
+              style={{ color: 'var(--text-secondary)' }}
+            >
               Write down this 24-word BIP-39 phrase offline. It derives all SQIsign keys for your
               new wallet.
             </p>
@@ -970,7 +1518,10 @@ export function WalletTab({ status, onToggleUnit, onStatusChange }: WalletTabPro
       >
         {backupStep === 'verify' ? (
           <form className="space-y-3" onSubmit={(e) => void handleVerifyBackupSubmit(e)}>
-            <p className="text-xs leading-relaxed text-pretty" style={{ color: 'var(--text-secondary)' }}>
+            <p
+              className="text-xs leading-relaxed text-pretty"
+              style={{ color: 'var(--text-secondary)' }}
+            >
               Enter these three words from your 24-word recovery phrase to confirm your offline
               backup.
             </p>
@@ -1032,7 +1583,10 @@ export function WalletTab({ status, onToggleUnit, onStatusChange }: WalletTabPro
           </form>
         ) : (
           <div className="space-y-3">
-            <p className="text-xs leading-relaxed text-pretty" style={{ color: 'var(--text-secondary)' }}>
+            <p
+              className="text-xs leading-relaxed text-pretty"
+              style={{ color: 'var(--text-secondary)' }}
+            >
               Write down all 24 words in order and store them offline. Anyone with this phrase can
               spend funds from this wallet.
             </p>
@@ -1079,3 +1633,4 @@ export function WalletTab({ status, onToggleUnit, onStatusChange }: WalletTabPro
     </div>
   );
 }
+

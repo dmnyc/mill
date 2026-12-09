@@ -9,6 +9,7 @@ import {
   type PortEnvelope,
   type PortRequestEnvelope,
   type ScrupleNetwork,
+  type SendTxPayload,
   type SettingsPatch,
 } from '../engine/protocol';
 import { getRuntime, hasExtensionRuntime } from '../lib/ext';
@@ -102,12 +103,14 @@ class ExtensionWalletClient {
     let port = this.ensurePort();
     this.reqCounter += 1;
     const id = `ui-${Date.now()}-${this.reqCounter}`;
+    const timeoutMs =
+      request.type === 'WALLET_SYNC' || request.type === 'TX_SEND' ? 90_000 : 25_000;
 
     return new Promise<EngineResponseMap[R['type']]>((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pending.delete(id);
         reject(new Error(`Request timed out: ${request.type}`));
-      }, 25_000);
+      }, timeoutMs);
 
       this.pending.set(id, {
         resolve: resolve as (data: unknown) => void,
@@ -186,6 +189,10 @@ class ExtensionWalletClient {
     return this.request({ type: 'WALLET_MARK_BACKED_UP', payload: { walletId } });
   }
 
+  syncWallet(payload?: { walletId?: string; rescan?: boolean }) {
+    return this.request({ type: 'WALLET_SYNC', payload });
+  }
+
   validateAddress(address: string, expectedNetwork?: ScrupleNetwork) {
     return this.request({
       type: 'ADDRESS_VALIDATE',
@@ -202,6 +209,10 @@ class ExtensionWalletClient {
 
   buildAndSignTx(payload: BuildAndSignTxPayload) {
     return this.request({ type: 'TX_BUILD_AND_SIGN', payload });
+  }
+
+  sendTransaction(payload: SendTxPayload) {
+    return this.request({ type: 'TX_SEND', payload });
   }
 
   updateSettings(patch: SettingsPatch) {
@@ -261,6 +272,7 @@ const previewFallbackClient = (() => {
     flavor: __MILL_MINING__ ? 'full' : 'store',
     vaultState: 'uninitialized',
     activeWallet: null,
+    activeWalletSync: null,
     wallets: [],
     metadata: {
       schemaVersion: 1,
@@ -313,7 +325,12 @@ const previewFallbackClient = (() => {
       network: 'mainnet',
       blockHeight: null,
       peerCount: null,
+      mempoolLen: null,
+      coinbaseMaturity: null,
+      dustFloorGrains: null,
+      tipHash: null,
       lastCheckedAt: null,
+      errorCode: null,
       errorMessage: null,
     },
     ...(__MILL_MINING__
@@ -391,6 +408,7 @@ const previewFallbackClient = (() => {
           nextReceiveIndex: 2,
           nextChangeIndex: 1,
           balanceGrains: '0',
+          immatureBalanceGrains: '0',
           backedUpAt: isImported ? now : null,
         };
         walletWords.set(wallet.id, words);
@@ -421,7 +439,13 @@ const previewFallbackClient = (() => {
         return structuredClone(snapshot) as EngineResponseMap[R['type']];
       }
       case 'VAULT_LOCK':
-        snapshot = { ...snapshot, vaultState: 'locked', unlockedAt: null, lastActivityAt: null };
+        snapshot = {
+          ...snapshot,
+          vaultState: 'locked',
+          activeWalletSync: null,
+          unlockedAt: null,
+          lastActivityAt: null,
+        };
         return structuredClone(snapshot) as EngineResponseMap[R['type']];
       case 'VAULT_AUTO_LOCK_CHECK':
         return { locked: false, status: structuredClone(snapshot) } as EngineResponseMap[R['type']];
@@ -466,6 +490,7 @@ const previewFallbackClient = (() => {
           nextReceiveIndex: 2,
           nextChangeIndex: 1,
           balanceGrains: '0',
+          immatureBalanceGrains: '0',
           backedUpAt: isImported ? now : null,
         };
         walletWords.set(wallet.id, words);
@@ -534,6 +559,8 @@ const previewFallbackClient = (() => {
         };
         return structuredClone(snapshot) as EngineResponseMap[R['type']];
       }
+      case 'WALLET_SYNC':
+        return structuredClone(snapshot) as EngineResponseMap[R['type']];
       case 'ADDRESS_VALIDATE': {
         const raw = req.payload.address.trim().toLowerCase();
         const valid = /^(xsl1|txsl1|dxsl1)[qpzry9x8gf2tvdw0s3jn54khce6mua7l]{50,}$/.test(raw);
@@ -559,6 +586,7 @@ const previewFallbackClient = (() => {
         } as EngineResponseMap[R['type']];
       }
       case 'TX_BUILD_AND_SIGN':
+      case 'TX_SEND':
         throw new Error('Transaction signing requires the Mill extension WASM engine');
       case 'SETTINGS_UPDATE': {
         const metadata = { ...snapshot.metadata, ...req.payload };
@@ -584,7 +612,8 @@ const previewFallbackClient = (() => {
           node: {
             ...snapshot.node,
             lastCheckedAt: Date.now(),
-            errorMessage: 'JSON-RPC client connects in Phase 2',
+            errorCode: 'OFFLINE',
+            errorMessage: 'Preview mode has no extension host permissions for live RPC',
           },
         };
         return structuredClone(snapshot.node) as EngineResponseMap[R['type']];
@@ -595,6 +624,7 @@ const previewFallbackClient = (() => {
           ...snapshot,
           vaultState: 'uninitialized',
           activeWallet: null,
+          activeWalletSync: null,
           wallets: [],
           metadata: { ...snapshot.metadata, wallets: [], activeWalletId: null },
         };

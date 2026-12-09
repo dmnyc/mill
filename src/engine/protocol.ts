@@ -29,6 +29,14 @@ export type MinerMode = 'pool' | 'solo';
 export type MinerRunState = 'idle' | 'starting' | 'mining' | 'stopping';
 export type NodeConnectionState = 'disconnected' | 'connecting' | 'connected' | 'error';
 
+export type NodeErrorCode =
+  | 'UNAUTHORIZED'
+  | 'OFFLINE'
+  | 'TIMEOUT'
+  | 'HTTP_ERROR'
+  | 'RPC_ERROR'
+  | 'NETWORK_MISMATCH';
+
 export interface NodeStatusSnapshot {
   state: NodeConnectionState;
   profileId: string;
@@ -37,8 +45,53 @@ export interface NodeStatusSnapshot {
   network: ScrupleNetwork;
   blockHeight: number | null;
   peerCount: number | null;
+  mempoolLen: number | null;
+  coinbaseMaturity: number | null;
+  dustFloorGrains: string | null;
+  tipHash: string | null;
   lastCheckedAt: number | null;
+  errorCode: NodeErrorCode | null;
   errorMessage: string | null;
+}
+
+export interface WalletUtxoRecord {
+  outpointKey: string;
+  height: number;
+  txIndex: number;
+  outIndex: number;
+  txidHex: string;
+  addrHashHex: string;
+  address: string;
+  hdIndex: number;
+  addressKind: 'receive' | 'change';
+  amountGrains: string;
+  isCoinbase: boolean;
+  mature: boolean;
+  confirmations: number;
+}
+
+export interface WalletHistoryRecord {
+  txid: string;
+  direction: 'received' | 'sent' | 'mined' | 'self';
+  amountGrains: string;
+  feeGrains: string;
+  blockHeight: number | null;
+  timestamp: number | null;
+  confirmations: number;
+  coinbase: boolean;
+}
+
+export interface WalletSyncSnapshot {
+  walletId: string;
+  syncing: boolean;
+  syncedHeight: number | null;
+  syncedAt: number | null;
+  spendableGrains: string;
+  immatureGrains: string;
+  utxos: WalletUtxoRecord[];
+  history: WalletHistoryRecord[];
+  discoveredAddresses: number;
+  error: string | null;
 }
 
 export interface MinerStatusSnapshot {
@@ -116,10 +169,32 @@ export interface SignedTxResult {
   changeAddressIndex: number | null;
 }
 
+export interface SendTxPayload {
+  walletId?: string;
+  toAddress: string;
+  amountGrains: string;
+  feeRateGrainsPerByte?: number;
+  fastFluff?: boolean;
+  selectedOutpoints?: string[];
+}
+
+export interface SendTxResult {
+  txid: string;
+  wtxid: string;
+  feeGrains: string;
+  changeGrains: string;
+  sizeBytes: number;
+  inputsCount: number;
+  outputsCount: number;
+  fastFluff: boolean;
+  status: EngineStatusSnapshot;
+}
+
 export interface EngineStatusSnapshot {
   flavor: 'store' | 'full';
   vaultState: VaultState;
   activeWallet: WalletSummary | null;
+  activeWalletSync: WalletSyncSnapshot | null;
   wallets: WalletSummary[];
   metadata: PublicMetadata;
   node: NodeStatusSnapshot;
@@ -166,6 +241,7 @@ export type EngineRequest =
     }
   | { type: 'WALLET_EXPORT_WORDS'; payload?: { walletId?: string } }
   | { type: 'WALLET_MARK_BACKED_UP'; payload?: { walletId?: string } }
+  | { type: 'WALLET_SYNC'; payload?: { walletId?: string; rescan?: boolean } }
   | {
       type: 'ADDRESS_VALIDATE';
       payload: {
@@ -182,6 +258,10 @@ export type EngineRequest =
   | {
       type: 'TX_BUILD_AND_SIGN';
       payload: BuildAndSignTxPayload;
+    }
+  | {
+      type: 'TX_SEND';
+      payload: SendTxPayload;
     }
   | { type: 'SETTINGS_UPDATE'; payload: SettingsPatch }
   | { type: 'MINER_STATUS' }
@@ -220,6 +300,7 @@ export interface EngineResponseMap {
     words: string[];
   };
   WALLET_MARK_BACKED_UP: EngineStatusSnapshot;
+  WALLET_SYNC: EngineStatusSnapshot;
   ADDRESS_VALIDATE: AddressValidationResult;
   MNEMONIC_VALIDATE: {
     valid: boolean;
@@ -227,6 +308,7 @@ export interface EngineResponseMap {
     error?: string;
   };
   TX_BUILD_AND_SIGN: SignedTxResult;
+  TX_SEND: SendTxResult;
   SETTINGS_UPDATE: EngineStatusSnapshot;
   MINER_STATUS: MinerStatusSnapshot;
   MINER_CONFIGURE: MinerStatusSnapshot;

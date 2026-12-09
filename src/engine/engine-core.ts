@@ -13,6 +13,7 @@ import {
   KEYSTORE_SCHEMA_VERSION,
   toWalletSummary,
   type DerivedAddressRecord,
+  type NodeProfile,
   type PublicMetadata,
   type ScrupleNetwork,
   type VaultPayloadV1,
@@ -20,6 +21,16 @@ import {
 } from '../keystore/migrations';
 import { KeystoreStore } from '../keystore/store';
 import { getExtensionTarget, type StorageAreaLike } from '../lib/ext';
+import {
+  rpcGetAddressHistory,
+  rpcGetInfo,
+  rpcGetUtxos,
+  rpcSeenAddresses,
+  rpcSubmitTx,
+  ScrupleRpcError,
+  type ScrupleChainInfo,
+  type ScrupleRpcConfig,
+} from '../rpc/scruple-rpc';
 import type { MinerFeatureController } from './miner-feature.full';
 import type {
   AddressValidationResult,
@@ -28,10 +39,18 @@ import type {
   EngineResponseMap,
   EngineStatusSnapshot,
   NodeStatusSnapshot,
+  SendTxResult,
   SettingsPatch,
   SignedTxResult,
   VaultState,
+  WalletSyncSnapshot,
+  WalletUtxoRecord,
 } from './protocol';
+
+const FULL_RESCAN_GAP_LIMIT = 10;
+const INCREMENTAL_LOOKAHEAD = 4;
+const MAX_DISCOVERY_PER_CHAIN = 250;
+const DEFAULT_DUST_FLOOR_GRAINS = 5_000n;
 
 function generateWalletId(): string {
   const bytes = randomBytes(8);
@@ -50,6 +69,8 @@ export interface MillEngineOptions {
   /** Override compile-time flavor in tests (`false` simulates `store`, `true` simulates `full`). */
   miningEnabled?: boolean;
   now?: () => number;
+  /** Override fetch implementation for Scruple JSON-RPC tests. */
+  fetchImpl?: typeof fetch;
 }
 
 export type EngineEventListener = (event: EngineEvent) => void;
@@ -60,7 +81,10 @@ export class MillEngine {
   private readonly now: () => number;
   private readonly miningEnabled: boolean;
   private readonly minerFeature: MinerFeatureController | null;
+  private readonly fetchImpl?: typeof fetch;
   private readonly listeners = new Set<EngineEventListener>();
+  private readonly walletSyncById = new Map<string, WalletSyncSnapshot>();
+  private readonly activeSyncPromises = new Map<string, Promise<EngineStatusSnapshot>>();
 
   private initialized = false;
   private vaultExists = false;
@@ -78,6 +102,7 @@ export class MillEngine {
     });
     this.kdfIterations = options?.kdfIterations ?? PBKDF2_ITERATIONS;
     this.now = options?.now ?? (() => Date.now());
+    this.fetchImpl = options?.fetchImpl;
     const compileTimeMining = typeof __MILL_MINING__ !== 'undefined' ? __MILL_MINING__ : false;
     this.miningEnabled = compileTimeMining && (options?.miningEnabled ?? true);
     this.minerFeature =
@@ -121,6 +146,22 @@ export class MillEngine {
     this.initialized = true;
   }
 
+  private getActiveNodeProfile(nodeId?: string): NodeProfile {
+    const meta = this.metadata!;
+    return (
+      meta.nodeProfiles.find((n) => n.id === (nodeId ?? meta.activeNodeId)) ??
+      meta.nodeProfiles[0]!
+    );
+  }
+
+  private buildRpcConfig(profile: NodeProfile): ScrupleRpcConfig {
+    return {
+      url: profile.url,
+      token: profile.rpcToken,
+      fetchImpl: this.fetchImpl,
+    };
+  }
+
   private buildDefaultNodeStatus(meta: PublicMetadata): NodeStatusSnapshot {
     const profile =
       meta.nodeProfiles.find((n) => n.id === meta.activeNodeId) ?? meta.nodeProfiles[0]!;
@@ -132,7 +173,12 @@ export class MillEngine {
       network: profile.network,
       blockHeight: null,
       peerCount: null,
+      mempoolLen: null,
+      coinbaseMaturity: null,
+      dustFloorGrains: null,
+      tipHash: null,
       lastCheckedAt: null,
+      errorCode: null,
       errorMessage: null,
     };
   }
@@ -152,11 +198,16 @@ export class MillEngine {
         : this.metadata.wallets;
     const activeWallet =
       wallets.find((w) => w.id === this.metadata!.activeWalletId) ?? wallets[0] ?? null;
+    const activeWalletSync =
+      activeWallet && this.getVaultState() === 'unlocked'
+        ? this.walletSyncById.get(activeWallet.id) ?? null
+        : null;
 
     const base: EngineStatusSnapshot = {
       flavor: __MILL_MINING__ && this.miningEnabled ? 'full' : 'store',
       vaultState: this.getVaultState(),
       activeWallet,
+      activeWalletSync,
       wallets,
       metadata: this.metadata,
       node: this.nodeState ?? this.buildDefaultNodeStatus(this.metadata),
@@ -226,10 +277,412 @@ export class MillEngine {
       addresses: [addrRecord],
       primaryAddress: derived0.address,
       balanceGrains: '0',
+      immatureBalanceGrains: '0',
       backedUpAt: isImported ? ts : null,
     };
 
     return { record, words };
+  }
+
+  private async probeNodeInternal(nodeId?: string): Promise<{
+    node: NodeStatusSnapshot;
+    info: ScrupleChainInfo | null;
+  }> {
+    const profile = this.getActiveNodeProfile(nodeId);
+    const checkedAt = this.now();
+    const expectedNetwork = this.metadata!.network;
+
+    this.nodeState = {
+      ...(this.nodeState ?? this.buildDefaultNodeStatus(this.metadata!)),
+      state: 'connecting',
+      profileId: profile.id,
+      label: profile.label,
+      url: profile.url,
+      network: profile.network,
+      errorCode: null,
+      errorMessage: null,
+    };
+    this.emit({ type: 'STATE_CHANGED', snapshot: this.getStatusSnapshot() });
+
+    try {
+      const info = await rpcGetInfo(this.buildRpcConfig(profile));
+
+      if (info.network !== expectedNetwork) {
+        this.nodeState = {
+          state: 'error',
+          profileId: profile.id,
+          label: profile.label,
+          url: profile.url,
+          network: info.network,
+          blockHeight: info.height,
+          peerCount: info.connectedPeers,
+          mempoolLen: info.mempoolLen,
+          coinbaseMaturity: info.coinbaseMaturity,
+          dustFloorGrains: info.dustFloorGrains,
+          tipHash: info.tipHash,
+          lastCheckedAt: checkedAt,
+          errorCode: 'NETWORK_MISMATCH',
+          errorMessage: `Node is running ${info.network}, but Mill is set to ${expectedNetwork}. Switch network in Settings.`,
+        };
+        this.emit({ type: 'STATE_CHANGED', snapshot: this.getStatusSnapshot() });
+        return { node: this.nodeState, info: null };
+      }
+
+      this.nodeState = {
+        state: 'connected',
+        profileId: profile.id,
+        label: profile.label,
+        url: profile.url,
+        network: info.network,
+        blockHeight: info.height,
+        peerCount: info.connectedPeers,
+        mempoolLen: info.mempoolLen,
+        coinbaseMaturity: info.coinbaseMaturity,
+        dustFloorGrains: info.dustFloorGrains,
+        tipHash: info.tipHash,
+        lastCheckedAt: checkedAt,
+        errorCode: null,
+        errorMessage: null,
+      };
+      this.emit({ type: 'STATE_CHANGED', snapshot: this.getStatusSnapshot() });
+      return { node: this.nodeState, info };
+    } catch (err) {
+      const rpcErr = err instanceof ScrupleRpcError ? err : null;
+      this.nodeState = {
+        state: rpcErr?.code === 'UNAUTHORIZED' ? 'error' : 'disconnected',
+        profileId: profile.id,
+        label: profile.label,
+        url: profile.url,
+        network: profile.network,
+        blockHeight: null,
+        peerCount: null,
+        mempoolLen: null,
+        coinbaseMaturity: null,
+        dustFloorGrains: null,
+        tipHash: null,
+        lastCheckedAt: checkedAt,
+        errorCode: rpcErr?.code ?? 'OFFLINE',
+        errorMessage: err instanceof Error ? err.message : 'Unable to reach Scruple node',
+      };
+      this.emit({ type: 'STATE_CHANGED', snapshot: this.getStatusSnapshot() });
+      return { node: this.nodeState, info: null };
+    }
+  }
+
+  /**
+   * Synchronize a wallet's HD addresses (even receive + odd change gap-limit discovery),
+   * live UTXOs (spendable vs immature coinbase), and recent transaction history against
+   * the active Scruple node.
+   */
+  private async syncWalletInternal(
+    walletId?: string,
+    rescan = false,
+  ): Promise<EngineStatusSnapshot> {
+    if (this.getVaultState() !== 'unlocked' || !this.unlockedPayload || !this.sessionKey) {
+      await this.probeNodeInternal();
+      return this.getStatusSnapshot();
+    }
+
+    const targetId = walletId ?? this.metadata!.activeWalletId;
+    const wallet =
+      this.unlockedPayload.wallets.find((w) => w.id === targetId) ??
+      this.unlockedPayload.wallets[0];
+    if (!wallet) {
+      await this.probeNodeInternal();
+      return this.getStatusSnapshot();
+    }
+
+    const existingPromise = this.activeSyncPromises.get(wallet.id);
+    if (existingPromise && !rescan) {
+      return existingPromise;
+    }
+
+    const run = (async (): Promise<EngineStatusSnapshot> => {
+      const prevSync = this.walletSyncById.get(wallet.id);
+      this.walletSyncById.set(wallet.id, {
+        walletId: wallet.id,
+        syncing: true,
+        syncedHeight: prevSync?.syncedHeight ?? null,
+        syncedAt: prevSync?.syncedAt ?? null,
+        spendableGrains: wallet.balanceGrains,
+        immatureGrains: wallet.immatureBalanceGrains,
+        utxos: prevSync?.utxos ?? [],
+        history: prevSync?.history ?? [],
+        discoveredAddresses: wallet.addresses.length,
+        error: null,
+      });
+      this.emit({ type: 'STATE_CHANGED', snapshot: this.getStatusSnapshot() });
+
+      const { node, info } = await this.probeNodeInternal();
+      if (!info) {
+        this.walletSyncById.set(wallet.id, {
+          walletId: wallet.id,
+          syncing: false,
+          syncedHeight: prevSync?.syncedHeight ?? null,
+          syncedAt: prevSync?.syncedAt ?? null,
+          spendableGrains: wallet.balanceGrains,
+          immatureGrains: wallet.immatureBalanceGrains,
+          utxos: prevSync?.utxos ?? [],
+          history: prevSync?.history ?? [],
+          discoveredAddresses: wallet.addresses.length,
+          error: node.errorMessage ?? 'Node is offline',
+        });
+        const snap = this.getStatusSnapshot();
+        this.emit({ type: 'STATE_CHANGED', snapshot: snap });
+        return snap;
+      }
+
+      const ts = this.now();
+      const network = this.metadata!.network;
+      const rpcConfig = this.buildRpcConfig(this.getActiveNodeProfile());
+      const masterSeedHex = await this.ensureMasterSeedHex(wallet);
+
+      const candidateByIndex = new Map<number, DerivedAddressRecord>();
+      for (const addr of wallet.addresses) {
+        candidateByIndex.set(addr.index, addr);
+      }
+
+      const gapLimit =
+        rescan || !prevSync?.syncedAt ? FULL_RESCAN_GAP_LIMIT : INCREMENTAL_LOOKAHEAD;
+
+      let highestSeenReceive = wallet.addresses
+        .filter((a) => a.kind === 'receive')
+        .reduce((max, a) => Math.max(max, a.index), -2);
+      let highestSeenChange = wallet.addresses
+        .filter((a) => a.kind === 'change')
+        .reduce((max, a) => Math.max(max, a.index), -1);
+
+      const checkedIndices = new Set<number>();
+      const seenHashes = new Set<string>();
+
+      try {
+        while (true) {
+          const receiveTargetMax = Math.min(
+            Math.max(highestSeenReceive + 2 * gapLimit, 2 * (gapLimit - 1)),
+            2 * (MAX_DISCOVERY_PER_CHAIN - 1),
+          );
+          const changeTargetMax = Math.min(
+            Math.max(highestSeenChange + 2 * gapLimit, 2 * gapLimit - 1),
+            2 * MAX_DISCOVERY_PER_CHAIN - 1,
+          );
+
+          const batchIndices: number[] = [];
+          for (let i = 0; i <= receiveTargetMax; i += 2) {
+            if (!checkedIndices.has(i)) batchIndices.push(i);
+          }
+          for (let i = 1; i <= changeTargetMax; i += 2) {
+            if (!checkedIndices.has(i)) batchIndices.push(i);
+          }
+          if (batchIndices.length === 0) break;
+
+          const batchHashes: string[] = [];
+          const hashToIndex = new Map<string, number>();
+
+          for (const idx of batchIndices) {
+            let rec = candidateByIndex.get(idx);
+            if (!rec) {
+              const derived = await deriveScrupleAddress(masterSeedHex, idx, network);
+              rec = {
+                index: idx,
+                kind: idx % 2 === 0 ? 'receive' : 'change',
+                addressHashHex: derived.addrHashHex.toLowerCase(),
+                pubkeyHex: derived.pubkeyHex,
+                address: derived.address,
+                createdAt: ts,
+              };
+              candidateByIndex.set(idx, rec);
+            }
+            const h = rec.addressHashHex.toLowerCase();
+            checkedIndices.add(idx);
+            batchHashes.push(h);
+            hashToIndex.set(h, idx);
+          }
+
+          let batchSeen: Set<string>;
+          try {
+            batchSeen = await rpcSeenAddresses(rpcConfig, batchHashes);
+          } catch {
+            // Fallback for older nodes without seen_addresses: check current UTXOs directly.
+            const fallbackUtxos = await rpcGetUtxos(rpcConfig, batchHashes);
+            batchSeen = new Set(fallbackUtxos.map((u) => u.addrHashHex));
+          }
+
+          let expanded = false;
+          for (const h of batchSeen) {
+            seenHashes.add(h);
+            const idx = hashToIndex.get(h);
+            if (idx === undefined) continue;
+            if (idx % 2 === 0 && idx > highestSeenReceive) {
+              highestSeenReceive = idx;
+              expanded = true;
+            } else if (idx % 2 === 1 && idx > highestSeenChange) {
+              highestSeenChange = idx;
+              expanded = true;
+            }
+          }
+
+          if (!expanded) break;
+        }
+
+        // Query live UTXOs across all candidate hashes (including lookahead for 0-conf/newly funded outputs).
+        const allCandidates = Array.from(candidateByIndex.values()).sort((a, b) => a.index - b.index);
+        const allCandidateHashes = allCandidates.map((a) => a.addressHashHex.toLowerCase());
+        const hashToCandidate = new Map<string, DerivedAddressRecord>(
+          allCandidates.map((a) => [a.addressHashHex.toLowerCase(), a]),
+        );
+
+        const rawUtxos = await rpcGetUtxos(rpcConfig, allCandidateHashes);
+
+        // Promote any address holding a live UTXO into the persisted wallet address set.
+        for (const u of rawUtxos) {
+          const rec = hashToCandidate.get(u.addrHashHex);
+          if (!rec) continue;
+          seenHashes.add(u.addrHashHex);
+          if (rec.kind === 'receive' && rec.index > highestSeenReceive) {
+            highestSeenReceive = rec.index;
+          } else if (rec.kind === 'change' && rec.index > highestSeenChange) {
+            highestSeenChange = rec.index;
+          }
+        }
+
+        // Keep all previously persisted addresses plus every receive/change address up through the highest seen index.
+        const existingIndexSet = new Set(wallet.addresses.map((a) => a.index));
+        const persistedAddresses = allCandidates.filter((rec) => {
+          if (rec.index === 0 || existingIndexSet.has(rec.index)) return true;
+          if (rec.kind === 'receive' && rec.index <= highestSeenReceive) return true;
+          if (rec.kind === 'change' && rec.index <= highestSeenChange) return true;
+          return seenHashes.has(rec.addressHashHex.toLowerCase());
+        });
+
+        const nextReceiveIndex = Math.max(
+          wallet.nextReceiveIndex,
+          highestSeenReceive >= 0 ? highestSeenReceive + 2 : 2,
+        );
+        const nextChangeIndex = Math.max(
+          wallet.nextChangeIndex,
+          highestSeenChange >= 1 ? highestSeenChange + 2 : 1,
+        );
+
+        let spendableTotal = 0n;
+        let immatureTotal = 0n;
+        const utxos: WalletUtxoRecord[] = [];
+
+        for (const u of rawUtxos) {
+          const rec = hashToCandidate.get(u.addrHashHex);
+          if (!rec) continue;
+          const amt = BigInt(u.amountGrains);
+          if (u.mature) {
+            spendableTotal += amt;
+          } else {
+            immatureTotal += amt;
+          }
+          utxos.push({
+            outpointKey: u.outpointKey,
+            height: u.height,
+            txIndex: u.txIndex,
+            outIndex: u.outIndex,
+            txidHex: u.txidHex,
+            addrHashHex: u.addrHashHex,
+            address: rec.address,
+            hdIndex: rec.index,
+            addressKind: rec.kind,
+            amountGrains: u.amountGrains,
+            isCoinbase: u.isCoinbase,
+            mature: u.mature,
+            confirmations: info.height >= u.height ? info.height - u.height + 1 : 0,
+          });
+        }
+
+        // Sort UTXOs newest first, then largest amount.
+        utxos.sort((a, b) => {
+          if (b.height !== a.height) return b.height - a.height;
+          const diff = BigInt(b.amountGrains) - BigInt(a.amountGrains);
+          return diff > 0n ? 1 : diff < 0n ? -1 : 0;
+        });
+
+        const persistedHashes = persistedAddresses.map((a) => a.addressHashHex.toLowerCase());
+        let history = prevSync?.history ?? [];
+        try {
+          history = await rpcGetAddressHistory(rpcConfig, persistedHashes, {
+            includeMempool: true,
+            limit: 50,
+          });
+        } catch {
+          // Keep existing history if address_history is unavailable or timed out.
+        }
+
+        const newSpendableStr = spendableTotal.toString();
+        const newImmatureStr = immatureTotal.toString();
+        const addressesChanged =
+          persistedAddresses.length !== wallet.addresses.length ||
+          nextReceiveIndex !== wallet.nextReceiveIndex ||
+          nextChangeIndex !== wallet.nextChangeIndex;
+        const balancesChanged =
+          wallet.balanceGrains !== newSpendableStr ||
+          wallet.immatureBalanceGrains !== newImmatureStr;
+
+        if (addressesChanged || balancesChanged) {
+          wallet.addresses = persistedAddresses;
+          wallet.nextReceiveIndex = nextReceiveIndex;
+          wallet.nextChangeIndex = nextChangeIndex;
+          wallet.balanceGrains = newSpendableStr;
+          wallet.immatureBalanceGrains = newImmatureStr;
+          if (persistedAddresses[0]) {
+            wallet.primaryAddress = persistedAddresses[0].address;
+          }
+          if (this.unlockedPayload && this.sessionKey) {
+            this.metadata = await this.store.persistUnlockedPayload(
+              this.unlockedPayload,
+              this.sessionKey,
+              ts,
+            );
+          }
+        }
+
+        this.walletSyncById.set(wallet.id, {
+          walletId: wallet.id,
+          syncing: false,
+          syncedHeight: info.height,
+          syncedAt: ts,
+          spendableGrains: newSpendableStr,
+          immatureGrains: newImmatureStr,
+          utxos,
+          history,
+          discoveredAddresses: persistedAddresses.length,
+          error: null,
+        });
+
+        const snap = this.getStatusSnapshot();
+        this.emit({ type: 'STATE_CHANGED', snapshot: snap });
+        return snap;
+      } catch (err) {
+        const message = err instanceof Error ? err.message : 'Wallet sync failed';
+        this.walletSyncById.set(wallet.id, {
+          walletId: wallet.id,
+          syncing: false,
+          syncedHeight: prevSync?.syncedHeight ?? null,
+          syncedAt: prevSync?.syncedAt ?? null,
+          spendableGrains: wallet.balanceGrains,
+          immatureGrains: wallet.immatureBalanceGrains,
+          utxos: prevSync?.utxos ?? [],
+          history: prevSync?.history ?? [],
+          discoveredAddresses: wallet.addresses.length,
+          error: message,
+        });
+        const snap = this.getStatusSnapshot();
+        this.emit({ type: 'STATE_CHANGED', snapshot: snap });
+        return snap;
+      }
+    })();
+
+    this.activeSyncPromises.set(wallet.id, run);
+    try {
+      return await run;
+    } finally {
+      if (this.activeSyncPromises.get(wallet.id) === run) {
+        this.activeSyncPromises.delete(wallet.id);
+      }
+    }
   }
 
   private async ensureMasterSeedHex(wallet: WalletSecretRecord): Promise<string> {
@@ -682,6 +1135,168 @@ export class MillEngine {
         return result as EngineResponseMap[R['type']];
       }
 
+      case 'WALLET_SYNC': {
+        await this.touchActivity();
+        const status = await this.syncWalletInternal(
+          request.payload?.walletId,
+          Boolean(request.payload?.rescan),
+        );
+        return status as EngineResponseMap[R['type']];
+      }
+
+      case 'TX_SEND': {
+        if (this.getVaultState() !== 'unlocked' || !this.unlockedPayload || !this.sessionKey) {
+          throw new Error('Vault must be unlocked to send transactions');
+        }
+        await this.touchActivity();
+        const ts = this.now();
+        const network = this.metadata!.network;
+        const targetId = request.payload.walletId ?? this.metadata!.activeWalletId;
+        const wallet =
+          this.unlockedPayload.wallets.find((w) => w.id === targetId) ??
+          this.unlockedPayload.wallets[0];
+        if (!wallet) {
+          throw new Error('No wallet available in vault');
+        }
+
+        const addrCheck = await validateScrupleAddress(request.payload.toAddress, network);
+        if (!addrCheck.valid || !addrCheck.canonicalAddress) {
+          throw new Error(addrCheck.error ?? `Invalid ${network} Scruple address`);
+        }
+
+        const amountGrains = BigInt(request.payload.amountGrains);
+        const dustFloor = this.nodeState?.dustFloorGrains
+          ? BigInt(this.nodeState.dustFloorGrains)
+          : DEFAULT_DUST_FLOOR_GRAINS;
+        if (amountGrains < dustFloor) {
+          throw new Error(`Amount must be at least dust floor (${dustFloor.toString()} grains)`);
+        }
+
+        // Ensure fresh UTXO view before selecting inputs.
+        let sync = this.walletSyncById.get(wallet.id);
+        if (!sync || sync.syncedAt === null) {
+          await this.syncWalletInternal(wallet.id, false);
+          sync = this.walletSyncById.get(wallet.id);
+        }
+        if (!sync || this.nodeState?.state !== 'connected') {
+          throw new Error(
+            this.nodeState?.errorMessage ?? 'Connect to a Scruple node before sending.',
+          );
+        }
+
+        const selectedSet =
+          request.payload.selectedOutpoints && request.payload.selectedOutpoints.length > 0
+            ? new Set(request.payload.selectedOutpoints)
+            : null;
+
+        const candidates = sync.utxos
+          .filter((u) => u.mature && (!selectedSet || selectedSet.has(u.outpointKey)))
+          .sort((a, b) => {
+            const diff = BigInt(b.amountGrains) - BigInt(a.amountGrains);
+            return diff > 0n ? 1 : diff < 0n ? -1 : 0;
+          });
+
+        if (candidates.length === 0) {
+          throw new Error('No spendable mature UTXOs available.');
+        }
+
+        const feeRate = Math.max(1, Math.round(request.payload.feeRateGrainsPerByte ?? 1));
+        const masterSeedHex = await this.ensureMasterSeedHex(wallet);
+        const changeIndex = wallet.nextChangeIndex;
+        const existingChange = wallet.addresses.find((a) => a.index === changeIndex);
+        const changeDerived = existingChange
+          ? null
+          : await deriveScrupleAddress(masterSeedHex, changeIndex, network);
+        const changeAddress = existingChange?.address ?? changeDerived!.address;
+
+        // Greedy largest-first coin selection with exact SQIsign fee verification via WASM.
+        const chosen: WalletUtxoRecord[] = [];
+        let chosenSum = 0n;
+        let built: Awaited<ReturnType<typeof buildAndSignScrupleTx>> | null = null;
+        let lastBuildError: unknown = null;
+
+        for (const utxo of candidates) {
+          chosen.push(utxo);
+          chosenSum += BigInt(utxo.amountGrains);
+          const estimatedBytes = BigInt(160 + chosen.length * 290 + 80);
+          const estimatedFee = estimatedBytes * BigInt(feeRate);
+          if (chosenSum < amountGrains + estimatedFee) {
+            continue;
+          }
+          try {
+            built = await buildAndSignScrupleTx({
+              network,
+              masterSeedHex,
+              inputs: chosen.map((u) => ({
+                height: u.height,
+                txIndex: u.txIndex,
+                outIndex: u.outIndex,
+                txidHex: u.txidHex,
+                amountGrains: u.amountGrains,
+                addrHashHex: u.addrHashHex,
+                hdIndex: u.hdIndex,
+                isCoinbase: u.isCoinbase,
+              })),
+              outputs: [{ address: addrCheck.canonicalAddress, amountGrains: amountGrains.toString() }],
+              changeAddress,
+              feeRateGrainsPerByte: feeRate,
+            });
+            break;
+          } catch (err) {
+            lastBuildError = err;
+            // Try adding another UTXO if fees pushed required input total slightly higher.
+          }
+        }
+
+        if (!built) {
+          const detail =
+            lastBuildError instanceof Error ? lastBuildError.message : 'Insufficient spendable balance for amount + fee';
+          throw new Error(detail);
+        }
+
+        const rpcConfig = this.buildRpcConfig(this.getActiveNodeProfile());
+        const submitted = await rpcSubmitTx(
+          rpcConfig,
+          built.rawTxHex,
+          Boolean(request.payload.fastFluff),
+        );
+
+        const hasChange = BigInt(built.changeGrains) > 0n;
+        if (hasChange && changeDerived) {
+          wallet.addresses.push({
+            index: changeIndex,
+            kind: 'change',
+            addressHashHex: changeDerived.addrHashHex.toLowerCase(),
+            pubkeyHex: changeDerived.pubkeyHex,
+            address: changeDerived.address,
+            createdAt: ts,
+          });
+          if (changeIndex >= wallet.nextChangeIndex) {
+            wallet.nextChangeIndex = changeIndex + 2;
+          }
+          this.metadata = await this.store.persistUnlockedPayload(
+            this.unlockedPayload,
+            this.sessionKey,
+            ts,
+          );
+        }
+
+        // Refresh UTXOs and activity immediately after broadcast.
+        const updatedStatus = await this.syncWalletInternal(wallet.id, false);
+        const sendResult: SendTxResult = {
+          txid: submitted.txid || built.txid,
+          wtxid: built.wtxid,
+          feeGrains: submitted.feeGrains || built.feeGrains,
+          changeGrains: built.changeGrains,
+          sizeBytes: submitted.bytes || built.sizeBytes,
+          inputsCount: built.inputsCount,
+          outputsCount: built.outputsCount,
+          fastFluff: submitted.fastFluff,
+          status: updatedStatus,
+        };
+        return sendResult as EngineResponseMap[R['type']];
+      }
+
       case 'SETTINGS_UPDATE': {
         await this.touchActivity();
         const ts = this.now();
@@ -703,6 +1318,7 @@ export class MillEngine {
         });
 
         if (patch.network && patch.network !== prevNetwork) {
+          this.walletSyncById.clear();
           await this.reencodeWalletsForNetwork(patch.network, ts);
         }
 
@@ -715,24 +1331,8 @@ export class MillEngine {
       }
 
       case 'NODE_PING': {
-        const profile =
-          this.metadata!.nodeProfiles.find(
-            (n) => n.id === (request.payload?.nodeId ?? this.metadata!.activeNodeId),
-          ) ?? this.metadata!.nodeProfiles[0]!;
-        this.nodeState = {
-          state: 'disconnected',
-          profileId: profile.id,
-          label: profile.label,
-          url: profile.url,
-          network: profile.network,
-          blockHeight: null,
-          peerCount: null,
-          lastCheckedAt: this.now(),
-          errorMessage: 'JSON-RPC client connects in Phase 2',
-        };
-        const status = this.getStatusSnapshot();
-        this.emit({ type: 'STATE_CHANGED', snapshot: status });
-        return this.nodeState as EngineResponseMap[R['type']];
+        const { node } = await this.probeNodeInternal(request.payload?.nodeId);
+        return node as EngineResponseMap[R['type']];
       }
 
       case 'VAULT_RESET': {
@@ -742,6 +1342,7 @@ export class MillEngine {
         this.sessionKey = null;
         this.unlockedAt = null;
         this.lastActivityAt = null;
+        this.walletSyncById.clear();
         this.metadata = await this.store.loadPublicMetadata();
         this.nodeState = this.buildDefaultNodeStatus(this.metadata);
         const status = this.getStatusSnapshot();
@@ -776,6 +1377,7 @@ export class MillEngine {
     this.sessionKey = null;
     this.unlockedAt = null;
     this.lastActivityAt = null;
+    this.walletSyncById.clear();
     await this.store.clearSession();
 
     if (wasUnlocked) {

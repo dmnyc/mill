@@ -215,3 +215,26 @@ export async function openScannerTab(): Promise<void> {
     window.open(url, '_blank', 'noopener,noreferrer');
   }
 }
+
+/**
+ * Request optional MV3 host permission for a user-configured Scruple RPC URL.
+ * Loopback hosts (`127.0.0.1` and `localhost`) are already granted statically.
+ */
+export async function requestHostPermissionForUrl(rawUrl: string): Promise<boolean> {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.hostname === '127.0.0.1' || parsed.hostname === 'localhost') {
+      return true;
+    }
+    const permissions = getPermissions();
+    if (!permissions?.request) {
+      return true;
+    }
+    const originPattern = `${parsed.protocol}//${parsed.hostname}/*`;
+    const already = await permissions.contains?.({ origins: [originPattern] });
+    if (already) return true;
+    return await permissions.request({ origins: [originPattern] });
+  } catch {
+    return false;
+  }
+}

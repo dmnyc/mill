@@ -52,6 +52,7 @@ function makeSamplePayload(): VaultPayloadV1 {
         ],
         primaryAddress: 'xsl1ptest0000000000000000000000000000000000',
         balanceGrains: '125000000',
+        immatureBalanceGrains: '0',
         backedUpAt: null,
       },
     ],

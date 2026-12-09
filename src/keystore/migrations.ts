@@ -17,6 +17,8 @@ export interface NodeProfile {
   label: string;
   url: string;
   network: ScrupleNetwork;
+  /** Optional Scruple RPC `.cookie` hex or static `--rpc-token` auth secret. */
+  rpcToken?: string;
 }
 
 export interface PoolProfile {
@@ -53,8 +55,10 @@ export interface WalletSecretRecord {
   addresses: DerivedAddressRecord[];
   /** Primary receiving address (index 0, Bech32m-encoded for active network). */
   primaryAddress: string;
-  /** Cached spendable balance in exact integer grains (stringified bigint). */
+  /** Cached spendable (mature) balance in exact integer grains (stringified bigint). */
   balanceGrains: string;
+  /** Cached immature coinbase balance in exact integer grains (stringified bigint). */
+  immatureBalanceGrains: string;
   /** Epoch ms when the user confirmed/verified offline backup of the 24 words, or null if unbacked. */
   backedUpAt: number | null;
 }
@@ -70,6 +74,7 @@ export interface WalletSummary {
   nextReceiveIndex: number;
   nextChangeIndex: number;
   balanceGrains: string;
+  immatureBalanceGrains: string;
   backedUpAt: number | null;
 }
 
@@ -303,6 +308,11 @@ export function migrateVaultPayload(raw: unknown): VaultPayloadV1 {
         ? entry.balanceGrains
         : '0';
 
+    const immatureBalanceGrains =
+      typeof entry.immatureBalanceGrains === 'string' && /^\d+$/.test(entry.immatureBalanceGrains)
+        ? entry.immatureBalanceGrains
+        : '0';
+
     const backedUpAt =
       typeof entry.backedUpAt === 'number' && Number.isFinite(entry.backedUpAt) && entry.backedUpAt > 0
         ? entry.backedUpAt
@@ -321,6 +331,7 @@ export function migrateVaultPayload(raw: unknown): VaultPayloadV1 {
       addresses,
       primaryAddress,
       balanceGrains,
+      immatureBalanceGrains,
       backedUpAt,
     };
   });
@@ -394,6 +405,10 @@ export function migratePublicMetadata(raw: unknown): PublicMetadata {
               typeof w.balanceGrains === 'string' && /^\d+$/.test(w.balanceGrains)
                 ? w.balanceGrains
                 : '0',
+            immatureBalanceGrains:
+              typeof w.immatureBalanceGrains === 'string' && /^\d+$/.test(w.immatureBalanceGrains)
+                ? w.immatureBalanceGrains
+                : '0',
             backedUpAt:
               typeof w.backedUpAt === 'number' && Number.isFinite(w.backedUpAt) && w.backedUpAt > 0
                 ? w.backedUpAt
@@ -410,8 +425,13 @@ export function migratePublicMetadata(raw: unknown): PublicMetadata {
   const nodeProfiles =
     Array.isArray(raw.nodeProfiles) && raw.nodeProfiles.length > 0
       ? (raw.nodeProfiles as NodeProfile[]).map((n) => ({
-          ...n,
+          id: typeof n.id === 'string' && n.id ? n.id : 'node-custom',
+          label: typeof n.label === 'string' && n.label ? n.label : 'Scruple Node',
+          url: typeof n.url === 'string' && n.url ? n.url : 'http://127.0.0.1:18332',
           network: normalizeNetwork(n.network),
+          ...(typeof n.rpcToken === 'string' && n.rpcToken.trim()
+            ? { rpcToken: n.rpcToken.trim() }
+            : {}),
         }))
       : defaults.nodeProfiles;
   const activeNodeId =
@@ -457,6 +477,7 @@ export function toWalletSummary(record: WalletSecretRecord): WalletSummary {
     nextReceiveIndex: record.nextReceiveIndex,
     nextChangeIndex: record.nextChangeIndex,
     balanceGrains: record.balanceGrains,
+    immatureBalanceGrains: record.immatureBalanceGrains,
     backedUpAt: record.backedUpAt,
   };
 }

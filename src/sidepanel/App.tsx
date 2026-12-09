@@ -70,10 +70,25 @@ function MillSidePanelShell() {
 
   const theme = status?.metadata.theme ?? 'dark';
   const ambientScene = status?.metadata.ambientScene ?? true;
+  const vaultState = status?.vaultState;
+  const activeWalletId = status?.activeWallet?.id ?? null;
+  const activeNodeId = status?.metadata.activeNodeId ?? null;
+  const activeNetwork = status?.metadata.network ?? null;
+  const activeNodeProfile = status?.metadata.nodeProfiles.find((n) => n.id === activeNodeId);
+  const activeNodeKey = activeNodeProfile
+    ? `${activeNodeProfile.id}|${activeNodeProfile.url}|${Boolean(activeNodeProfile.rpcToken)}`
+    : '';
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
   }, [theme]);
+
+  useEffect(() => {
+    if (vaultState !== 'unlocked' || !activeWalletId || !activeNodeKey) return;
+    void walletClient.syncWallet({ walletId: activeWalletId }).catch(() => {
+      // Sync errors are surfaced via STATE_CHANGED snapshot on node/activeWalletSync.
+    });
+  }, [vaultState, activeWalletId, activeNodeKey, activeNetwork]);
 
   const handleUpdateSettings = useCallback(
     async (patch: SettingsPatch) => {
@@ -231,11 +246,16 @@ function MillSidePanelShell() {
                 status={status}
                 onToggleUnit={(unit) => void handleUpdateSettings({ unit })}
                 onStatusChange={setStatus}
+                onOpenSettings={() => setActiveTab('settings')}
               />
             ) : __MILL_MINING__ && activeTab === 'mine' ? (
               <MineTabView status={status} onStatusChange={setStatus} />
             ) : activeTab === 'coins' ? (
-              <CoinsTab status={status} />
+              <CoinsTab
+                status={status}
+                onStatusChange={setStatus}
+                onOpenSettings={() => setActiveTab('settings')}
+              />
             ) : (
               <SettingsTab
                 status={status}

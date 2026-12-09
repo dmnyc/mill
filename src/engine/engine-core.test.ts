@@ -297,4 +297,205 @@ describe('MillEngine protocol & lock/unlock/auto-lock transitions', () => {
     const postSignStatus = await engine.handle({ type: 'WALLET_STATUS' });
     expect(postSignStatus.activeWallet?.nextChangeIndex).toBe(3);
   });
+
+  it('syncs imported wallet via HD gap-limit discovery (receive + change), tracks mature/immature balances, and broadcasts TX_SEND', async () => {
+    const { deriveScrupleAddress, mnemonicToMasterSeedHex } = await import('../crypto/scruple-wasm');
+    const localArea = new MemoryStorageArea();
+    const sessionArea = new MemoryStorageArea();
+    const canonical24 = [...Array<string>(23).fill('abandon'), 'art'];
+    const masterSeedHex = await mnemonicToMasterSeedHex(canonical24);
+
+    // Pre-compute receive #2 and change #1 so mock node holds UTXOs on addresses not yet derived at import time.
+    const receive2 = await deriveScrupleAddress(masterSeedHex, 2, 'mainnet');
+    const change1 = await deriveScrupleAddress(masterSeedHex, 1, 'mainnet');
+
+    const hexToBytes = (hex: string) =>
+      Array.from({ length: 32 }, (_, i) => Number.parseInt(hex.slice(i * 2, i * 2 + 2), 16));
+
+    const REQUIRED_COOKIE = 'test-cookie-secret';
+    let mockNetwork: 'mainnet' | 'testnet' = 'mainnet';
+    let submittedHex: string | null = null;
+    let spentMature = false;
+
+    const mockFetch: typeof fetch = async (_input, init) => {
+      const headers = new Headers(init?.headers);
+      if (headers.get('X-Scruple-Cookie') !== REQUIRED_COOKIE) {
+        return new Response(JSON.stringify({ ok: false, error: 'unauthorized' }), {
+          status: 401,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+
+      const body = JSON.parse(String(init?.body ?? '{}')) as {
+        method: string;
+        params: Record<string, unknown>;
+      };
+
+      const ok = (result: unknown) =>
+        new Response(JSON.stringify({ ok: true, result }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+
+      switch (body.method) {
+        case 'info':
+          return ok({
+            height: 250,
+            header_height: 250,
+            tip_hash: '11'.repeat(32),
+            genesis_hash: '00'.repeat(32),
+            mempool_len: submittedHex ? 1 : 0,
+            mempool_bytes: submittedHex ? 1500 : 0,
+            utxo_count: 500,
+            connected_peers: 6,
+            network: mockNetwork,
+            coinbase_maturity: 100,
+            block_reward: 5_000_000_000,
+            dust_floor: 5_000,
+            txindex: true,
+          });
+
+        case 'seen_addresses': {
+          const requested = new Set(
+            ((body.params.addr_hashes as string[]) ?? []).map((h) => h.toLowerCase()),
+          );
+          const seen: string[] = [];
+          if (requested.has(receive2.addrHashHex)) seen.push(receive2.addrHashHex);
+          if (requested.has(change1.addrHashHex)) seen.push(change1.addrHashHex);
+          return ok(seen);
+        }
+
+        case 'utxos': {
+          const requested = new Set(
+            ((body.params.addr_hashes as string[]) ?? []).map((h) => h.toLowerCase()),
+          );
+          const out: unknown[] = [];
+          if (!spentMature && requested.has(receive2.addrHashHex)) {
+            out.push({
+              outpoint: { height: 100, tx_index: 1, out_index: 0 },
+              utxo: {
+                txid: hexToBytes('aa'.repeat(32)),
+                output: {
+                  amount: 100_000_000, // 1 XSL mature
+                  addr_version: 1,
+                  addr_hash: hexToBytes(receive2.addrHashHex),
+                },
+                is_coinbase: false,
+              },
+              mature: true,
+            });
+          }
+          if (requested.has(change1.addrHashHex)) {
+            out.push({
+              outpoint: { height: 245, tx_index: 0, out_index: 0 },
+              utxo: {
+                txid: hexToBytes('bb'.repeat(32)),
+                output: {
+                  amount: 50_000_000, // 0.5 XSL immature coinbase
+                  addr_version: 1,
+                  addr_hash: hexToBytes(change1.addrHashHex),
+                },
+                is_coinbase: true,
+              },
+              mature: false,
+            });
+          }
+          return ok(out);
+        }
+
+        case 'address_history':
+          return ok([
+            {
+              txid: 'aa'.repeat(32),
+              direction: 'received',
+              amount: 100_000_000,
+              fee: 1_500,
+              block_height: 100,
+              timestamp: 1_700_000_100,
+              confirmations: 151,
+              coinbase: false,
+            },
+          ]);
+
+        case 'submit_tx':
+          submittedHex = String(body.params.tx_hex ?? '');
+          spentMature = true;
+          return ok({
+            txid: 'cc'.repeat(32),
+            fee: 1_600,
+            bytes: Math.floor(submittedHex.length / 2),
+            fast_fluff: Boolean(body.params.fast_fluff),
+          });
+
+        default:
+          throw new Error(`Unexpected mock RPC method: ${body.method}`);
+      }
+    };
+
+    const engine = new MillEngine({
+      localArea,
+      sessionArea,
+      kdfIterations: 100_000,
+      fetchImpl: mockFetch,
+    });
+
+    const created = await engine.handle({
+      type: 'VAULT_CREATE',
+      payload: {
+        password: 'sync-test-password',
+        walletName: 'Imported Mainnet',
+        recoveryWords: canonical24,
+      },
+    });
+    expect(created.status.activeWallet?.addresses).toHaveLength(1);
+    expect(created.status.activeWallet?.balanceGrains).toBe('0');
+
+    // Without cookie -> NODE_PING reports UNAUTHORIZED
+    const unauthNode = await engine.handle({ type: 'NODE_PING' });
+    expect(unauthNode.state).toBe('error');
+    expect(unauthNode.errorCode).toBe('UNAUTHORIZED');
+
+    // Configure cookie on active node profile
+    const updatedProfiles = created.status.metadata.nodeProfiles.map((p) =>
+      p.id === created.status.metadata.activeNodeId ? { ...p, rpcToken: REQUIRED_COOKIE } : p,
+    );
+    await engine.handle({
+      type: 'SETTINGS_UPDATE',
+      payload: { nodeProfiles: updatedProfiles },
+    });
+
+    // Wrong network from node -> NETWORK_MISMATCH
+    mockNetwork = 'testnet';
+    const mismatchNode = await engine.handle({ type: 'NODE_PING' });
+    expect(mismatchNode.state).toBe('error');
+    expect(mismatchNode.errorCode).toBe('NETWORK_MISMATCH');
+
+    // Mainnet node -> connected + HD gap-limit sync discovers receive #2 and change #1!
+    mockNetwork = 'mainnet';
+    const synced = await engine.handle({ type: 'WALLET_SYNC', payload: { rescan: true } });
+    expect(synced.node.state).toBe('connected');
+    expect(synced.node.blockHeight).toBe(250);
+    expect(synced.node.peerCount).toBe(6);
+    expect(synced.activeWallet?.balanceGrains).toBe('100000000');
+    expect(synced.activeWallet?.immatureBalanceGrains).toBe('50000000');
+    expect(synced.activeWallet?.nextReceiveIndex).toBe(4);
+    expect(synced.activeWallet?.nextChangeIndex).toBe(3);
+    expect(synced.activeWalletSync?.utxos).toHaveLength(2);
+    expect(synced.activeWalletSync?.history).toHaveLength(1);
+
+    // Send 0.25 XSL -> selects mature UTXO on receive #2, signs SQIsign tx, broadcasts & re-syncs
+    const sent = await engine.handle({
+      type: 'TX_SEND',
+      payload: {
+        toAddress: created.status.activeWallet!.primaryAddress,
+        amountGrains: '25000000',
+        feeRateGrainsPerByte: 1,
+      },
+    });
+    expect(submittedHex).toBeTruthy();
+    expect(sent.txid).toMatch(/^[0-9a-f]{64}$/);
+    expect(BigInt(sent.feeGrains)).toBeGreaterThan(0n);
+    expect(sent.status.activeWallet?.balanceGrains).toBe('0');
+    expect(sent.status.activeWallet?.immatureBalanceGrains).toBe('50000000');
+  });
 });
