@@ -264,9 +264,10 @@ export function WalletTab({ status, onToggleUnit, onStatusChange }: WalletTabPro
     let recoveryWords: string[] | undefined;
     if (addMode === 'import') {
       const parsed = addPhrase
+        .replace(/\b\d+[.)]\s*/g, ' ')
         .trim()
-        .split(/\s+/)
-        .map((w) => w.toLowerCase())
+        .toLowerCase()
+        .split(/[\s,]+/)
         .filter(Boolean);
       if (parsed.length !== 24) {
         setAddError(`Enter exactly 24 BIP-39 words (currently ${parsed.length}).`);
@@ -277,14 +278,6 @@ export function WalletTab({ status, onToggleUnit, onStatusChange }: WalletTabPro
 
     setAddBusy(true);
     try {
-      if (recoveryWords) {
-        const check = await walletClient.validateMnemonic(recoveryWords);
-        if (!check.valid) {
-          setAddError(check.error ?? 'Invalid 24-word BIP-39 recovery phrase.');
-          return;
-        }
-      }
-
       const res = await walletClient.addWallet({
         walletName: addName.trim() || `Wallet ${wallets.length + 1}`,
         recoveryWords,

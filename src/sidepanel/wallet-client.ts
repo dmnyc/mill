@@ -99,7 +99,7 @@ class ExtensionWalletClient {
       return previewFallbackClient.request(request);
     }
 
-    const port = this.ensurePort();
+    let port = this.ensurePort();
     this.reqCounter += 1;
     const id = `ui-${Date.now()}-${this.reqCounter}`;
 
@@ -107,7 +107,7 @@ class ExtensionWalletClient {
       const timer = setTimeout(() => {
         this.pending.delete(id);
         reject(new Error(`Request timed out: ${request.type}`));
-      }, 60_000);
+      }, 25_000);
 
       this.pending.set(id, {
         resolve: resolve as (data: unknown) => void,
@@ -120,7 +120,25 @@ class ExtensionWalletClient {
         id,
         request,
       };
-      port.postMessage(envelope);
+
+      try {
+        port.postMessage(envelope);
+      } catch {
+        // Port may have gone stale after SW suspension; reconnect once and retry.
+        this.port = null;
+        try {
+          port = this.ensurePort();
+          port.postMessage(envelope);
+        } catch (retryErr) {
+          this.pending.delete(id);
+          clearTimeout(timer);
+          reject(
+            retryErr instanceof Error
+              ? retryErr
+              : new Error('Unable to reach Mill background engine'),
+          );
+        }
+      }
     });
   }
 

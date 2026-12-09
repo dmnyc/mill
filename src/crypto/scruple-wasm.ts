@@ -1,4 +1,5 @@
 import type { ScrupleNetwork } from '../keystore/migrations';
+import { getExtensionUrl } from '../lib/ext';
 import initWasm, {
   build_and_sign_tx,
   decode_tx,
@@ -115,7 +116,10 @@ export async function ensureScrupleWasm(): Promise<void> {
         const bytes = await fsMod.readFile(diskUrl);
         await initWasm({ module_or_path: bytes });
       } else {
-        await initWasm({ module_or_path: wasmUrl });
+        const resolvedWasmUrl = wasmUrl.startsWith('http://') || wasmUrl.startsWith('https://')
+          ? wasmUrl
+          : getExtensionUrl(wasmUrl.replace(/^\//, ''));
+        await initWasm({ module_or_path: resolvedWasmUrl });
       }
     })().catch((err) => {
       initPromise = null;

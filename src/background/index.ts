@@ -1,7 +1,6 @@
 import { MillEngine } from '../engine/engine-core';
 import {
   AUTO_LOCK_ALARM_NAME,
-  MILL_ENGINE_PORT,
   MILL_UI_PORT,
   type EngineEvent,
   type EngineRequest,
@@ -15,35 +14,15 @@ import {
 import {
   getAction,
   getAlarms,
-  getExtensionUrl,
-  getOffscreen,
   getRuntime,
   getSidebarAction,
   getSidePanel,
-  supportsOffscreenDocument,
 } from '../lib/ext';
 
-const OFFSCREEN_PATH = 'src/offscreen/offscreen.html';
 const uiPorts = new Set<chrome.runtime.Port>();
 
-let directEngine: MillEngine | null = null;
-let offscreenPort: chrome.runtime.Port | null = null;
-let offscreenConnectWaiters: Array<(port: chrome.runtime.Port) => void> = [];
-let offscreenCreationPromise: Promise<void> | null = null;
-
-interface PendingCall {
-  resolve: (value: unknown) => void;
-  reject: (error: Error) => void;
-  timer: ReturnType<typeof setTimeout>;
-}
-
-const pendingEngineCalls = new Map<string, PendingCall>();
-let requestCounter = 0;
-
-function nextRequestId(): string {
-  requestCounter += 1;
-  return `bg-${Date.now()}-${requestCounter}`;
-}
+let engineInstance: MillEngine | null = null;
+let engineInitPromise: Promise<MillEngine> | null = null;
 
 function broadcastEventToUi(event: EngineEvent): void {
   if (event.type === 'STATE_CHANGED') {
@@ -97,171 +76,44 @@ async function syncAutoLockAlarm(snapshot: EngineStatusSnapshot): Promise<void> 
   }
 }
 
-function registerOffscreenPort(port: chrome.runtime.Port): void {
-  offscreenPort = port;
-
-  port.onMessage.addListener((raw: unknown) => {
-    const envelope = raw as PortEnvelope | undefined;
-    if (!envelope) return;
-
-    if (envelope.kind === 'event') {
-      broadcastEventToUi(envelope.event);
-      return;
-    }
-
-    if (envelope.kind === 'response') {
-      const pending = pendingEngineCalls.get(envelope.id);
-      if (!pending) return;
-      pendingEngineCalls.delete(envelope.id);
-      clearTimeout(pending.timer);
-      if (envelope.ok) {
-        pending.resolve(envelope.data);
-      } else {
-        const err = new Error(envelope.error.message);
-        (err as Error & { code?: string }).code = envelope.error.code;
-        pending.reject(err);
-      }
-    }
-  });
-
-  port.onDisconnect.addListener(() => {
-    if (offscreenPort === port) {
-      offscreenPort = null;
-    }
-    for (const [id, pending] of pendingEngineCalls) {
-      clearTimeout(pending.timer);
-      pending.reject(new Error('Offscreen engine port disconnected'));
-      pendingEngineCalls.delete(id);
-    }
-  });
-
-  const waiters = offscreenConnectWaiters;
-  offscreenConnectWaiters = [];
-  for (const resolve of waiters) {
-    resolve(port);
-  }
-}
-
-async function ensureOffscreenDocument(): Promise<void> {
-  const offscreen = getOffscreen();
-  if (!offscreen) return;
-
-  if (offscreenCreationPromise) {
-    await offscreenCreationPromise;
-    return;
-  }
-
-  offscreenCreationPromise = (async () => {
-    const runtime = getRuntime() as unknown as {
-      getContexts?: (filter: {
-        contextTypes?: string[];
-        documentUrls?: string[];
-      }) => Promise<Array<{ contextType: string }>>;
-    };
-
-    const offscreenUrl = getExtensionUrl(OFFSCREEN_PATH);
-    if (runtime?.getContexts) {
-      const existing = await runtime.getContexts({
-        contextTypes: ['OFFSCREEN_DOCUMENT'],
-        documentUrls: [offscreenUrl],
+/**
+ * Host `MillEngine` directly in the MV3 background runtime (Chrome Service Worker & Firefox
+ * ES-module background page) so `storage.local`, `storage.session`, `alarms`, WebCrypto, and
+ * `scruple-wasm` all execute natively with persistent storage and zero offscreen port races.
+ *
+ * Future `full`-flavor RandomX CPU mining workers can spin up the offscreen document on demand
+ * without placing keystore or signing operations behind an offscreen document boundary.
+ */
+async function ensureEngine(): Promise<MillEngine> {
+  if (engineInstance) return engineInstance;
+  if (!engineInitPromise) {
+    engineInitPromise = (async () => {
+      const engine = new MillEngine();
+      engine.subscribe((event) => {
+        broadcastEventToUi(event);
       });
-      if (existing.length > 0) return;
-    }
-
-    try {
-      await offscreen.createDocument({
-        url: OFFSCREEN_PATH,
-        reasons: [chrome.offscreen.Reason.WORKERS],
-        justification: __MILL_MINING__
-          ? 'Host Mill wallet engine and Web Worker pool for Scruple cryptography and RandomX mining.'
-          : 'Host Mill wallet engine and Web Workers for Scruple post-quantum cryptography.',
-      });
-    } catch (err) {
-      // Ignore if another concurrent wake-up already created the single offscreen document.
-      const msg = err instanceof Error ? err.message : String(err);
-      if (!msg.toLowerCase().includes('single offscreen document')) {
-        throw err;
-      }
-    }
-  })();
-
-  try {
-    await offscreenCreationPromise;
-  } finally {
-    offscreenCreationPromise = null;
+      await engine.init();
+      engineInstance = engine;
+      return engine;
+    })().catch((err) => {
+      engineInitPromise = null;
+      throw err;
+    });
   }
-}
-
-async function ensureOffscreenPort(): Promise<chrome.runtime.Port> {
-  if (offscreenPort) return offscreenPort;
-
-  await ensureOffscreenDocument();
-  if (offscreenPort) return offscreenPort;
-
-  const runtime = getRuntime();
-
-  return new Promise<chrome.runtime.Port>((resolve, reject) => {
-    let settled = false;
-    const finish = (port: chrome.runtime.Port) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(connectFallbackTimer);
-      clearTimeout(timeoutTimer);
-      resolve(port);
-    };
-
-    offscreenConnectWaiters.push(finish);
-
-    // If the offscreen document was already alive prior to SW wakeup, actively connect to it.
-    const connectFallbackTimer = setTimeout(() => {
-      if (settled || offscreenPort || !runtime?.connect) return;
-      try {
-        const port = runtime.connect({ name: MILL_ENGINE_PORT });
-        registerOffscreenPort(port);
-        finish(port);
-      } catch {
-        // Wait for incoming connection until timeout.
-      }
-    }, 300);
-
-    const timeoutTimer = setTimeout(() => {
-      if (settled) return;
-      settled = true;
-      offscreenConnectWaiters = offscreenConnectWaiters.filter((fn) => fn !== finish);
-      reject(new Error('Timed out connecting to mill-engine offscreen host'));
-    }, 5000);
-  });
+  return engineInitPromise;
 }
 
 async function dispatchToEngine(request: EngineRequest): Promise<unknown> {
-  if (supportsOffscreenDocument()) {
-    const port = await ensureOffscreenPort();
-    const id = nextRequestId();
-    return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => {
-        pendingEngineCalls.delete(id);
-        reject(new Error(`Engine request timed out: ${request.type}`));
-      }, 30_000);
+  const engine = await ensureEngine();
+  return engine.handle(request);
+}
 
-      pendingEngineCalls.set(id, { resolve, reject, timer });
-      const envelope: PortRequestEnvelope = {
-        kind: 'request',
-        id,
-        request,
-      };
-      port.postMessage(envelope);
-    });
+function safePostMessage(port: chrome.runtime.Port, message: PortEnvelope): void {
+  try {
+    port.postMessage(message);
+  } catch {
+    uiPorts.delete(port);
   }
-
-  // Firefox MV3 ES-module background event page hosts MillEngine directly.
-  if (!directEngine) {
-    directEngine = new MillEngine();
-    directEngine.subscribe((event) => {
-      broadcastEventToUi(event);
-    });
-    await directEngine.init();
-  }
-  return directEngine.handle(request);
 }
 
 function attachUiPort(port: chrome.runtime.Port): void {
@@ -285,7 +137,7 @@ function attachUiPort(port: chrome.runtime.Port): void {
           ok: true,
           data,
         };
-        port.postMessage(response);
+        safePostMessage(port, response);
       })
       .catch((err: unknown) => {
         const message = err instanceof Error ? err.message : String(err);
@@ -299,7 +151,7 @@ function attachUiPort(port: chrome.runtime.Port): void {
           ok: false,
           error: { code, message },
         };
-        port.postMessage(errorResponse);
+        safePostMessage(port, errorResponse);
       });
   });
 
@@ -328,10 +180,6 @@ function setupBackgroundListeners(): void {
   }
 
   runtime?.onConnect.addListener((port) => {
-    if (port.name === MILL_ENGINE_PORT) {
-      registerOffscreenPort(port);
-      return;
-    }
     if (port.name === MILL_UI_PORT) {
       attachUiPort(port);
     }

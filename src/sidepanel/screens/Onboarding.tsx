@@ -30,6 +30,15 @@ function pickVerificationIndices(wordCount: number): number[] {
   return picked.sort((a, b) => a - b);
 }
 
+function parseMnemonicInput(raw: string): string[] {
+  return raw
+    .replace(/\b\d+[.)]\s*/g, ' ')
+    .trim()
+    .toLowerCase()
+    .split(/[\s,]+/)
+    .filter(Boolean);
+}
+
 export function OnboardingScreen({ onComplete }: OnboardingScreenProps) {
   const { pushToast } = useToast();
   const [mode, setMode] = useState<'create' | 'import'>('create');
@@ -50,10 +59,7 @@ export function OnboardingScreen({ onComplete }: OnboardingScreenProps) {
   const [verifyInputs, setVerifyInputs] = useState<Record<number, string>>({});
   const [verifyError, setVerifyError] = useState<string | null>(null);
 
-  const importWordCount = importPhrase
-    .trim()
-    .split(/\s+/)
-    .filter(Boolean).length;
+  const importWordCount = parseMnemonicInput(importPhrase).length;
 
   async function handleSubmit(event: FormEvent) {
     event.preventDefault();
@@ -70,11 +76,7 @@ export function OnboardingScreen({ onComplete }: OnboardingScreenProps) {
 
     let recoveryWords: string[] | undefined;
     if (mode === 'import') {
-      const parsed = importPhrase
-        .trim()
-        .split(/\s+/)
-        .map((w) => w.toLowerCase())
-        .filter(Boolean);
+      const parsed = parseMnemonicInput(importPhrase);
       if (parsed.length !== 24) {
         setError(`Enter exactly 24 BIP-39 recovery words (currently ${parsed.length}).`);
         return;
@@ -84,14 +86,6 @@ export function OnboardingScreen({ onComplete }: OnboardingScreenProps) {
 
     setBusy(true);
     try {
-      if (recoveryWords) {
-        const check = await walletClient.validateMnemonic(recoveryWords);
-        if (!check.valid) {
-          setError(check.error ?? 'Invalid 24-word BIP-39 recovery phrase.');
-          return;
-        }
-      }
-
       const result = await walletClient.createVault({
         password,
         walletName: walletName.trim() || 'Primary Harvest',
