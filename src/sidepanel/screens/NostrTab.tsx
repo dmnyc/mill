@@ -140,7 +140,7 @@ function NostrExplainerCard({ defaultOpen }: { defaultOpen: boolean }) {
             <strong style={{ color: 'var(--text-strong)' }}>Nostr</strong> is an open protocol for
             censorship-resistant social apps, messaging, and portable identity. Your account is a
             cryptographic keypair (<code className="font-mono">npub</code> public ID +{' '}
-            <code className="font-mono">nsec</code> private key) that works across any Nostr app —
+            <code className="font-mono">nsec</code> private key) that works across any Nostr app, so
             no company can lock you out.
           </p>
 
@@ -1420,7 +1420,7 @@ export function NostrTab({
                 label="Copy nsec"
                 size="md"
                 fullWidth
-                onCopied={() => pushToast('nsec copied — clear clipboard after use', 'warning')}
+                onCopied={() => pushToast('nsec copied. Clear your clipboard after use.', 'warning')}
               />
               <Button
                 variant="secondary"

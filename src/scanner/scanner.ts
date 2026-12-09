@@ -91,7 +91,7 @@ async function handleDetectedValue(raw: string): Promise<void> {
       };
       await storageSessionSet(STORAGE_KEY_SCANNED_QR, record);
       setStatus('Scruple QR');
-      setOutput(`${cleaned} — handed off to Mill side panel`);
+      setOutput(`${cleaned} (handed off to Mill side panel)`);
     } else {
       setStatus('Unrecognized QR');
       setOutput('Not a valid Scruple address QR code.');

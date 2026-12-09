@@ -52,7 +52,7 @@ export function ConnectionBar({ node, miner, onOpenSettings }: ConnectionBarProp
         className="flex min-w-0 items-center gap-2 text-left cursor-pointer hover:opacity-90"
         title={
           node.readOnly
-            ? `${displayLabel} (${node.url}) — Read-only bootstrap (balances & history only)`
+            ? `${displayLabel} (${node.url}): Read-only bootstrap (balances & history only)`
             : `${displayLabel} (${node.url})`
         }
       >

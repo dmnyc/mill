@@ -132,7 +132,7 @@ export function OnboardingScreen({ onComplete }: OnboardingScreenProps) {
       const updatedStatus = await walletClient.markWalletBackedUp(
         createdState.status.activeWallet?.id,
       );
-      pushToast('Recovery phrase verified — welcome to Mill', 'success');
+      pushToast('Recovery phrase verified. Welcome to Mill.', 'success');
       onComplete(updatedStatus);
     } catch (err) {
       setVerifyError(err instanceof Error ? err.message : 'Unable to save backup confirmation.');
@@ -352,7 +352,7 @@ export function OnboardingScreen({ onComplete }: OnboardingScreenProps) {
         <Field
           label="Vault Password"
           htmlFor="mill-password"
-          hint="At least 8 characters. Encrypts your local vault with AES-256."
+          hint="At least 8 characters to encrypt your local vault."
         >
           <Input
             id="mill-password"

@@ -642,8 +642,8 @@ export function SettingsTab({
                   className="text-[11px] leading-relaxed text-pretty"
                   style={{ color: 'var(--text-secondary)' }}
                 >
-                  Views balances, UTXOs, and history only — cannot broadcast transactions. Run your
-                  own Scruple full node to send XSL.
+                  Views balances, UTXOs, and history only. Run your own Scruple full node to
+                  broadcast transactions and send XSL.
                 </p>
               </div>
               <div className="flex flex-col gap-2">
@@ -757,7 +757,7 @@ export function SettingsTab({
                   value={cookieCopyCmd}
                   label="Copy"
                   compact
-                  onCopied={() => pushToast('Terminal command copied — run it then paste above', 'info')}
+                  onCopied={() => pushToast('Terminal command copied. Run it, then paste above.', 'info')}
                 />
               </div>
             </>

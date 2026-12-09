@@ -278,7 +278,7 @@ export function summarizeNostrEvent(event: UnsignedNostrEvent): string {
     const amountTag = event.tags.find((t) => t[0] === 'amount')?.[1];
     const recipient = event.tags.find((t) => t[0] === 'p')?.[1];
     const sats = amountTag && /^\d+$/.test(amountTag) ? `${Number(amountTag) / 1000} sats` : 'unspecified amount';
-    return `Zap ${sats}${recipient ? ` to ${recipient.slice(0, 10)}…` : ''}${trimmed ? ` — "${trimmed.slice(0, 80)}"` : ''}`;
+    return `Zap ${sats}${recipient ? ` to ${recipient.slice(0, 10)}…` : ''}${trimmed ? `: "${trimmed.slice(0, 80)}"` : ''}`;
   }
   if (event.kind === 3) {
     const count = event.tags.filter((t) => t[0] === 'p').length;
@@ -445,7 +445,7 @@ export function evaluateNostrPolicy(input: PolicyEvaluationInput): PolicyDecisio
     return {
       outcome: 'prompt',
       reason: hostAuthorized
-        ? 'NIP-42 relay authentication failed structural auto-allow checks — review manually'
+        ? 'NIP-42 relay authentication failed structural auto-allow checks. Review manually.'
         : 'Site requests NIP-42 relay authentication',
       classification,
       allowStandingKindGrant: false,
