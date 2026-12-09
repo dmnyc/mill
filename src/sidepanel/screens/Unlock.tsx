@@ -61,12 +61,20 @@ export function UnlockScreen({ walletCount, onUnlocked, onReset }: UnlockScreenP
   return (
     <WelcomeShell
       subtitle={
-        <>
-          Vault locked —{' '}
-          <span className="whitespace-nowrap">
-            {walletCount} {walletCount === 1 ? 'wallet' : 'wallets'} encrypted locally.
+        <span className="inline-flex flex-col items-center gap-0.5 font-mono leading-snug">
+          <span
+            className="whitespace-nowrap text-[12.5px] font-medium tracking-[-0.01em]"
+            style={{ color: 'var(--text-secondary)' }}
+          >
+            Vault locked
           </span>
-        </>
+          <span
+            className="whitespace-nowrap text-[11.5px] tracking-[0.02em]"
+            style={{ color: 'var(--text-subtle)' }}
+          >
+            {walletCount} {walletCount === 1 ? 'wallet' : 'wallets'} encrypted locally
+          </span>
+        </span>
       }
       footerItems={['RAM-only session key', 'Auto-locks on inactivity']}
     >

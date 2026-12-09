@@ -270,17 +270,23 @@ export function OnboardingScreen({ onComplete }: OnboardingScreenProps) {
   return (
     <WelcomeShell
       subtitle={
-        __MILL_MINING__ ? (
-          <>
-            Post-quantum browser wallet &amp; miner for{' '}
-            <span className="whitespace-nowrap">Scruple (XSL / ℈).</span>
-          </>
-        ) : (
-          <>
-            Post-quantum browser wallet for{' '}
-            <span className="whitespace-nowrap">Scruple (XSL / ℈).</span>
-          </>
-        )
+        <span className="inline-flex flex-col items-center gap-0.5 font-mono leading-snug">
+          <span
+            className="whitespace-nowrap text-[12.5px] font-medium tracking-[-0.01em]"
+            style={{ color: 'var(--text-secondary)' }}
+          >
+            {__MILL_MINING__
+              ? 'Post-quantum browser wallet & miner'
+              : 'Post-quantum browser wallet'}
+          </span>
+          <span
+            className="whitespace-nowrap text-[11.5px] tracking-[0.02em]"
+            style={{ color: 'var(--text-subtle)' }}
+          >
+            for Scruple{' '}
+            <span style={{ color: 'var(--telemetry-fg)' }}>(XSL / ℈)</span>
+          </span>
+        </span>
       }
       footerItems={['Local AES-256 Vault', 'PBKDF2-600k', 'SQIsign L1']}
     >

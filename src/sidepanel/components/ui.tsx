@@ -394,12 +394,12 @@ export function WelcomeShell({
       <div className="my-auto space-y-5">
         <div className="flex flex-col items-center text-center space-y-3">
           <MillLogo className="h-16 w-auto" accentStalk />
-          <p
-            className="text-sm leading-relaxed text-balance max-w-[320px]"
+          <div
+            className="text-sm leading-relaxed text-balance max-w-[340px]"
             style={{ color: 'var(--text-secondary)' }}
           >
             {subtitle}
-          </p>
+          </div>
         </div>
         <Card className="p-5 space-y-4">{children}</Card>
       </div>
