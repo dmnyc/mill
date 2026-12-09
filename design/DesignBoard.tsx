@@ -20,6 +20,8 @@ type ScreenKey =
   | 'nostr-empty'
   | 'nostr-import'
   | 'nostr-active'
+  | 'nostr-security'
+  | 'nostr-edit-profile'
   | 'settings-explorer'
   | 'settings-local'
   | 'onboarding'
@@ -211,17 +213,26 @@ function makeNostrActiveStatus(theme: ThemeMode): EngineStatusSnapshot {
   const base = makeBaseStatus(theme);
   const id1 = {
     id: 'nostr-1',
-    name: 'Personal',
+    name: 'Alice Miller',
     pubkey: 'a'.repeat(64),
     npub: SAMPLE_NPUB,
     createdAt: Date.now() - 86_400_000 * 3,
     order: 0,
     relays: {
-      'wss://relay.damus.io': { read: true, write: true },
-      'wss://nos.lol': { read: true, write: true },
-      'wss://relay.primal.net': { read: true, write: false },
+      'wss://relay.btcforplebs.com': { read: true, write: true },
+      'wss://nostr.data.haus': { read: true, write: true },
+      'wss://nostr.bitcoiner.social': { read: true, write: true },
     },
     backedUpAt: Date.now() - 86_400_000 * 2,
+    profile: {
+      displayName: 'Alice Miller',
+      name: 'alice',
+      about: 'Building post-quantum wallets and running my own Scruple node and Nostr relays.',
+      nip05: 'alice@scruple.money',
+      lud16: 'alice@coinos.io',
+      website: 'https://scruple.money',
+      updatedAt: Date.now() - 3600_000,
+    },
   };
   return {
     ...base,
@@ -280,6 +291,11 @@ function SidePanelFrame({
     { id: 'settings', label: 'Settings', Icon: Settings },
   ];
 
+  const frameHeight = (() => {
+    const raw = Number(new URLSearchParams(window.location.search).get('h'));
+    return Number.isFinite(raw) && raw >= 640 && raw <= 2200 ? Math.round(raw) : 760;
+  })();
+
   return (
     <section className="flex flex-col gap-2 shrink-0" style={{ width }}>
       <div className="flex items-baseline justify-between gap-2 px-1">
@@ -296,7 +312,7 @@ function SidePanelFrame({
         className="flex flex-col overflow-hidden rounded-2xl border shadow-2xl"
         style={{
           width,
-          height: 760,
+          height: frameHeight,
           backgroundColor: 'var(--page-bg)',
           borderColor: 'var(--border-hover)',
           color: 'var(--text-strong)',
@@ -405,6 +421,8 @@ function initialScreenFromUrl(): ScreenKey {
     'nostr-empty',
     'nostr-import',
     'nostr-active',
+    'nostr-security',
+    'nostr-edit-profile',
     'settings-explorer',
     'settings-local',
     'onboarding',
@@ -497,8 +515,10 @@ export function DesignBoard() {
     { id: 'wallet', label: 'Wallet' },
     { id: 'coins', label: 'Coins' },
     { id: 'nostr-empty', label: 'Nostr (Empty)' },
-    { id: 'nostr-import', label: 'Nostr (Import Modal)' },
+    { id: 'nostr-import', label: 'Nostr (Import)' },
     { id: 'nostr-active', label: 'Nostr (Active)' },
+    { id: 'nostr-security', label: 'Nostr (Key & Backups)' },
+    { id: 'nostr-edit-profile', label: 'Nostr (Edit Profile)' },
     { id: 'settings-explorer', label: 'Settings (Explorer)' },
     { id: 'settings-local', label: 'Settings (Local)' },
     { id: 'onboarding', label: 'Onboarding' },
@@ -725,6 +745,38 @@ export function DesignBoard() {
               theme={theme}
             >
               <NostrTab status={nostrActiveStatus} onStatusChange={setNostrActiveStatus} />
+            </SidePanelFrame>
+          ) : null}
+
+          {show('nostr-security') ? (
+            <SidePanelFrame
+              title="04b · Nostr (Key & Backups)"
+              width={width}
+              activeTab="nostr"
+              status={nostrActiveStatus}
+              theme={theme}
+            >
+              <NostrTab
+                status={nostrActiveStatus}
+                onStatusChange={setNostrActiveStatus}
+                initialSubview="security"
+              />
+            </SidePanelFrame>
+          ) : null}
+
+          {screen === 'nostr-edit-profile' ? (
+            <SidePanelFrame
+              title="04c · Edit Profile (kind:0)"
+              width={width}
+              activeTab="nostr"
+              status={nostrActiveStatus}
+              theme={theme}
+            >
+              <NostrTab
+                status={nostrActiveStatus}
+                onStatusChange={setNostrActiveStatus}
+                initialEditProfileOpen
+              />
             </SidePanelFrame>
           ) : null}
 

@@ -1,33 +1,53 @@
 import {
   ArrowDown,
+  ArrowLeft,
   ArrowUp,
+  Check,
   ChevronDown,
+  ChevronRight,
   Clock,
+  Compass,
   Download,
   Edit3,
+  ExternalLink,
   Eye,
   FileDown,
   Globe,
   HelpCircle,
+  Info,
   KeyRound,
   Lock,
   Plus,
   QrCode,
   Radio,
+  RefreshCw,
+  RotateCcw,
   ScanLine,
+  Send,
   Shield,
+  ShieldAlert,
+  Sparkles,
   Trash2,
+  UserPen,
   X,
+  Zap,
 } from 'lucide-react';
 import { QRCodeSVG } from 'qrcode.react';
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
 import type {
   EngineStatusSnapshot,
   IdentityPermissionsSnapshot,
+  NostrProfileMetadata,
   NostrRelayMap,
   NostrTrustLevel,
 } from '../../engine/protocol';
 import { openScannerTab, storageSessionGet, storageSessionRemove } from '../../lib/ext';
+import {
+  normalizeRelayUrl,
+  starterRelayMapFor,
+  SUGGESTED_RELAYS,
+  type SuggestedRelayInfo,
+} from '../../nostr/relays';
 import { useToast } from '../components/Toast';
 import {
   Button,
@@ -50,11 +70,17 @@ interface ScannedQrRecord {
   detectedAt: number;
 }
 
+export type NostrTabSubview = 'main' | 'security';
+
 export interface NostrTabProps {
   status: EngineStatusSnapshot;
   onStatusChange: (next: EngineStatusSnapshot) => void;
-  /** Optional initial state for the Import Nostr Key modal (used by the Design Board). */
+  /** Optional initial state for the Add/Import Nostr Key modal (used by the Design Board). */
   initialImportOpen?: boolean;
+  /** Optional initial subview ('main' or 'security') for the Design Board. */
+  initialSubview?: NostrTabSubview;
+  /** Optional initial state for the Kind 0 profile editor modal (used by the Design Board). */
+  initialEditProfileOpen?: boolean;
 }
 
 function readComputedToken(token: string, fallback: string): string {
@@ -65,7 +91,7 @@ function readComputedToken(token: string, fallback: string): string {
 
 function shortenKey(key: string, lead = 12, tail = 8): string {
   if (key.length <= lead + tail + 3) return key;
-  return `${key.slice(0, lead)}…${key.slice(-tail)}`;
+  return `${key.slice(0, lead)}\u2026${key.slice(-tail)}`;
 }
 
 function detectNostrSecretFormat(raw: string): 'nsec' | 'ncryptsec' | 'hex' | null {
@@ -75,6 +101,14 @@ function detectNostrSecretFormat(raw: string): 'nsec' | 'ncryptsec' | 'hex' | nu
   if (trimmed.startsWith('ncryptsec1')) return 'ncryptsec';
   if (/^[0-9a-f]{64}$/.test(trimmed)) return 'hex';
   return null;
+}
+
+function formatWebsiteHost(url: string): string {
+  try {
+    return new URL(url).host;
+  } catch {
+    return url;
+  }
 }
 
 function downloadBase64Pdf(filename: string, base64: string): void {
@@ -100,6 +134,148 @@ const TRUST_LEVEL_LABELS: Record<NostrTrustLevel, string> = {
   trusted: 'Trusted (non-high-risk)',
   blocked: 'Blocked',
 };
+
+function IdentityAvatar({
+  picture,
+  label,
+  size = 'md',
+}: {
+  picture?: string;
+  label: string;
+  size?: 'sm' | 'md' | 'lg';
+}) {
+  const [imgFailed, setImgFailed] = useState(false);
+
+  useEffect(() => {
+    setImgFailed(false);
+  }, [picture]);
+
+  const dims =
+    size === 'sm'
+      ? 'h-7 w-7 text-[11px]'
+      : size === 'lg'
+        ? 'h-12 w-12 text-base'
+        : 'h-10 w-10 text-sm';
+
+  const initial = (label.trim().charAt(0) || 'N').toUpperCase();
+  const safeSrc = picture && picture.startsWith('https://') && !imgFailed ? picture : null;
+
+  return (
+    <div
+      className={`relative flex shrink-0 items-center justify-center overflow-hidden rounded-full border font-semibold ${dims}`}
+      style={{
+        backgroundColor: 'var(--accent-soft)',
+        borderColor: 'var(--accent-border)',
+        color: 'var(--accent-strong)',
+      }}
+    >
+      {safeSrc ? (
+        <img
+          src={safeSrc}
+          alt={label}
+          className="h-full w-full object-cover"
+          referrerPolicy="no-referrer"
+          onError={() => setImgFailed(true)}
+        />
+      ) : (
+        <span>{initial}</span>
+      )}
+    </div>
+  );
+}
+
+function StepIndicator({ step, total = 2 }: { step: 1 | 2; total?: number }) {
+  return (
+    <div className="flex items-center gap-2">
+      <span
+        className="rounded-md border px-2 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-wider"
+        style={{
+          backgroundColor: 'var(--accent-soft)',
+          borderColor: 'var(--accent-border)',
+          color: 'var(--accent-strong)',
+        }}
+      >
+        Step {step} of {total}
+      </span>
+      <div className="flex flex-1 gap-1.5">
+        {Array.from({ length: total }, (_, idx) => {
+          const filled = idx < step;
+          return (
+            <span
+              key={idx}
+              className="h-1 flex-1 rounded-full transition-colors"
+              style={{
+                backgroundColor: filled ? 'var(--accent-strong)' : 'var(--border-default)',
+              }}
+            />
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+function RelayCurationInfo({ defaultOpen = false }: { defaultOpen?: boolean }) {
+  const [open, setOpen] = useState(defaultOpen);
+
+  return (
+    <div
+      className="rounded-xl border p-2.5 space-y-2"
+      style={{
+        backgroundColor: 'var(--surface-soft)',
+        borderColor: 'var(--border-default)',
+      }}
+    >
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        aria-expanded={open}
+        className="flex w-full items-center justify-between gap-2 text-left cursor-pointer"
+      >
+        <div className="flex items-center gap-1.5 min-w-0">
+          <Info className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--accent-strong)' }} />
+          <span className="text-[11px] font-semibold" style={{ color: 'var(--text-strong)' }}>
+            Why curate your own relays?
+          </span>
+        </div>
+        <ChevronDown
+          className={`h-3.5 w-3.5 shrink-0 transition-transform duration-150 ${open ? 'rotate-180' : ''}`}
+          style={{ color: 'var(--text-subtle)' }}
+        />
+      </button>
+
+      {open ? (
+        <div
+          className="space-y-2 pt-1 border-t text-[11px] leading-relaxed text-pretty"
+          style={{
+            borderColor: 'var(--border-default)',
+            color: 'var(--text-secondary)',
+          }}
+        >
+          <p>
+            <strong style={{ color: 'var(--text-strong)' }}>Defaults are only a starting point.</strong>{' '}
+            No single public relay stays reliable forever. Crowded mega-hubs rate-limit traffic or
+            drop events, while smaller free relays can go offline without notice.
+          </p>
+          <p>
+            <strong style={{ color: 'var(--text-strong)' }}>Balanced starter selection.</strong>{' '}
+            Following Sidecar&apos;s relay policy, Mill assigns new keys a deterministic 3-relay
+            starter set across open relays rather than piling every user onto one mega-hub.
+          </p>
+          <p>
+            <strong style={{ color: 'var(--text-strong)' }}>
+              Pick 3 to 5 relays you actually trust.
+            </strong>{' '}
+            Combining a paid or community relay, your own relay, and one or two open reach relays
+            improves delivery, cuts spam, protects privacy, and prevents censorship. Publish your
+            NIP-65 list (<code className="font-mono">kind:10002</code>) after editing so other
+            Nostr apps know where to find you.
+          </p>
+        </div>
+      ) : null}
+    </div>
+  );
+}
 
 function NostrExplainerCard({ defaultOpen }: { defaultOpen: boolean }) {
   const [open, setOpen] = useState(defaultOpen);
@@ -175,6 +351,29 @@ function NostrExplainerCard({ defaultOpen }: { defaultOpen: boolean }) {
               className="flex items-start gap-2 pt-2 border-t"
               style={{ borderColor: 'var(--border-default)' }}
             >
+              <Globe
+                className="mt-0.5 h-3.5 w-3.5 shrink-0"
+                style={{ color: 'var(--accent-strong)' }}
+              />
+              <div className="min-w-0 space-y-0.5">
+                <p className="text-[11px] font-semibold" style={{ color: 'var(--text-strong)' }}>
+                  Curate your own relay set
+                </p>
+                <p
+                  className="text-[11px] leading-relaxed text-pretty"
+                  style={{ color: 'var(--text-subtle)' }}
+                >
+                  Relays store and forward your profile and notes. Curating 3 to 5 reliable relays
+                  of your own keeps your account reachable, avoids mega-hub throttling, and lets you
+                  leave any relay that censors or breaks.
+                </p>
+              </div>
+            </div>
+
+            <div
+              className="flex items-start gap-2 pt-2 border-t"
+              style={{ borderColor: 'var(--border-default)' }}
+            >
               <Lock
                 className="mt-0.5 h-3.5 w-3.5 shrink-0"
                 style={{ color: 'var(--success-text)' }}
@@ -204,57 +403,84 @@ export function NostrTab({
   status,
   onStatusChange,
   initialImportOpen = false,
+  initialSubview = 'main',
+  initialEditProfileOpen = false,
 }: NostrTabProps) {
   const { pushToast } = useToast();
   const { nostrIdentities, activeNostrIdentity, metadata } = status;
 
+  const [subview, setSubview] = useState<NostrTabSubview>(initialSubview);
   const [perms, setPerms] = useState<IdentityPermissionsSnapshot | null>(null);
   const [busy, setBusy] = useState(false);
+  const [refreshingProfile, setRefreshingProfile] = useState(false);
+  const [publishingRelays, setPublishingRelays] = useState(false);
 
-  // Create identity modal
-  const [createOpen, setCreateOpen] = useState(false);
+  // Unified Add / Import Identity modal
+  const [addOpen, setAddOpen] = useState(initialImportOpen);
+  const [addMode, setAddMode] = useState<'create' | 'import'>(
+    initialImportOpen ? 'import' : 'create',
+  );
   const [createName, setCreateName] = useState('');
-
-  // Import identity modal
-  const [importOpen, setImportOpen] = useState(initialImportOpen);
   const [importName, setImportName] = useState('');
   const [importSecret, setImportSecret] = useState('');
   const [importNip49Pass, setImportNip49Pass] = useState('');
   const [importError, setImportError] = useState<string | null>(null);
 
-  // Rename modal
+  // Kind 0 Profile editor modal
+  const [editProfileOpen, setEditProfileOpen] = useState(initialEditProfileOpen);
+  const [profileDisplayName, setProfileDisplayName] = useState('');
+  const [profileName, setProfileName] = useState('');
+  const [profileAbout, setProfileAbout] = useState('');
+  const [profilePicture, setProfilePicture] = useState('');
+  const [profileNip05, setProfileNip05] = useState('');
+  const [profileLud16, setProfileLud16] = useState('');
+  const [profileWebsite, setProfileWebsite] = useState('');
+  const [profilePublish, setProfilePublish] = useState(true);
+  const [profileError, setProfileError] = useState<string | null>(null);
+
+  // Rename local label modal (inside Key & Backups subview)
   const [renameOpen, setRenameOpen] = useState(false);
   const [renameValue, setRenameValue] = useState('');
-
-  // Delete confirm modal
-  const [deleteOpen, setDeleteOpen] = useState(false);
 
   // QR modal
   const [qrOpen, setQrOpen] = useState(false);
 
-  // Reveal nsec modal (vault-password gated)
+  // Double-confirm: Reveal nsec modal
   const [nsecOpen, setNsecOpen] = useState(false);
+  const [nsecStep, setNsecStep] = useState<1 | 2>(1);
+  const [nsecAck, setNsecAck] = useState(false);
   const [nsecPassword, setNsecPassword] = useState('');
   const [revealedNsec, setRevealedNsec] = useState<string | null>(null);
   const [nsecError, setNsecError] = useState<string | null>(null);
 
-  // NIP-49 export modal
+  // Double-confirm: NIP-49 export modal
   const [nip49Open, setNip49Open] = useState(false);
+  const [nip49Step, setNip49Step] = useState<1 | 2>(1);
+  const [nip49Ack, setNip49Ack] = useState(false);
   const [nip49Pass, setNip49Pass] = useState('');
   const [nip49Confirm, setNip49Confirm] = useState('');
   const [exportedNip49, setExportedNip49] = useState<string | null>(null);
   const [nip49Error, setNip49Error] = useState<string | null>(null);
 
-  // Paper PDF modal
+  // Double-confirm: Paper PDF modal
   const [pdfOpen, setPdfOpen] = useState(false);
+  const [pdfStep, setPdfStep] = useState<1 | 2>(1);
+  const [pdfAck, setPdfAck] = useState(false);
   const [pdfMode, setPdfMode] = useState<'ncryptsec' | 'nsec'>('ncryptsec');
   const [pdfPassword, setPdfPassword] = useState('');
   const [pdfError, setPdfError] = useState<string | null>(null);
+
+  // Double-confirm: Delete identity modal
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [deleteStep, setDeleteStep] = useState<1 | 2>(1);
+  const [deleteAck, setDeleteAck] = useState(false);
+  const [deleteConfirmText, setDeleteConfirmText] = useState('');
 
   // Relay editor state
   const [relayDraft, setRelayDraft] = useState<NostrRelayMap>({});
   const [newRelayUrl, setNewRelayUrl] = useState('');
   const [relaysDirty, setRelaysDirty] = useState(false);
+  const [suggestionsOpen, setSuggestionsOpen] = useState(false);
 
   const qrColors = useMemo(() => {
     void metadata.theme;
@@ -271,8 +497,31 @@ export function NostrTab({
     } else {
       setRelayDraft({});
       setRelaysDirty(false);
+      setSubview('main');
     }
   }, [activeNostrIdentity]);
+
+  // Populate profile editor fields whenever it opens
+  const openProfileEditor = useCallback(() => {
+    if (!activeNostrIdentity) return;
+    const p = activeNostrIdentity.profile;
+    setProfileDisplayName(p?.displayName ?? activeNostrIdentity.name ?? '');
+    setProfileName(p?.name ?? '');
+    setProfileAbout(p?.about ?? '');
+    setProfilePicture(p?.picture ?? '');
+    setProfileNip05(p?.nip05 ?? '');
+    setProfileLud16(p?.lud16 ?? '');
+    setProfileWebsite(p?.website ?? '');
+    setProfilePublish(true);
+    setProfileError(null);
+    setEditProfileOpen(true);
+  }, [activeNostrIdentity]);
+
+  useEffect(() => {
+    if (initialEditProfileOpen && activeNostrIdentity) {
+      openProfileEditor();
+    }
+  }, [initialEditProfileOpen, activeNostrIdentity, openProfileEditor]);
 
   const refreshPermissions = useCallback(async () => {
     if (!activeNostrIdentity?.pubkey) {
@@ -308,7 +557,8 @@ export function NostrTab({
       await storageSessionRemove(STORAGE_KEY_SCANNED_QR);
       setImportSecret(record.payload.trim());
       setImportError(null);
-      setImportOpen(true);
+      setAddMode('import');
+      setAddOpen(true);
       pushToast('Scanned Nostr key loaded into import form', 'success');
     } catch {
       // Ignore transient storage errors.
@@ -322,6 +572,12 @@ export function NostrTab({
     return () => window.removeEventListener('focus', onFocus);
   }, [consumeNostrQr]);
 
+  function openAddModal(mode: 'create' | 'import') {
+    setAddMode(mode);
+    setImportError(null);
+    setAddOpen(true);
+  }
+
   async function handleCreateIdentity(e: FormEvent) {
     e.preventDefault();
     setBusy(true);
@@ -329,8 +585,9 @@ export function NostrTab({
       const res = await walletClient.createNostrIdentity(createName.trim() || undefined);
       onStatusChange(res.status);
       setCreateName('');
-      setCreateOpen(false);
-      pushToast(`Created Nostr identity "${res.identity.name}"`, 'success');
+      setAddOpen(false);
+      setSubview('main');
+      pushToast(`Created "${res.identity.name}" with starter relays`, 'success');
     } catch (err) {
       pushToast(err instanceof Error ? err.message : 'Failed to create identity', 'danger');
     } finally {
@@ -342,7 +599,7 @@ export function NostrTab({
     e.preventDefault();
     const trimmed = importSecret.trim();
     if (!trimmed) {
-      setImportError('Paste an nsec1…, ncryptsec1…, or 64-character hex private key.');
+      setImportError('Paste an nsec1\u2026, ncryptsec1\u2026, or 64-character hex private key.');
       return;
     }
     const needsPass = trimmed.toLowerCase().startsWith('ncryptsec1');
@@ -362,10 +619,98 @@ export function NostrTab({
       setImportName('');
       setImportSecret('');
       setImportNip49Pass('');
-      setImportOpen(false);
-      pushToast(`Imported Nostr identity "${res.identity.name}"`, 'success');
+      setAddOpen(false);
+      setSubview('main');
+      if (res.profileFound && res.relaysFound) {
+        pushToast(`Imported "${res.identity.name}" with kind:0 profile & NIP-65 relays`, 'success');
+      } else if (res.profileFound) {
+        pushToast(`Imported "${res.identity.name}" with kind:0 profile`, 'success');
+      } else if (res.relaysFound) {
+        pushToast(`Imported "${res.identity.name}" with NIP-65 relays`, 'success');
+      } else {
+        pushToast(`Imported "${res.identity.name}" (no kind:0 profile found yet)`, 'success');
+      }
     } catch (err) {
       setImportError(err instanceof Error ? err.message : 'Failed to import Nostr key');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleRefreshProfile() {
+    if (!activeNostrIdentity) return;
+    setRefreshingProfile(true);
+    try {
+      const res = await walletClient.fetchNostrProfile({
+        identityId: activeNostrIdentity.id,
+        applyRelays: false,
+        autoName: true,
+      });
+      onStatusChange(res.status);
+      if (res.foundProfile) {
+        pushToast(
+          `Synced kind:0 profile (${res.respondedRelays.length} relays checked)`,
+          'success',
+        );
+      } else if (res.respondedRelays.length > 0) {
+        pushToast('No kind:0 profile event found on relays yet', 'warning');
+      } else {
+        pushToast('Could not reach Nostr relays right now', 'warning');
+      }
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : 'Profile refresh failed', 'danger');
+    } finally {
+      setRefreshingProfile(false);
+    }
+  }
+
+  async function handleSaveProfile(e: FormEvent) {
+    e.preventDefault();
+    if (!activeNostrIdentity) return;
+
+    const picTrim = profilePicture.trim();
+    if (picTrim && !picTrim.startsWith('https://')) {
+      setProfileError('Avatar URL must start with https://');
+      return;
+    }
+    const webTrim = profileWebsite.trim();
+    if (webTrim && !webTrim.startsWith('https://')) {
+      setProfileError('Website URL must start with https://');
+      return;
+    }
+
+    setBusy(true);
+    setProfileError(null);
+    try {
+      const nextProfile: NostrProfileMetadata = {
+        displayName: profileDisplayName.trim() || undefined,
+        name: profileName.trim() || undefined,
+        about: profileAbout.trim() || undefined,
+        picture: picTrim || undefined,
+        nip05: profileNip05.trim() || undefined,
+        lud16: profileLud16.trim() || undefined,
+        website: webTrim || undefined,
+      };
+      const res = await walletClient.updateNostrProfile({
+        identityId: activeNostrIdentity.id,
+        profile: nextProfile,
+        publish: profilePublish,
+        syncLabel: true,
+      });
+      onStatusChange(res.status);
+      setEditProfileOpen(false);
+      if (!profilePublish) {
+        pushToast('Profile saved locally in Mill', 'success');
+      } else if (res.okRelays.length > 0) {
+        pushToast(
+          `Profile published to ${res.okRelays.length} relay${res.okRelays.length === 1 ? '' : 's'}`,
+          'success',
+        );
+      } else {
+        pushToast('Profile saved locally, but relays did not confirm publish', 'warning');
+      }
+    } catch (err) {
+      setProfileError(err instanceof Error ? err.message : 'Failed to save profile');
     } finally {
       setBusy(false);
     }
@@ -391,7 +736,7 @@ export function NostrTab({
       );
       onStatusChange(next);
       setRenameOpen(false);
-      pushToast('Identity renamed', 'success');
+      pushToast('Identity label updated', 'success');
     } catch (err) {
       pushToast(err instanceof Error ? err.message : 'Rename failed', 'danger');
     } finally {
@@ -415,14 +760,20 @@ export function NostrTab({
     }
   }
 
-  async function handleDeleteIdentity() {
+  async function handleDeleteIdentity(e: FormEvent) {
+    e.preventDefault();
     if (!activeNostrIdentity) return;
+    if (deleteConfirmText.trim().toUpperCase() !== 'DELETE') return;
     setBusy(true);
     try {
       const name = activeNostrIdentity.name;
       const next = await walletClient.deleteNostrIdentity(activeNostrIdentity.id);
       onStatusChange(next);
       setDeleteOpen(false);
+      setDeleteStep(1);
+      setDeleteAck(false);
+      setDeleteConfirmText('');
+      setSubview('main');
       pushToast(`Deleted "${name}" and purged its site permissions`, 'warning');
     } catch (err) {
       pushToast(err instanceof Error ? err.message : 'Delete failed', 'danger');
@@ -450,9 +801,8 @@ export function NostrTab({
     }
   }
 
-  async function handleExportNip49(e: FormEvent) {
+  function handleNip49Step1(e: FormEvent) {
     e.preventDefault();
-    if (!activeNostrIdentity) return;
     if (nip49Pass.length < 8) {
       setNip49Error('Passphrase must be at least 8 characters.');
       return;
@@ -461,6 +811,14 @@ export function NostrTab({
       setNip49Error('Passphrases do not match.');
       return;
     }
+    setNip49Error(null);
+    setNip49Ack(false);
+    setNip49Step(2);
+  }
+
+  async function handleExportNip49(e: FormEvent) {
+    e.preventDefault();
+    if (!activeNostrIdentity || !nip49Ack) return;
     setBusy(true);
     setNip49Error(null);
     try {
@@ -479,9 +837,8 @@ export function NostrTab({
     }
   }
 
-  async function handleDownloadPdf(e: FormEvent) {
+  function handlePdfStep1(e: FormEvent) {
     e.preventDefault();
-    if (!activeNostrIdentity) return;
     if (!pdfPassword) {
       setPdfError(
         pdfMode === 'ncryptsec'
@@ -490,6 +847,18 @@ export function NostrTab({
       );
       return;
     }
+    if (pdfMode === 'ncryptsec' && pdfPassword.length < 8) {
+      setPdfError('NIP-49 passphrase must be at least 8 characters.');
+      return;
+    }
+    setPdfError(null);
+    setPdfAck(false);
+    setPdfStep(2);
+  }
+
+  async function handleDownloadPdf(e: FormEvent) {
+    e.preventDefault();
+    if (!activeNostrIdentity || !pdfAck) return;
     setBusy(true);
     setPdfError(null);
     try {
@@ -501,6 +870,8 @@ export function NostrTab({
       });
       downloadBase64Pdf(res.filename, res.pdfBase64);
       setPdfPassword('');
+      setPdfStep(1);
+      setPdfAck(false);
       setPdfOpen(false);
       pushToast(`Downloaded ${res.filename}`, 'success');
     } catch (err) {
@@ -511,14 +882,26 @@ export function NostrTab({
   }
 
   function handleAddRelay() {
-    const trimmed = newRelayUrl.trim();
-    if (!/^wss?:\/\/.+/i.test(trimmed)) {
+    const normalized = normalizeRelayUrl(newRelayUrl);
+    if (!normalized) {
       pushToast('Relay URL must start with wss:// or ws://', 'warning');
       return;
     }
-    setRelayDraft((prev) => ({ ...prev, [trimmed]: { read: true, write: true } }));
+    setRelayDraft((prev) => ({ ...prev, [normalized]: { read: true, write: true } }));
     setNewRelayUrl('');
     setRelaysDirty(true);
+  }
+
+  function handleAddSuggestedRelay(item: SuggestedRelayInfo) {
+    setRelayDraft((prev) => ({ ...prev, [item.url]: { ...item.policy } }));
+    setRelaysDirty(true);
+  }
+
+  function handleResetStarterRelays() {
+    if (!activeNostrIdentity) return;
+    setRelayDraft(starterRelayMapFor(activeNostrIdentity.pubkey));
+    setRelaysDirty(true);
+    pushToast('Loaded Sidecar starter relay set. Save or publish to apply.', 'success');
   }
 
   function handleToggleRelay(url: string, field: 'read' | 'write') {
@@ -548,7 +931,7 @@ export function NostrTab({
       const next = await walletClient.updateNostrRelays(activeNostrIdentity.id, relayDraft);
       onStatusChange(next);
       setRelaysDirty(false);
-      pushToast('Relay preferences saved', 'success');
+      pushToast('Relay preferences saved locally', 'success');
     } catch (err) {
       pushToast(err instanceof Error ? err.message : 'Failed to save relays', 'danger');
     } finally {
@@ -556,13 +939,923 @@ export function NostrTab({
     }
   }
 
+  async function handlePublishRelays() {
+    if (!activeNostrIdentity) return;
+    setPublishingRelays(true);
+    try {
+      const res = await walletClient.publishNostrRelays({
+        identityId: activeNostrIdentity.id,
+        relays: relayDraft,
+      });
+      onStatusChange(res.status);
+      setRelaysDirty(false);
+      if (res.okRelays.length > 0) {
+        pushToast(
+          `Published NIP-65 relay list to ${res.okRelays.length} relay${res.okRelays.length === 1 ? '' : 's'}`,
+          'success',
+        );
+      } else {
+        pushToast('Relays saved locally, but no relay confirmed NIP-65 publish', 'warning');
+      }
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : 'Failed to publish relay list', 'danger');
+    } finally {
+      setPublishingRelays(false);
+    }
+  }
+
   const detectedImportFormat = detectNostrSecretFormat(importSecret);
   const isImportNip49 = detectedImportFormat === 'ncryptsec';
   const relayEntries = Object.entries(relayDraft);
 
+  const normalizedDraftSet = useMemo(() => {
+    const set = new Set<string>();
+    for (const url of Object.keys(relayDraft)) {
+      const norm = normalizeRelayUrl(url) ?? url;
+      set.add(norm);
+    }
+    return set;
+  }, [relayDraft]);
+
+  const availableSuggestions = useMemo(
+    () => SUGGESTED_RELAYS.filter((item) => !normalizedDraftSet.has(item.url)),
+    [normalizedDraftSet],
+  );
+
+  const activeProfile = activeNostrIdentity?.profile;
+  const activeDisplayTitle =
+    activeProfile?.displayName || activeProfile?.name || activeNostrIdentity?.name || '';
+  const activeHandle =
+    activeProfile?.name && activeProfile.name !== activeDisplayTitle
+      ? `@${activeProfile.name}`
+      : null;
+
+  // =========================================================================
+  // SECOND VIEW: Key Backups & Danger Zone (double-confirmed sensitive ops)
+  // =========================================================================
+  if (subview === 'security' && activeNostrIdentity) {
+    return (
+      <div className="space-y-3">
+        {/* Subview Navigation Bar */}
+        <div className="flex items-center justify-between gap-2">
+          <button
+            type="button"
+            onClick={() => setSubview('main')}
+            className="inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold cursor-pointer transition-colors hover:brightness-110"
+            style={{
+              backgroundColor: 'var(--surface-card)',
+              borderColor: 'var(--border-default)',
+              color: 'var(--text-strong)',
+            }}
+          >
+            <ArrowLeft className="h-3.5 w-3.5 shrink-0" />
+            <span>Back to Nostr</span>
+          </button>
+          <span
+            className="truncate font-mono text-[10px]"
+            style={{ color: 'var(--text-subtle)' }}
+          >
+            {shortenKey(activeNostrIdentity.npub, 10, 6)}
+          </span>
+        </div>
+
+        {/* Identity Context & Warning Header */}
+        <Card className="space-y-3">
+          <div className="flex items-center gap-2.5">
+            <IdentityAvatar
+              picture={activeProfile?.picture}
+              label={activeDisplayTitle}
+              size="md"
+            />
+            <div className="min-w-0 flex-1 space-y-0.5">
+              <p
+                className="truncate text-sm font-semibold leading-snug"
+                style={{ color: 'var(--text-strong)' }}
+              >
+                {activeDisplayTitle}
+              </p>
+              <span
+                className="inline-flex items-center rounded-md px-1.5 py-0.5 text-[10px] font-medium leading-none"
+                style={{
+                  backgroundColor: activeNostrIdentity.backedUpAt
+                    ? 'var(--success-soft)'
+                    : 'var(--warning-soft)',
+                  color: activeNostrIdentity.backedUpAt
+                    ? 'var(--success-text)'
+                    : 'var(--warning-text)',
+                }}
+              >
+                {activeNostrIdentity.backedUpAt
+                  ? `Backed up ${new Date(activeNostrIdentity.backedUpAt).toLocaleDateString()}`
+                  : 'Not backed up yet'}
+              </span>
+            </div>
+            <IconButton
+              label="Rename local label"
+              onClick={() => {
+                setRenameValue(activeNostrIdentity.name);
+                setRenameOpen(true);
+              }}
+            >
+              <Edit3 className="h-3.5 w-3.5" />
+            </IconButton>
+          </div>
+
+          <div
+            className="flex items-start gap-2 rounded-xl border p-2.5"
+            style={{
+              backgroundColor: 'var(--warning-soft)',
+              borderColor: 'var(--warning-border)',
+            }}
+          >
+            <ShieldAlert
+              className="mt-0.5 h-4 w-4 shrink-0"
+              style={{ color: 'var(--warning-text)' }}
+            />
+            <p
+              className="text-[11px] leading-relaxed text-pretty"
+              style={{ color: 'var(--warning-text)' }}
+            >
+              Private keys grant full control of this Nostr identity across all clients. Every
+              export and delete action below uses a two-step confirmation.
+            </p>
+          </div>
+        </Card>
+
+        {/* Key Exports & Backups */}
+        <Card className="space-y-2.5">
+          <div className="flex items-center gap-1.5">
+            <KeyRound className="h-3.5 w-3.5" style={{ color: 'var(--accent-strong)' }} />
+            <h3
+              className="text-[11px] font-semibold uppercase tracking-wider"
+              style={{ color: 'var(--text-secondary)' }}
+            >
+              Key Backups &amp; Exports
+            </h3>
+          </div>
+
+          <div className="space-y-2">
+            <div
+              className="rounded-xl border p-3 space-y-2"
+              style={{
+                backgroundColor: 'var(--surface-soft)',
+                borderColor: 'var(--border-default)',
+              }}
+            >
+              <div className="space-y-0.5">
+                <p className="text-xs font-semibold" style={{ color: 'var(--text-strong)' }}>
+                  Encrypted Key (NIP-49 ncryptsec)
+                </p>
+                <p
+                  className="text-[11px] leading-relaxed text-pretty"
+                  style={{ color: 'var(--text-subtle)' }}
+                >
+                  Recommended for portable backups. Protects your key with a separate scrypt
+                  passphrase.
+                </p>
+              </div>
+              <Button
+                variant="secondary"
+                size="md"
+                fullWidth
+                onClick={() => {
+                  setExportedNip49(null);
+                  setNip49Pass('');
+                  setNip49Confirm('');
+                  setNip49Step(1);
+                  setNip49Ack(false);
+                  setNip49Error(null);
+                  setNip49Open(true);
+                }}
+              >
+                <KeyRound className="h-3.5 w-3.5 shrink-0" />
+                <span>Export NIP-49 (ncryptsec)</span>
+              </Button>
+            </div>
+
+            <div
+              className="rounded-xl border p-3 space-y-2"
+              style={{
+                backgroundColor: 'var(--surface-soft)',
+                borderColor: 'var(--border-default)',
+              }}
+            >
+              <div className="space-y-0.5">
+                <p className="text-xs font-semibold" style={{ color: 'var(--text-strong)' }}>
+                  Paper Backup (PDF)
+                </p>
+                <p
+                  className="text-[11px] leading-relaxed text-pretty"
+                  style={{ color: 'var(--text-subtle)' }}
+                >
+                  Printable offline backup sheet with scannable QR codes for your npub and secret
+                  key.
+                </p>
+              </div>
+              <Button
+                variant="secondary"
+                size="md"
+                fullWidth
+                onClick={() => {
+                  setPdfMode('ncryptsec');
+                  setPdfPassword('');
+                  setPdfStep(1);
+                  setPdfAck(false);
+                  setPdfError(null);
+                  setPdfOpen(true);
+                }}
+              >
+                <FileDown className="h-3.5 w-3.5 shrink-0" />
+                <span>Create Paper Backup PDF</span>
+              </Button>
+            </div>
+
+            <div
+              className="rounded-xl border p-3 space-y-2"
+              style={{
+                backgroundColor: 'var(--surface-soft)',
+                borderColor: 'var(--border-default)',
+              }}
+            >
+              <div className="space-y-0.5">
+                <p className="text-xs font-semibold" style={{ color: 'var(--text-strong)' }}>
+                  Raw Private Key (nsec)
+                </p>
+                <p
+                  className="text-[11px] leading-relaxed text-pretty"
+                  style={{ color: 'var(--text-subtle)' }}
+                >
+                  Unencrypted secret key. Only reveal in private when migrating to another signer.
+                </p>
+              </div>
+              <Button
+                variant="secondary"
+                size="md"
+                fullWidth
+                onClick={() => {
+                  setRevealedNsec(null);
+                  setNsecPassword('');
+                  setNsecStep(1);
+                  setNsecAck(false);
+                  setNsecError(null);
+                  setNsecOpen(true);
+                }}
+              >
+                <Eye className="h-3.5 w-3.5 shrink-0" />
+                <span>Reveal Plaintext nsec</span>
+              </Button>
+            </div>
+          </div>
+        </Card>
+
+        {/* Danger Zone */}
+        <Card
+          className="space-y-2.5"
+          style={{
+            borderColor: 'var(--danger-border)',
+          }}
+        >
+          <div className="flex items-center gap-1.5">
+            <Trash2 className="h-3.5 w-3.5" style={{ color: 'var(--danger-text)' }} />
+            <h3
+              className="text-[11px] font-semibold uppercase tracking-wider"
+              style={{ color: 'var(--danger-text)' }}
+            >
+              Danger Zone
+            </h3>
+          </div>
+          <p
+            className="text-[11px] leading-relaxed text-pretty"
+            style={{ color: 'var(--text-subtle)' }}
+          >
+            Deleting permanently removes{' '}
+            <strong style={{ color: 'var(--text-strong)' }}>{activeDisplayTitle}</strong> from your
+            Mill vault and clears all site signing grants. Make sure you have a verified backup
+            first.
+          </p>
+          <Button
+            variant="danger"
+            size="md"
+            fullWidth
+            onClick={() => {
+              setDeleteStep(1);
+              setDeleteAck(false);
+              setDeleteConfirmText('');
+              setDeleteOpen(true);
+            }}
+          >
+            <Trash2 className="h-3.5 w-3.5 shrink-0" />
+            <span>Delete Identity</span>
+          </Button>
+        </Card>
+
+        {/* Modals needed in Security subview */}
+        {/* Rename Local Label Modal */}
+        <Modal
+          open={renameOpen}
+          onClose={() => setRenameOpen(false)}
+          title="Rename Local Label"
+          subtitle="Updates how this key appears in Mill. Use Edit Profile to publish your public kind:0 name."
+        >
+          <form onSubmit={(e) => void handleRename(e)} className="space-y-4">
+            <Field label="Local Label" htmlFor="mill-nostr-rename">
+              <Input
+                id="mill-nostr-rename"
+                value={renameValue}
+                onChange={(e) => setRenameValue(e.target.value)}
+                autoFocus
+              />
+            </Field>
+            <div className="flex gap-2">
+              <Button variant="secondary" fullWidth onClick={() => setRenameOpen(false)}>
+                Cancel
+              </Button>
+              <Button type="submit" variant="primary" fullWidth loading={busy}>
+                Save
+              </Button>
+            </div>
+          </form>
+        </Modal>
+
+        {/* Reveal nsec Modal (2-step double confirm) */}
+        <Modal
+          open={nsecOpen}
+          onClose={() => {
+            setNsecOpen(false);
+            setRevealedNsec(null);
+            setNsecPassword('');
+            setNsecStep(1);
+            setNsecAck(false);
+          }}
+          title="Reveal Plaintext nsec"
+          subtitle="Two-step authorization required before showing your unencrypted private key."
+        >
+          {revealedNsec ? (
+            <div className="space-y-3">
+              <div
+                className="rounded-xl border p-3 space-y-2"
+                style={{
+                  backgroundColor: 'var(--danger-soft)',
+                  borderColor: 'var(--danger-border)',
+                }}
+              >
+                <p
+                  className="text-[11px] font-medium leading-relaxed text-pretty"
+                  style={{ color: 'var(--danger-text)' }}
+                >
+                  Anyone who sees this nsec controls your Nostr identity permanently. Auto-hides in
+                  45 seconds.
+                </p>
+                <code
+                  className="block break-all rounded-lg border px-2.5 py-2 font-mono text-[11px]"
+                  style={{
+                    backgroundColor: 'var(--surface-card)',
+                    borderColor: 'var(--border-default)',
+                    color: 'var(--text-strong)',
+                  }}
+                >
+                  {revealedNsec}
+                </code>
+              </div>
+              <div className="flex gap-2">
+                <CopyButton
+                  value={revealedNsec}
+                  label="Copy nsec"
+                  onCopied={() => pushToast('nsec copied to clipboard', 'warning')}
+                />
+                <Button
+                  variant="secondary"
+                  fullWidth
+                  onClick={() => {
+                    setRevealedNsec(null);
+                    setNsecOpen(false);
+                    setNsecStep(1);
+                    setNsecAck(false);
+                  }}
+                >
+                  Hide &amp; Close
+                </Button>
+              </div>
+            </div>
+          ) : nsecStep === 1 ? (
+            <div className="space-y-4">
+              <StepIndicator step={1} />
+              <div
+                className="rounded-xl border p-3 space-y-1.5"
+                style={{
+                  backgroundColor: 'var(--danger-soft)',
+                  borderColor: 'var(--danger-border)',
+                }}
+              >
+                <p className="text-xs font-semibold" style={{ color: 'var(--danger-text)' }}>
+                  High-risk plaintext export
+                </p>
+                <p
+                  className="text-[11px] leading-relaxed text-pretty"
+                  style={{ color: 'var(--danger-text)' }}
+                >
+                  Plaintext <code className="font-mono">nsec</code> keys have no password
+                  protection. Never paste them into websites or share screenshots. Prefer NIP-49
+                  encrypted backups when possible.
+                </p>
+              </div>
+              <label className="flex items-start gap-2.5 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={nsecAck}
+                  onChange={(e) => setNsecAck(e.target.checked)}
+                  className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--accent)]"
+                />
+                <span
+                  className="text-[11px] leading-relaxed text-pretty"
+                  style={{ color: 'var(--text-secondary)' }}
+                >
+                  I am in a private space and understand anyone with this nsec permanently controls
+                  my Nostr identity.
+                </span>
+              </label>
+              <div className="flex gap-2">
+                <Button variant="secondary" fullWidth onClick={() => setNsecOpen(false)}>
+                  Cancel
+                </Button>
+                <Button
+                  variant="danger"
+                  fullWidth
+                  disabled={!nsecAck}
+                  onClick={() => setNsecStep(2)}
+                >
+                  Continue
+                </Button>
+              </div>
+            </div>
+          ) : (
+            <form onSubmit={(e) => void handleRevealNsec(e)} className="space-y-4">
+              <StepIndicator step={2} />
+              <Field label="Vault Password" htmlFor="mill-nostr-nsec-pass">
+                <Input
+                  id="mill-nostr-nsec-pass"
+                  type="password"
+                  value={nsecPassword}
+                  onChange={(e) => setNsecPassword(e.target.value)}
+                  placeholder="Enter your Mill vault password"
+                  hasError={Boolean(nsecError)}
+                  autoFocus
+                />
+              </Field>
+              {nsecError && <ErrorText>{nsecError}</ErrorText>}
+              <div className="flex gap-2">
+                <Button
+                  variant="secondary"
+                  fullWidth
+                  onClick={() => {
+                    setNsecStep(1);
+                    setNsecError(null);
+                  }}
+                >
+                  Back
+                </Button>
+                <Button type="submit" variant="danger" fullWidth loading={busy}>
+                  Reveal nsec
+                </Button>
+              </div>
+            </form>
+          )}
+        </Modal>
+
+        {/* NIP-49 Export Modal (2-step double confirm) */}
+        <Modal
+          open={nip49Open}
+          onClose={() => {
+            setNip49Open(false);
+            setExportedNip49(null);
+            setNip49Pass('');
+            setNip49Confirm('');
+            setNip49Step(1);
+            setNip49Ack(false);
+          }}
+          title="Export NIP-49 (ncryptsec)"
+          subtitle="Encrypts this Nostr key using NIP-49 scrypt + XChaCha20-Poly1305."
+        >
+          {exportedNip49 ? (
+            <div className="space-y-3">
+              <code
+                className="block break-all rounded-xl border px-3 py-2.5 font-mono text-[11px]"
+                style={{
+                  backgroundColor: 'var(--surface-soft)',
+                  borderColor: 'var(--border-default)',
+                  color: 'var(--text-strong)',
+                }}
+              >
+                {exportedNip49}
+              </code>
+              <div className="flex gap-2">
+                <CopyButton
+                  value={exportedNip49}
+                  label="Copy ncryptsec"
+                  onCopied={() => pushToast('ncryptsec copied to clipboard', 'success')}
+                />
+                <Button
+                  variant="primary"
+                  fullWidth
+                  onClick={() => {
+                    setExportedNip49(null);
+                    setNip49Open(false);
+                    setNip49Step(1);
+                    setNip49Ack(false);
+                  }}
+                >
+                  Done
+                </Button>
+              </div>
+            </div>
+          ) : nip49Step === 1 ? (
+            <form onSubmit={handleNip49Step1} className="space-y-4">
+              <StepIndicator step={1} />
+              <Field
+                label="Backup Passphrase"
+                htmlFor="mill-nostr-nip49-pass"
+                hint="Choose at least 8 characters. Keep this passphrase separate from the backup string."
+              >
+                <Input
+                  id="mill-nostr-nip49-pass"
+                  type="password"
+                  value={nip49Pass}
+                  onChange={(e) => {
+                    setNip49Pass(e.target.value);
+                    if (nip49Error) setNip49Error(null);
+                  }}
+                  placeholder="At least 8 characters"
+                  hasError={Boolean(nip49Error)}
+                  autoFocus
+                />
+              </Field>
+              <Field label="Confirm Passphrase" htmlFor="mill-nostr-nip49-confirm">
+                <Input
+                  id="mill-nostr-nip49-confirm"
+                  type="password"
+                  value={nip49Confirm}
+                  onChange={(e) => {
+                    setNip49Confirm(e.target.value);
+                    if (nip49Error) setNip49Error(null);
+                  }}
+                  placeholder="Re-enter passphrase"
+                  hasError={Boolean(nip49Error)}
+                />
+              </Field>
+              {nip49Error && <ErrorText>{nip49Error}</ErrorText>}
+              <div className="flex gap-2">
+                <Button variant="secondary" fullWidth onClick={() => setNip49Open(false)}>
+                  Cancel
+                </Button>
+                <Button type="submit" variant="primary" fullWidth>
+                  Review Export
+                </Button>
+              </div>
+            </form>
+          ) : (
+            <form onSubmit={(e) => void handleExportNip49(e)} className="space-y-4">
+              <StepIndicator step={2} />
+              <div
+                className="rounded-xl border p-3 space-y-1.5 text-[11px]"
+                style={{
+                  backgroundColor: 'var(--surface-soft)',
+                  borderColor: 'var(--border-default)',
+                  color: 'var(--text-secondary)',
+                }}
+              >
+                <p className="font-semibold" style={{ color: 'var(--text-strong)' }}>
+                  Confirm encrypted export
+                </p>
+                <p>
+                  Identity: <strong style={{ color: 'var(--text-strong)' }}>{activeDisplayTitle}</strong>
+                </p>
+                <p className="font-mono text-[10px]">
+                  {shortenKey(activeNostrIdentity.npub, 16, 10)}
+                </p>
+              </div>
+              <label className="flex items-start gap-2.5 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={nip49Ack}
+                  onChange={(e) => setNip49Ack(e.target.checked)}
+                  className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--accent)]"
+                />
+                <span
+                  className="text-[11px] leading-relaxed text-pretty"
+                  style={{ color: 'var(--text-secondary)' }}
+                >
+                  I have stored this passphrase separately and understand that losing it makes the
+                  encrypted backup unrecoverable.
+                </span>
+              </label>
+              {nip49Error && <ErrorText>{nip49Error}</ErrorText>}
+              <div className="flex gap-2">
+                <Button
+                  variant="secondary"
+                  fullWidth
+                  onClick={() => {
+                    setNip49Step(1);
+                    setNip49Error(null);
+                  }}
+                >
+                  Back
+                </Button>
+                <Button
+                  type="submit"
+                  variant="primary"
+                  fullWidth
+                  disabled={!nip49Ack}
+                  loading={busy}
+                >
+                  Encrypt &amp; Export
+                </Button>
+              </div>
+            </form>
+          )}
+        </Modal>
+
+        {/* Paper Backup PDF Modal (2-step double confirm) */}
+        <Modal
+          open={pdfOpen}
+          onClose={() => {
+            setPdfOpen(false);
+            setPdfPassword('');
+            setPdfStep(1);
+            setPdfAck(false);
+            setPdfError(null);
+          }}
+          title="Nostr Paper Backup PDF"
+          subtitle="Generates a printable offline backup sheet with scannable QR codes."
+        >
+          {pdfStep === 1 ? (
+            <form onSubmit={handlePdfStep1} className="space-y-4">
+              <StepIndicator step={1} />
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPdfMode('ncryptsec');
+                    setPdfPassword('');
+                    setPdfError(null);
+                  }}
+                  className="rounded-xl border p-2.5 text-left cursor-pointer"
+                  style={{
+                    backgroundColor:
+                      pdfMode === 'ncryptsec' ? 'var(--accent-soft)' : 'var(--surface-soft)',
+                    borderColor:
+                      pdfMode === 'ncryptsec' ? 'var(--accent-border)' : 'var(--border-default)',
+                  }}
+                >
+                  <p className="text-xs font-semibold" style={{ color: 'var(--text-strong)' }}>
+                    Encrypted (NIP-49)
+                  </p>
+                  <p className="text-[10px]" style={{ color: 'var(--text-subtle)' }}>
+                    Recommended · passphrase QR
+                  </p>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPdfMode('nsec');
+                    setPdfPassword('');
+                    setPdfError(null);
+                  }}
+                  className="rounded-xl border p-2.5 text-left cursor-pointer"
+                  style={{
+                    backgroundColor:
+                      pdfMode === 'nsec' ? 'var(--danger-soft)' : 'var(--surface-soft)',
+                    borderColor:
+                      pdfMode === 'nsec' ? 'var(--danger-border)' : 'var(--border-default)',
+                  }}
+                >
+                  <p className="text-xs font-semibold" style={{ color: 'var(--text-strong)' }}>
+                    Plaintext (nsec)
+                  </p>
+                  <p className="text-[10px]" style={{ color: 'var(--danger-text)' }}>
+                    Unencrypted · high risk
+                  </p>
+                </button>
+              </div>
+
+              <Field
+                label={pdfMode === 'ncryptsec' ? 'NIP-49 Passphrase' : 'Vault Password'}
+                htmlFor="mill-nostr-pdf-pass"
+                hint={
+                  pdfMode === 'ncryptsec'
+                    ? 'Write this passphrase separately from the printed page.'
+                    : 'Required to authorize printing a plaintext nsec QR.'
+                }
+              >
+                <Input
+                  id="mill-nostr-pdf-pass"
+                  type="password"
+                  value={pdfPassword}
+                  onChange={(e) => {
+                    setPdfPassword(e.target.value);
+                    if (pdfError) setPdfError(null);
+                  }}
+                  placeholder={
+                    pdfMode === 'ncryptsec' ? 'At least 8 characters' : 'Your Mill vault password'
+                  }
+                  hasError={Boolean(pdfError)}
+                />
+              </Field>
+              {pdfError && <ErrorText>{pdfError}</ErrorText>}
+              <div className="flex gap-2">
+                <Button variant="secondary" fullWidth onClick={() => setPdfOpen(false)}>
+                  Cancel
+                </Button>
+                <Button type="submit" variant="primary" fullWidth>
+                  Review PDF
+                </Button>
+              </div>
+            </form>
+          ) : (
+            <form onSubmit={(e) => void handleDownloadPdf(e)} className="space-y-4">
+              <StepIndicator step={2} />
+              <div
+                className="rounded-xl border p-3 space-y-1.5 text-[11px]"
+                style={{
+                  backgroundColor:
+                    pdfMode === 'nsec' ? 'var(--danger-soft)' : 'var(--surface-soft)',
+                  borderColor:
+                    pdfMode === 'nsec' ? 'var(--danger-border)' : 'var(--border-default)',
+                  color: pdfMode === 'nsec' ? 'var(--danger-text)' : 'var(--text-secondary)',
+                }}
+              >
+                <p
+                  className="font-semibold"
+                  style={{
+                    color: pdfMode === 'nsec' ? 'var(--danger-text)' : 'var(--text-strong)',
+                  }}
+                >
+                  {pdfMode === 'ncryptsec'
+                    ? 'Ready to generate encrypted NIP-49 PDF'
+                    : 'Ready to generate plaintext nsec PDF'}
+                </p>
+                <p>
+                  Identity: <strong>{activeDisplayTitle}</strong>
+                </p>
+                <p className="text-pretty">
+                  {pdfMode === 'ncryptsec'
+                    ? 'The PDF will contain your npub and scrypt-encrypted ncryptsec QR code.'
+                    : 'Anyone holding this printed page or file can take full control of your Nostr identity.'}
+                </p>
+              </div>
+              <label className="flex items-start gap-2.5 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={pdfAck}
+                  onChange={(e) => setPdfAck(e.target.checked)}
+                  className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--accent)]"
+                />
+                <span
+                  className="text-[11px] leading-relaxed text-pretty"
+                  style={{ color: 'var(--text-secondary)' }}
+                >
+                  I will print or store this PDF offline and delete the temporary browser download
+                  immediately after.
+                </span>
+              </label>
+              {pdfError && <ErrorText>{pdfError}</ErrorText>}
+              <div className="flex gap-2">
+                <Button
+                  variant="secondary"
+                  fullWidth
+                  onClick={() => {
+                    setPdfStep(1);
+                    setPdfError(null);
+                  }}
+                >
+                  Back
+                </Button>
+                <Button
+                  type="submit"
+                  variant={pdfMode === 'nsec' ? 'danger' : 'primary'}
+                  fullWidth
+                  disabled={!pdfAck}
+                  loading={busy}
+                >
+                  Download PDF
+                </Button>
+              </div>
+            </form>
+          )}
+        </Modal>
+
+        {/* Delete Confirm Modal (2-step double confirm) */}
+        <Modal
+          open={deleteOpen}
+          onClose={() => {
+            setDeleteOpen(false);
+            setDeleteStep(1);
+            setDeleteAck(false);
+            setDeleteConfirmText('');
+          }}
+          title="Delete Nostr Identity"
+          subtitle="Two-step confirmation required. This permanently deletes the key from your Mill vault."
+        >
+          {deleteStep === 1 ? (
+            <div className="space-y-4">
+              <StepIndicator step={1} />
+              <div
+                className="rounded-xl border p-3 space-y-1.5"
+                style={{
+                  backgroundColor: 'var(--danger-soft)',
+                  borderColor: 'var(--danger-border)',
+                }}
+              >
+                <p className="text-xs font-semibold" style={{ color: 'var(--danger-text)' }}>
+                  You are about to remove &ldquo;{activeDisplayTitle}&rdquo;
+                </p>
+                <p
+                  className="text-[11px] leading-relaxed text-pretty"
+                  style={{ color: 'var(--danger-text)' }}
+                >
+                  All site signing permissions for this key will be purged. Without an exported
+                  nsec or ncryptsec backup, this identity can never be recovered.
+                </p>
+              </div>
+              <label className="flex items-start gap-2.5 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={deleteAck}
+                  onChange={(e) => setDeleteAck(e.target.checked)}
+                  className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--danger-text)]"
+                />
+                <span
+                  className="text-[11px] leading-relaxed text-pretty"
+                  style={{ color: 'var(--text-secondary)' }}
+                >
+                  I have verified my backup (or no longer need this key) and understand deletion
+                  cannot be undone.
+                </span>
+              </label>
+              <div className="flex gap-2">
+                <Button variant="secondary" fullWidth onClick={() => setDeleteOpen(false)}>
+                  Cancel
+                </Button>
+                <Button
+                  variant="danger"
+                  fullWidth
+                  disabled={!deleteAck}
+                  onClick={() => setDeleteStep(2)}
+                >
+                  Continue
+                </Button>
+              </div>
+            </div>
+          ) : (
+            <form onSubmit={(e) => void handleDeleteIdentity(e)} className="space-y-4">
+              <StepIndicator step={2} />
+              <Field
+                label="Type DELETE to confirm"
+                htmlFor="mill-nostr-delete-confirm"
+                hint={`Permanently deletes "${activeDisplayTitle}" (${shortenKey(activeNostrIdentity.npub, 10, 6)}).`}
+              >
+                <Input
+                  id="mill-nostr-delete-confirm"
+                  value={deleteConfirmText}
+                  onChange={(e) => setDeleteConfirmText(e.target.value)}
+                  placeholder="DELETE"
+                  autoComplete="off"
+                  autoFocus
+                />
+              </Field>
+              <div className="flex gap-2">
+                <Button
+                  variant="secondary"
+                  fullWidth
+                  onClick={() => {
+                    setDeleteStep(1);
+                    setDeleteConfirmText('');
+                  }}
+                >
+                  Back
+                </Button>
+                <Button
+                  type="submit"
+                  variant="danger"
+                  fullWidth
+                  disabled={deleteConfirmText.trim().toUpperCase() !== 'DELETE'}
+                  loading={busy}
+                >
+                  Delete Forever
+                </Button>
+              </div>
+            </form>
+          )}
+        </Modal>
+      </div>
+    );
+  }
+
+  // =========================================================================
+  // MAIN VIEW: Identities, Kind 0 Profile, Sidecar Relays, Site Permissions
+  // =========================================================================
   return (
     <div className="space-y-3">
-      {/* Header / Identity Switcher */}
+      {/* Uncramped Header & Identity Switcher */}
       <Card className="space-y-3">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-1.5">
@@ -575,23 +1868,16 @@ export function NostrTab({
             </h2>
           </div>
           {nostrIdentities.length > 0 ? (
-            <div className="flex items-center gap-1.5 shrink-0">
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={() => {
-                  setImportError(null);
-                  setImportOpen(true);
-                }}
-              >
-                <Download className="h-3 w-3" />
-                <span>Import</span>
-              </Button>
-              <Button variant="primary" size="sm" onClick={() => setCreateOpen(true)}>
-                <Plus className="h-3 w-3" />
-                <span>New</span>
-              </Button>
-            </div>
+            <span
+              className="rounded-md border px-1.5 py-0.5 font-mono text-[10px] leading-none"
+              style={{
+                backgroundColor: 'var(--surface-soft)',
+                borderColor: 'var(--border-default)',
+                color: 'var(--text-subtle)',
+              }}
+            >
+              {nostrIdentities.length} {nostrIdentities.length === 1 ? 'key' : 'keys'}
+            </span>
           ) : null}
         </div>
 
@@ -622,11 +1908,12 @@ export function NostrTab({
                 style={{ color: 'var(--text-subtle)' }}
               >
                 Create a fresh keypair or import an existing <code className="font-mono">nsec</code>{' '}
-                / NIP-49 key (paste or scan QR).
+                / NIP-49 key to automatically sync your <code className="font-mono">kind:0</code>{' '}
+                profile.
               </p>
             </div>
             <div className="flex flex-col gap-2 pt-1">
-              <Button variant="primary" size="md" fullWidth onClick={() => setCreateOpen(true)}>
+              <Button variant="primary" size="md" fullWidth onClick={() => openAddModal('create')}>
                 <Plus className="h-4 w-4 shrink-0" />
                 <span>Create Identity</span>
               </Button>
@@ -634,10 +1921,7 @@ export function NostrTab({
                 variant="secondary"
                 size="md"
                 fullWidth
-                onClick={() => {
-                  setImportError(null);
-                  setImportOpen(true);
-                }}
+                onClick={() => openAddModal('import')}
               >
                 <Download className="h-4 w-4 shrink-0" />
                 <span>Import Key</span>
@@ -645,135 +1929,219 @@ export function NostrTab({
             </div>
           </div>
         ) : (
-          <div className="space-y-1.5">
-            {nostrIdentities.map((idItem, index) => {
-              const selected = idItem.id === activeNostrIdentity?.id;
-              return (
-                <div
-                  key={idItem.id}
-                  className="flex items-center justify-between gap-2 rounded-xl border px-3 py-2 transition-colors"
-                  style={{
-                    backgroundColor: selected ? 'var(--accent-soft)' : 'var(--surface-soft)',
-                    borderColor: selected ? 'var(--accent-border)' : 'var(--border-default)',
-                  }}
-                >
-                  <button
-                    type="button"
-                    onClick={() => void handleSelectIdentity(idItem.id)}
-                    className="min-w-0 flex-1 text-left cursor-pointer space-y-0.5"
+          <div className="space-y-2.5">
+            <div className="space-y-1.5">
+              {nostrIdentities.map((idItem, index) => {
+                const selected = idItem.id === activeNostrIdentity?.id;
+                const rowLabel =
+                  idItem.profile?.displayName || idItem.profile?.name || idItem.name;
+                return (
+                  <div
+                    key={idItem.id}
+                    className="flex items-center justify-between gap-2.5 rounded-xl border px-3 py-2 transition-colors"
+                    style={{
+                      backgroundColor: selected ? 'var(--accent-soft)' : 'var(--surface-soft)',
+                      borderColor: selected ? 'var(--accent-border)' : 'var(--border-default)',
+                    }}
                   >
-                    <div className="flex items-center gap-1.5">
-                      <span
-                        className="truncate text-xs font-semibold"
-                        style={{ color: 'var(--text-strong)' }}
-                      >
-                        {idItem.name}
-                      </span>
-                      {selected && (
-                        <span
-                          className="shrink-0 rounded-md border px-1.5 py-0.5 font-mono text-[9px] font-semibold uppercase leading-none"
-                          style={{
-                            backgroundColor: 'var(--surface-card)',
-                            borderColor: 'var(--accent-border)',
-                            color: 'var(--accent-strong)',
-                          }}
-                        >
-                          Active
-                        </span>
-                      )}
-                    </div>
-                    <p
-                      className="truncate font-mono text-[10px]"
-                      style={{ color: 'var(--text-subtle)' }}
+                    <button
+                      type="button"
+                      onClick={() => void handleSelectIdentity(idItem.id)}
+                      className="flex min-w-0 flex-1 items-center gap-2.5 text-left cursor-pointer"
                     >
-                      {shortenKey(idItem.npub, 14, 10)}
-                    </p>
-                  </button>
+                      <IdentityAvatar
+                        picture={idItem.profile?.picture}
+                        label={rowLabel}
+                        size="sm"
+                      />
+                      <div className="min-w-0 flex-1 space-y-0.5">
+                        <div className="flex items-center gap-1.5">
+                          <span
+                            className="truncate text-xs font-semibold"
+                            style={{ color: 'var(--text-strong)' }}
+                          >
+                            {rowLabel}
+                          </span>
+                          {selected && (
+                            <span
+                              className="shrink-0 rounded-md border px-1.5 py-0.5 font-mono text-[9px] font-semibold uppercase leading-none"
+                              style={{
+                                backgroundColor: 'var(--surface-card)',
+                                borderColor: 'var(--accent-border)',
+                                color: 'var(--accent-strong)',
+                              }}
+                            >
+                              Active
+                            </span>
+                          )}
+                        </div>
+                        <p
+                          className="truncate font-mono text-[10px]"
+                          style={{ color: 'var(--text-subtle)' }}
+                        >
+                          {idItem.profile?.nip05 || shortenKey(idItem.npub, 12, 8)}
+                        </p>
+                      </div>
+                    </button>
 
-                  {nostrIdentities.length > 1 && (
-                    <div className="flex items-center gap-0.5 shrink-0">
-                      <button
-                        type="button"
-                        disabled={index === 0}
-                        aria-label="Move identity up"
-                        title="Move up"
-                        onClick={() => void handleMoveIdentity(idItem.id, -1)}
-                        className="p-1 rounded hover:opacity-80 disabled:opacity-30 cursor-pointer"
-                        style={{ color: 'var(--text-secondary)' }}
-                      >
-                        <ArrowUp className="h-3 w-3" />
-                      </button>
-                      <button
-                        type="button"
-                        disabled={index === nostrIdentities.length - 1}
-                        aria-label="Move identity down"
-                        title="Move down"
-                        onClick={() => void handleMoveIdentity(idItem.id, 1)}
-                        className="p-1 rounded hover:opacity-80 disabled:opacity-30 cursor-pointer"
-                        style={{ color: 'var(--text-secondary)' }}
-                      >
-                        <ArrowDown className="h-3 w-3" />
-                      </button>
-                    </div>
-                  )}
-                </div>
-              );
-            })}
+                    {nostrIdentities.length > 1 && (
+                      <div className="flex items-center gap-0.5 shrink-0">
+                        <button
+                          type="button"
+                          disabled={index === 0}
+                          aria-label="Move identity up"
+                          title="Move up"
+                          onClick={() => void handleMoveIdentity(idItem.id, -1)}
+                          className="p-1 rounded hover:opacity-80 disabled:opacity-30 cursor-pointer"
+                          style={{ color: 'var(--text-secondary)' }}
+                        >
+                          <ArrowUp className="h-3 w-3" />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={index === nostrIdentities.length - 1}
+                          aria-label="Move identity down"
+                          title="Move down"
+                          onClick={() => void handleMoveIdentity(idItem.id, 1)}
+                          className="p-1 rounded hover:opacity-80 disabled:opacity-30 cursor-pointer"
+                          style={{ color: 'var(--text-secondary)' }}
+                        >
+                          <ArrowDown className="h-3 w-3" />
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+
+            <Button
+              variant="secondary"
+              size="sm"
+              fullWidth
+              onClick={() => openAddModal('create')}
+            >
+              <Plus className="h-3.5 w-3.5 shrink-0" />
+              <span>Add or Import Identity</span>
+            </Button>
           </div>
         )}
       </Card>
 
-      {/* Active Identity Details & Backups */}
+      {/* Active Identity Profile Card */}
       {activeNostrIdentity && (
         <>
           <Card className="space-y-3">
-            <div className="flex items-start justify-between gap-2">
-              <div className="min-w-0 space-y-1">
-                <p
-                  className="truncate text-sm font-semibold leading-snug"
-                  style={{ color: 'var(--text-strong)' }}
-                >
-                  {activeNostrIdentity.name}
-                </p>
-                <span
-                  className="inline-flex items-center rounded-md px-1.5 py-0.5 text-[10px] font-medium leading-none"
-                  style={{
-                    backgroundColor: activeNostrIdentity.backedUpAt
-                      ? 'var(--success-soft)'
-                      : 'var(--warning-soft)',
-                    color: activeNostrIdentity.backedUpAt
-                      ? 'var(--success-text)'
-                      : 'var(--warning-text)',
-                  }}
-                >
-                  {activeNostrIdentity.backedUpAt
-                    ? `Backed up ${new Date(activeNostrIdentity.backedUpAt).toLocaleDateString()}`
-                    : 'Not backed up yet'}
-                </span>
+            <div className="flex items-start justify-between gap-2.5">
+              <div className="flex min-w-0 items-start gap-2.5">
+                <IdentityAvatar
+                  picture={activeProfile?.picture}
+                  label={activeDisplayTitle}
+                  size="md"
+                />
+                <div className="min-w-0 space-y-1">
+                  <p
+                    className="truncate text-sm font-semibold leading-snug"
+                    style={{ color: 'var(--text-strong)' }}
+                  >
+                    {activeDisplayTitle}
+                  </p>
+                  {activeHandle || activeProfile?.nip05 ? (
+                    <p
+                      className="truncate font-mono text-[10px]"
+                      style={{ color: 'var(--text-subtle)' }}
+                    >
+                      {[activeHandle, activeProfile?.nip05].filter(Boolean).join(' \u00b7 ')}
+                    </p>
+                  ) : null}
+                  <span
+                    className="inline-flex items-center rounded-md px-1.5 py-0.5 text-[10px] font-medium leading-none"
+                    style={{
+                      backgroundColor: activeNostrIdentity.backedUpAt
+                        ? 'var(--success-soft)'
+                        : 'var(--warning-soft)',
+                      color: activeNostrIdentity.backedUpAt
+                        ? 'var(--success-text)'
+                        : 'var(--warning-text)',
+                    }}
+                  >
+                    {activeNostrIdentity.backedUpAt
+                      ? `Backed up ${new Date(activeNostrIdentity.backedUpAt).toLocaleDateString()}`
+                      : 'Not backed up yet'}
+                  </span>
+                </div>
               </div>
+
               <div className="flex items-center gap-1.5 shrink-0">
                 <IconButton
-                  label="Rename identity"
-                  onClick={() => {
-                    setRenameValue(activeNostrIdentity.name);
-                    setRenameOpen(true);
-                  }}
+                  label="Refresh kind:0 profile from relays"
+                  disabled={refreshingProfile}
+                  onClick={() => void handleRefreshProfile()}
                 >
-                  <Edit3 className="h-3.5 w-3.5" />
+                  <RefreshCw
+                    className={`h-3.5 w-3.5 ${refreshingProfile ? 'animate-spin' : ''}`}
+                  />
                 </IconButton>
                 <IconButton label="Show npub QR code" onClick={() => setQrOpen(true)}>
                   <QrCode className="h-3.5 w-3.5" />
                 </IconButton>
-                <IconButton
-                  label="Delete identity"
-                  onClick={() => setDeleteOpen(true)}
-                  style={{ color: 'var(--danger-text)' }}
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                </IconButton>
               </div>
             </div>
 
+            {activeProfile?.about ? (
+              <p
+                className="text-[11px] leading-relaxed text-pretty"
+                style={{ color: 'var(--text-secondary)' }}
+              >
+                {activeProfile.about}
+              </p>
+            ) : (
+              <p
+                className="text-[11px] leading-relaxed text-pretty"
+                style={{ color: 'var(--text-subtle)' }}
+              >
+                No <code className="font-mono">kind:0</code> profile set yet. Edit your profile to
+                publish a name, bio, and avatar to your relays.
+              </p>
+            )}
+
+            {(activeProfile?.lud16 || activeProfile?.website) && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                {activeProfile.lud16 && (
+                  <span
+                    className="inline-flex items-center gap-1 rounded-md border px-2 py-0.5 font-mono text-[10px]"
+                    style={{
+                      backgroundColor: 'var(--surface-soft)',
+                      borderColor: 'var(--border-default)',
+                      color: 'var(--text-secondary)',
+                    }}
+                  >
+                    <Zap className="h-2.5 w-2.5 shrink-0" style={{ color: 'var(--accent-strong)' }} />
+                    <span className="truncate max-w-[180px]">{activeProfile.lud16}</span>
+                  </span>
+                )}
+                {activeProfile.website && (
+                  <a
+                    href={activeProfile.website}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1 rounded-md border px-2 py-0.5 font-mono text-[10px] hover:underline"
+                    style={{
+                      backgroundColor: 'var(--surface-soft)',
+                      borderColor: 'var(--border-default)',
+                      color: 'var(--text-secondary)',
+                    }}
+                  >
+                    <ExternalLink className="h-2.5 w-2.5 shrink-0" />
+                    <span className="truncate max-w-[160px]">
+                      {formatWebsiteHost(activeProfile.website)}
+                    </span>
+                  </a>
+                )}
+              </div>
+            )}
+
+            {/* Public Key Row */}
             <div
               className="flex items-center justify-between gap-2 rounded-xl border px-3 py-2"
               style={{
@@ -796,53 +2164,51 @@ export function NostrTab({
               />
             </div>
 
-            {/* Backup & Export Actions */}
-            <div className="grid grid-cols-3 gap-1.5">
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={() => {
-                  setRevealedNsec(null);
-                  setNsecPassword('');
-                  setNsecError(null);
-                  setNsecOpen(true);
+            {/* Clean Stacked Actions: Edit Profile + Key & Backups Second View */}
+            <div className="flex flex-col gap-2">
+              <Button variant="secondary" size="md" fullWidth onClick={openProfileEditor}>
+                <UserPen className="h-3.5 w-3.5 shrink-0" />
+                <span>Edit Profile (kind:0)</span>
+              </Button>
+              <button
+                type="button"
+                onClick={() => setSubview('security')}
+                className="flex w-full items-center justify-between gap-2 rounded-xl border px-3 py-2.5 text-left transition-colors cursor-pointer hover:brightness-110"
+                style={{
+                  backgroundColor: 'var(--surface-soft)',
+                  borderColor: 'var(--border-default)',
                 }}
               >
-                <Eye className="h-3 w-3" />
-                <span>nsec</span>
-              </Button>
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={() => {
-                  setExportedNip49(null);
-                  setNip49Pass('');
-                  setNip49Confirm('');
-                  setNip49Error(null);
-                  setNip49Open(true);
-                }}
-              >
-                <KeyRound className="h-3 w-3" />
-                <span>NIP-49</span>
-              </Button>
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={() => {
-                  setPdfMode('ncryptsec');
-                  setPdfPassword('');
-                  setPdfError(null);
-                  setPdfOpen(true);
-                }}
-              >
-                <FileDown className="h-3 w-3" />
-                <span>PDF</span>
-              </Button>
+                <div className="flex items-center gap-2 min-w-0">
+                  <KeyRound
+                    className="h-3.5 w-3.5 shrink-0"
+                    style={{ color: 'var(--text-secondary)' }}
+                  />
+                  <div className="min-w-0">
+                    <p
+                      className="text-xs font-semibold leading-snug"
+                      style={{ color: 'var(--text-strong)' }}
+                    >
+                      Key Backups &amp; Danger Zone
+                    </p>
+                    <p
+                      className="text-[10px] leading-snug"
+                      style={{ color: 'var(--text-subtle)' }}
+                    >
+                      nsec, NIP-49, PDF paper backup, and delete
+                    </p>
+                  </div>
+                </div>
+                <ChevronRight
+                  className="h-4 w-4 shrink-0"
+                  style={{ color: 'var(--text-subtle)' }}
+                />
+              </button>
             </div>
           </Card>
 
-          {/* Relay Preferences */}
-          <Card className="space-y-2.5">
+          {/* Relay Preferences (Sidecar-aligned + Suggestions + Curation Info) */}
+          <Card className="space-y-3">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-1.5">
                 <Globe className="h-3.5 w-3.5" style={{ color: 'var(--text-subtle)' }} />
@@ -850,25 +2216,18 @@ export function NostrTab({
                   className="text-[11px] font-semibold uppercase tracking-wider"
                   style={{ color: 'var(--text-secondary)' }}
                 >
-                  NIP-07 Relays
+                  Relays
                 </h3>
               </div>
-              {relaysDirty && (
-                <Button
-                  variant="primary"
-                  size="sm"
-                  loading={busy}
-                  onClick={() => void handleSaveRelays()}
-                >
-                  Save
-                </Button>
-              )}
+              <span className="font-mono text-[10px]" style={{ color: 'var(--text-subtle)' }}>
+                {relayEntries.length} configured
+              </span>
             </div>
 
             {relayEntries.length === 0 ? (
               <p className="text-[11px] leading-relaxed" style={{ color: 'var(--text-subtle)' }}>
-                No relays configured yet. Add a <code className="font-mono">wss://</code> relay
-                below to advertise it via <code className="font-mono">getRelays()</code>.
+                No relays configured yet. Pick from suggested relays below or enter a custom{' '}
+                <code className="font-mono">wss://</code> relay URL.
               </p>
             ) : (
               <div className="space-y-1.5">
@@ -939,6 +2298,7 @@ export function NostrTab({
               </div>
             )}
 
+            {/* Add custom relay */}
             <div className="flex gap-1.5">
               <Input
                 value={newRelayUrl}
@@ -956,6 +2316,159 @@ export function NostrTab({
                 Add
               </Button>
             </div>
+
+            {/* Save & Publish Relay List actions (stacked cleanly) */}
+            <div className="flex flex-col gap-2">
+              {relaysDirty && (
+                <Button
+                  variant="primary"
+                  size="md"
+                  fullWidth
+                  loading={busy}
+                  onClick={() => void handleSaveRelays()}
+                >
+                  <Check className="h-3.5 w-3.5 shrink-0" />
+                  <span>Save Relays Locally</span>
+                </Button>
+              )}
+              <Button
+                variant="secondary"
+                size="md"
+                fullWidth
+                loading={publishingRelays}
+                disabled={relayEntries.length === 0}
+                onClick={() => void handlePublishRelays()}
+              >
+                <Send className="h-3.5 w-3.5 shrink-0" />
+                <span>Publish Relay List (NIP-65)</span>
+              </Button>
+            </div>
+
+            {/* Suggested Relays (Sidecar Pool) */}
+            <div
+              className="rounded-xl border p-2.5 space-y-2"
+              style={{
+                backgroundColor: 'var(--surface-soft)',
+                borderColor: 'var(--border-default)',
+              }}
+            >
+              <button
+                type="button"
+                onClick={() => setSuggestionsOpen((v) => !v)}
+                aria-expanded={suggestionsOpen}
+                className="flex w-full items-center justify-between gap-2 text-left cursor-pointer"
+              >
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <Compass
+                    className="h-3.5 w-3.5 shrink-0"
+                    style={{ color: 'var(--accent-strong)' }}
+                  />
+                  <span
+                    className="text-[11px] font-semibold"
+                    style={{ color: 'var(--text-strong)' }}
+                  >
+                    Suggested Relays ({availableSuggestions.length} more)
+                  </span>
+                </div>
+                <ChevronDown
+                  className={`h-3.5 w-3.5 shrink-0 transition-transform duration-150 ${suggestionsOpen ? 'rotate-180' : ''}`}
+                  style={{ color: 'var(--text-subtle)' }}
+                />
+              </button>
+
+              {suggestionsOpen ? (
+                <div
+                  className="space-y-2 pt-1.5 border-t"
+                  style={{ borderColor: 'var(--border-default)' }}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[10px]" style={{ color: 'var(--text-subtle)' }}>
+                      Curated from Sidecar&apos;s tested open relay pool
+                    </span>
+                    <button
+                      type="button"
+                      onClick={handleResetStarterRelays}
+                      className="inline-flex items-center gap-1 text-[10px] font-semibold cursor-pointer hover:underline shrink-0"
+                      style={{ color: 'var(--accent-strong)' }}
+                    >
+                      <RotateCcw className="h-2.5 w-2.5" />
+                      <span>Starter set</span>
+                    </button>
+                  </div>
+
+                  {availableSuggestions.length === 0 ? (
+                    <p className="text-[11px]" style={{ color: 'var(--text-subtle)' }}>
+                      All suggested relays are already in your list.
+                    </p>
+                  ) : (
+                    <div className="space-y-1.5">
+                      {availableSuggestions.map((item) => (
+                        <div
+                          key={item.url}
+                          className="flex items-start justify-between gap-2 rounded-lg border px-2.5 py-2"
+                          style={{
+                            backgroundColor: 'var(--surface-card)',
+                            borderColor: 'var(--border-default)',
+                          }}
+                        >
+                          <div className="min-w-0 flex-1 space-y-0.5">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <span
+                                className="truncate font-mono text-[11px] font-semibold"
+                                style={{ color: 'var(--text-strong)' }}
+                              >
+                                {item.url.replace(/^wss:\/\//, '')}
+                              </span>
+                              <span
+                                className="rounded px-1.5 py-0.5 text-[9px] font-semibold uppercase leading-none border"
+                                style={{
+                                  backgroundColor:
+                                    item.tier === 'starter' || item.tier === 'reach'
+                                      ? 'var(--accent-soft)'
+                                      : 'var(--surface-soft)',
+                                  borderColor:
+                                    item.tier === 'starter' || item.tier === 'reach'
+                                      ? 'var(--accent-border)'
+                                      : 'var(--border-default)',
+                                  color:
+                                    item.tier === 'starter' || item.tier === 'reach'
+                                      ? 'var(--accent-strong)'
+                                      : 'var(--text-subtle)',
+                                }}
+                              >
+                                {item.tierLabel}
+                              </span>
+                            </div>
+                            <p
+                              className="text-[10px] leading-snug text-pretty"
+                              style={{ color: 'var(--text-subtle)' }}
+                            >
+                              {item.description}
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => handleAddSuggestedRelay(item)}
+                            className="inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[10px] font-semibold shrink-0 cursor-pointer hover:brightness-110"
+                            style={{
+                              backgroundColor: 'var(--surface-soft)',
+                              borderColor: 'var(--border-default)',
+                              color: 'var(--text-strong)',
+                            }}
+                          >
+                            <Plus className="h-3 w-3" />
+                            <span>Add</span>
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              ) : null}
+            </div>
+
+            {/* Relay Curation Explainer */}
+            <RelayCurationInfo />
           </Card>
 
           {/* Connected Sites & Signing Policy */}
@@ -976,10 +2489,13 @@ export function NostrTab({
             </div>
 
             {!perms || perms.hosts.length === 0 ? (
-              <p className="text-[11px] leading-relaxed" style={{ color: 'var(--text-subtle)' }}>
+              <p
+                className="text-[11px] leading-relaxed text-pretty"
+                style={{ color: 'var(--text-subtle)' }}
+              >
                 No websites have been granted permissions for{' '}
                 <span className="font-semibold" style={{ color: 'var(--text-secondary)' }}>
-                  {activeNostrIdentity.name}
+                  {activeDisplayTitle}
                 </span>{' '}
                 yet. Visit any Nostr web app and Mill will prompt you before signing.
               </p>
@@ -1123,528 +2639,379 @@ export function NostrTab({
         </>
       )}
 
-      {/* What is Nostr / Why Mill Explainer */}
+      {/* What is Nostr / Why Mill / Relay Curation Explainer */}
       <NostrExplainerCard defaultOpen={nostrIdentities.length === 0} />
 
-      {/* Create Identity Modal */}
+      {/* Unified Add / Import Identity Modal */}
       <Modal
-        open={createOpen}
-        onClose={() => setCreateOpen(false)}
-        title="Create Nostr Identity"
-        subtitle="Generates an independent secp256k1 keypair inside your encrypted Mill vault."
+        open={addOpen}
+        onClose={() => setAddOpen(false)}
+        title={addMode === 'create' ? 'Create Nostr Identity' : 'Import Nostr Key'}
+        subtitle={
+          addMode === 'create'
+            ? 'Generates a new secp256k1 keypair with a balanced 3-relay starter set.'
+            : 'Imports your key into the Mill vault and fetches kind:0 profile and NIP-65 relays.'
+        }
       >
-        <form onSubmit={(e) => void handleCreateIdentity(e)} className="space-y-4">
-          <Field
-            label="Identity Name"
-            htmlFor="mill-nostr-create-name"
-            trailing={
-              <span className="text-[11px]" style={{ color: 'var(--text-subtle)' }}>
-                Optional
-              </span>
-            }
+        <div className="space-y-4">
+          {/* Clean Segmented Mode Switcher */}
+          <div
+            className="grid grid-cols-2 gap-1 rounded-xl border p-1"
+            style={{
+              backgroundColor: 'var(--surface-soft)',
+              borderColor: 'var(--border-default)',
+            }}
           >
-            <Input
-              id="mill-nostr-create-name"
-              value={createName}
-              onChange={(e) => setCreateName(e.target.value)}
-              placeholder={`Identity ${nostrIdentities.length + 1}`}
-              autoFocus
-            />
-          </Field>
-          <div className="flex gap-2 pt-1">
-            <Button variant="secondary" fullWidth onClick={() => setCreateOpen(false)}>
-              Cancel
-            </Button>
-            <Button type="submit" variant="primary" fullWidth loading={busy}>
-              Create
-            </Button>
-          </div>
-        </form>
-      </Modal>
-
-      {/* Import Identity Modal */}
-      <Modal
-        open={importOpen}
-        onClose={() => setImportOpen(false)}
-        title="Import Nostr Key"
-        subtitle="Stored encrypted inside your Mill vault, separate from your Scruple wallet."
-      >
-        <form onSubmit={(e) => void handleImportIdentity(e)} className="space-y-4">
-          <Field
-            label="Identity Name"
-            htmlFor="mill-nostr-import-name"
-            trailing={
-              <span className="text-[11px]" style={{ color: 'var(--text-subtle)' }}>
-                Optional
-              </span>
-            }
-          >
-            <Input
-              id="mill-nostr-import-name"
-              value={importName}
-              onChange={(e) => setImportName(e.target.value)}
-              placeholder={`Identity ${nostrIdentities.length + 1}`}
-            />
-          </Field>
-
-          <Field
-            label="Private Key"
-            htmlFor="mill-nostr-import-secret"
-            trailing={
-              <button
-                type="button"
-                onClick={() => void openScannerTab('nostr-secret')}
-                className="inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors hover:brightness-110"
-                style={{
-                  backgroundColor: 'var(--accent-soft)',
-                  borderColor: 'var(--accent-border)',
-                  color: 'var(--accent-strong)',
-                }}
-              >
-                <ScanLine className="h-3 w-3 shrink-0" />
-                <span>Scan QR</span>
-              </button>
-            }
-            hint={
-              <span className="inline-flex flex-wrap items-center gap-1.5 pt-0.5">
-                <span>Supports</span>
-                {(
-                  [
-                    { id: 'nsec', label: 'nsec1…' },
-                    { id: 'ncryptsec', label: 'ncryptsec1…' },
-                    { id: 'hex', label: '64-hex' },
-                  ] as const
-                ).map((fmt) => {
-                  const matched = detectedImportFormat === fmt.id;
-                  return (
-                    <span
-                      key={fmt.id}
-                      className="rounded-md border px-1.5 py-0.5 font-mono text-[10px] leading-none transition-colors"
-                      style={{
-                        backgroundColor: matched ? 'var(--accent-soft)' : 'var(--surface-soft)',
-                        borderColor: matched ? 'var(--accent-border)' : 'var(--border-default)',
-                        color: matched ? 'var(--accent-strong)' : 'var(--text-subtle)',
-                      }}
-                    >
-                      {fmt.label}
-                    </span>
-                  );
-                })}
-              </span>
-            }
-          >
-            <Textarea
-              id="mill-nostr-import-secret"
-              rows={3}
-              value={importSecret}
-              onChange={(e) => {
-                setImportSecret(e.target.value);
-                if (importError) setImportError(null);
+            <button
+              type="button"
+              onClick={() => {
+                setAddMode('create');
+                setImportError(null);
               }}
-              placeholder="Paste nsec1…, ncryptsec1…, or 64-char hex"
-              className="font-mono text-xs break-all"
-              hasError={Boolean(importError)}
-              autoComplete="off"
-              autoCorrect="off"
-              autoCapitalize="off"
-              spellCheck={false}
-            />
-          </Field>
-
-          {isImportNip49 && (
-            <div
-              className="rounded-xl border p-3 space-y-2"
+              className="inline-flex items-center justify-center gap-1.5 rounded-lg py-1.5 text-xs font-semibold cursor-pointer transition-colors"
               style={{
-                backgroundColor: 'var(--surface-soft)',
-                borderColor: 'var(--accent-border)',
+                backgroundColor: addMode === 'create' ? 'var(--surface-card)' : 'transparent',
+                color: addMode === 'create' ? 'var(--accent-strong)' : 'var(--text-secondary)',
               }}
             >
+              <Plus className="h-3.5 w-3.5" />
+              <span>New Keypair</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setAddMode('import');
+                setImportError(null);
+              }}
+              className="inline-flex items-center justify-center gap-1.5 rounded-lg py-1.5 text-xs font-semibold cursor-pointer transition-colors"
+              style={{
+                backgroundColor: addMode === 'import' ? 'var(--surface-card)' : 'transparent',
+                color: addMode === 'import' ? 'var(--accent-strong)' : 'var(--text-secondary)',
+              }}
+            >
+              <Download className="h-3.5 w-3.5" />
+              <span>Import Key</span>
+            </button>
+          </div>
+
+          {addMode === 'create' ? (
+            <form onSubmit={(e) => void handleCreateIdentity(e)} className="space-y-4">
               <Field
-                label="NIP-49 Passphrase"
-                htmlFor="mill-nostr-import-pass"
-                hint="Required to decrypt this ncryptsec1 backup."
+                label="Identity Name"
+                htmlFor="mill-nostr-create-name"
+                trailing={
+                  <span className="text-[11px]" style={{ color: 'var(--text-subtle)' }}>
+                    Optional
+                  </span>
+                }
+                hint="You can edit and publish your full kind:0 profile right after creating."
               >
                 <Input
-                  id="mill-nostr-import-pass"
-                  type="password"
-                  value={importNip49Pass}
-                  onChange={(e) => setImportNip49Pass(e.target.value)}
-                  placeholder="Enter NIP-49 passphrase"
+                  id="mill-nostr-create-name"
+                  value={createName}
+                  onChange={(e) => setCreateName(e.target.value)}
+                  placeholder={`Identity ${nostrIdentities.length + 1}`}
                   autoFocus
                 />
               </Field>
-            </div>
+              <div className="flex gap-2 pt-1">
+                <Button variant="secondary" fullWidth onClick={() => setAddOpen(false)}>
+                  Cancel
+                </Button>
+                <Button type="submit" variant="primary" fullWidth loading={busy}>
+                  Create Identity
+                </Button>
+              </div>
+            </form>
+          ) : (
+            <form onSubmit={(e) => void handleImportIdentity(e)} className="space-y-4">
+              <Field
+                label="Local Label"
+                htmlFor="mill-nostr-import-name"
+                trailing={
+                  <span className="text-[11px]" style={{ color: 'var(--text-subtle)' }}>
+                    Auto-filled
+                  </span>
+                }
+                hint="Leave blank to use your published kind:0 profile name automatically."
+              >
+                <Input
+                  id="mill-nostr-import-name"
+                  value={importName}
+                  onChange={(e) => setImportName(e.target.value)}
+                  placeholder="Auto-populated from kind:0 relays"
+                />
+              </Field>
+
+              <Field
+                label="Private Key"
+                htmlFor="mill-nostr-import-secret"
+                trailing={
+                  <button
+                    type="button"
+                    onClick={() => void openScannerTab('nostr-secret')}
+                    className="inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors hover:brightness-110"
+                    style={{
+                      backgroundColor: 'var(--accent-soft)',
+                      borderColor: 'var(--accent-border)',
+                      color: 'var(--accent-strong)',
+                    }}
+                  >
+                    <ScanLine className="h-3 w-3 shrink-0" />
+                    <span>Scan QR</span>
+                  </button>
+                }
+                hint={
+                  <span className="inline-flex flex-wrap items-center gap-1.5 pt-0.5">
+                    <span>Supports</span>
+                    {(
+                      [
+                        { id: 'nsec', label: 'nsec1\u2026' },
+                        { id: 'ncryptsec', label: 'ncryptsec1\u2026' },
+                        { id: 'hex', label: '64-hex' },
+                      ] as const
+                    ).map((fmt) => {
+                      const matched = detectedImportFormat === fmt.id;
+                      return (
+                        <span
+                          key={fmt.id}
+                          className="rounded-md border px-1.5 py-0.5 font-mono text-[10px] leading-none transition-colors"
+                          style={{
+                            backgroundColor: matched ? 'var(--accent-soft)' : 'var(--surface-soft)',
+                            borderColor: matched ? 'var(--accent-border)' : 'var(--border-default)',
+                            color: matched ? 'var(--accent-strong)' : 'var(--text-subtle)',
+                          }}
+                        >
+                          {fmt.label}
+                        </span>
+                      );
+                    })}
+                  </span>
+                }
+              >
+                <Textarea
+                  id="mill-nostr-import-secret"
+                  rows={3}
+                  value={importSecret}
+                  onChange={(e) => {
+                    setImportSecret(e.target.value);
+                    if (importError) setImportError(null);
+                  }}
+                  placeholder="Paste nsec1\u2026, ncryptsec1\u2026, or 64-char hex"
+                  className="font-mono text-xs break-all"
+                  hasError={Boolean(importError)}
+                  autoComplete="off"
+                  autoCorrect="off"
+                  autoCapitalize="off"
+                  spellCheck={false}
+                  autoFocus
+                />
+              </Field>
+
+              {isImportNip49 && (
+                <Field label="NIP-49 Passphrase" htmlFor="mill-nostr-import-pass">
+                  <Input
+                    id="mill-nostr-import-pass"
+                    type="password"
+                    value={importNip49Pass}
+                    onChange={(e) => setImportNip49Pass(e.target.value)}
+                    placeholder="Enter decryption passphrase"
+                    hasError={Boolean(importError)}
+                  />
+                </Field>
+              )}
+
+              {importError && <ErrorText>{importError}</ErrorText>}
+
+              <div className="flex gap-2 pt-1">
+                <Button variant="secondary" fullWidth onClick={() => setAddOpen(false)}>
+                  Cancel
+                </Button>
+                <Button type="submit" variant="primary" fullWidth loading={busy}>
+                  {busy ? 'Importing & Syncing\u2026' : 'Import & Sync'}
+                </Button>
+              </div>
+            </form>
           )}
-
-          {importError && <ErrorText>{importError}</ErrorText>}
-
-          <div className="flex gap-2 pt-1">
-            <Button variant="secondary" fullWidth onClick={() => setImportOpen(false)}>
-              Cancel
-            </Button>
-            <Button type="submit" variant="primary" fullWidth loading={busy}>
-              Import Key
-            </Button>
-          </div>
-        </form>
+        </div>
       </Modal>
 
-      {/* Rename Modal */}
-      <Modal open={renameOpen} onClose={() => setRenameOpen(false)} title="Rename Identity">
-        <form onSubmit={(e) => void handleRename(e)} className="space-y-4">
-          <Field label="New Name" htmlFor="mill-nostr-rename">
+      {/* Kind 0 Profile Editor Modal */}
+      <Modal
+        open={editProfileOpen}
+        onClose={() => setEditProfileOpen(false)}
+        title="Edit Nostr Profile (kind:0)"
+        subtitle="Update your Nostr identity details and publish a signed kind:0 event to your write relays."
+      >
+        <form onSubmit={(e) => void handleSaveProfile(e)} className="space-y-3.5">
+          <div className="flex items-center gap-3">
+            <IdentityAvatar
+              picture={profilePicture.trim() || undefined}
+              label={profileDisplayName || profileName || activeDisplayTitle}
+              size="lg"
+            />
+            <div className="min-w-0 flex-1 space-y-0.5">
+              <p className="truncate text-xs font-semibold" style={{ color: 'var(--text-strong)' }}>
+                {profileDisplayName.trim() || profileName.trim() || activeDisplayTitle}
+              </p>
+              <p className="truncate font-mono text-[10px]" style={{ color: 'var(--text-subtle)' }}>
+                {activeNostrIdentity ? shortenKey(activeNostrIdentity.npub, 12, 8) : ''}
+              </p>
+            </div>
+          </div>
+
+          <Field label="Display Name" htmlFor="mill-nostr-prof-display">
             <Input
-              id="mill-nostr-rename"
-              value={renameValue}
-              onChange={(e) => setRenameValue(e.target.value)}
-              autoFocus
+              id="mill-nostr-prof-display"
+              value={profileDisplayName}
+              onChange={(e) => setProfileDisplayName(e.target.value)}
+              placeholder="e.g. Satoshi Nakamoto"
+              maxLength={80}
             />
           </Field>
-          <div className="flex gap-2">
-            <Button variant="secondary" fullWidth onClick={() => setRenameOpen(false)}>
-              Cancel
+
+          <Field label="Username" htmlFor="mill-nostr-prof-name">
+            <Input
+              id="mill-nostr-prof-name"
+              value={profileName}
+              onChange={(e) => setProfileName(e.target.value)}
+              placeholder="e.g. satoshi"
+              maxLength={80}
+            />
+          </Field>
+
+          <Field label="Bio" htmlFor="mill-nostr-prof-about">
+            <Textarea
+              id="mill-nostr-prof-about"
+              rows={3}
+              value={profileAbout}
+              onChange={(e) => setProfileAbout(e.target.value)}
+              placeholder="Tell people what you are working on"
+              maxLength={600}
+            />
+          </Field>
+
+          <Field
+            label="Avatar URL"
+            htmlFor="mill-nostr-prof-picture"
+            hint="HTTPS image URL hosted on Blossom or another public host."
+          >
+            <Input
+              id="mill-nostr-prof-picture"
+              value={profilePicture}
+              onChange={(e) => {
+                setProfilePicture(e.target.value);
+                if (profileError) setProfileError(null);
+              }}
+              placeholder="https://example.com/avatar.jpg"
+            />
+          </Field>
+
+          <Field label="NIP-05 Verification" htmlFor="mill-nostr-prof-nip05">
+            <Input
+              id="mill-nostr-prof-nip05"
+              value={profileNip05}
+              onChange={(e) => setProfileNip05(e.target.value)}
+              placeholder="you@domain.com"
+            />
+          </Field>
+
+          <Field label="Lightning Address" htmlFor="mill-nostr-prof-lud16">
+            <Input
+              id="mill-nostr-prof-lud16"
+              value={profileLud16}
+              onChange={(e) => setProfileLud16(e.target.value)}
+              placeholder="you@getalby.com"
+            />
+          </Field>
+
+          <Field label="Website" htmlFor="mill-nostr-prof-website">
+            <Input
+              id="mill-nostr-prof-website"
+              value={profileWebsite}
+              onChange={(e) => {
+                setProfileWebsite(e.target.value);
+                if (profileError) setProfileError(null);
+              }}
+              placeholder="https://yoursite.com"
+            />
+          </Field>
+
+          <label className="flex items-start gap-2.5 pt-1 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={profilePublish}
+              onChange={(e) => setProfilePublish(e.target.checked)}
+              className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--accent)]"
+            />
+            <span
+              className="text-[11px] leading-relaxed text-pretty"
+              style={{ color: 'var(--text-secondary)' }}
+            >
+              Sign and publish <code className="font-mono">kind:0</code> to my write relays and
+              profile indexers
+            </span>
+          </label>
+
+          {profileError && <ErrorText>{profileError}</ErrorText>}
+
+          <div className="flex flex-col gap-2 pt-1">
+            <Button type="submit" variant="primary" size="md" fullWidth loading={busy}>
+              <Sparkles className="h-3.5 w-3.5 shrink-0" />
+              <span>{profilePublish ? 'Save & Publish Profile' : 'Save Profile Locally'}</span>
             </Button>
-            <Button type="submit" variant="primary" fullWidth loading={busy}>
-              Save
+            <Button
+              variant="secondary"
+              size="md"
+              fullWidth
+              onClick={() => setEditProfileOpen(false)}
+            >
+              Cancel
             </Button>
           </div>
         </form>
       </Modal>
 
-      {/* Public npub QR Modal */}
+      {/* npub QR Modal */}
       <Modal
         open={qrOpen}
         onClose={() => setQrOpen(false)}
-        title={activeNostrIdentity?.name ?? 'Public Identity'}
-        subtitle="Share your public npub so others can find and follow you."
+        title="Public Key (npub)"
+        subtitle="Safe to share so others can find and follow your Nostr identity."
       >
         {activeNostrIdentity && (
-          <div className="space-y-3.5 text-center">
+          <div className="flex flex-col items-center gap-3">
             <div
-              className="mx-auto inline-flex rounded-2xl border p-4"
+              className="rounded-xl border p-3"
               style={{
                 backgroundColor: 'var(--surface-card)',
                 borderColor: 'var(--border-default)',
               }}
             >
               <QRCodeSVG
-                value={activeNostrIdentity.npub}
+                value={`nostr:${activeNostrIdentity.npub}`}
                 size={180}
                 bgColor={qrColors.bg}
                 fgColor={qrColors.fg}
               />
             </div>
-            <p
-              className="rounded-xl border px-3 py-2 break-all font-mono text-[11px] select-all"
+            <code
+              className="w-full break-all rounded-lg border px-2.5 py-2 font-mono text-[10px]"
               style={{
                 backgroundColor: 'var(--surface-soft)',
                 borderColor: 'var(--border-default)',
-                color: 'var(--text-secondary)',
+                color: 'var(--text-strong)',
               }}
             >
               {activeNostrIdentity.npub}
-            </p>
+            </code>
             <CopyButton
               value={activeNostrIdentity.npub}
               label="Copy npub"
-              size="md"
-              fullWidth
-              onCopied={() => pushToast('npub copied', 'success')}
+              onCopied={() => pushToast('npub copied to clipboard', 'success')}
             />
           </div>
         )}
-      </Modal>
-
-      {/* Reveal nsec Modal (Password Gated) */}
-      <Modal
-        open={nsecOpen}
-        onClose={() => {
-          setRevealedNsec(null);
-          setNsecPassword('');
-          setNsecOpen(false);
-        }}
-        title="Reveal Plaintext nsec"
-        subtitle="Vault password required to view raw secret material."
-      >
-        {!revealedNsec ? (
-          <form onSubmit={(e) => void handleRevealNsec(e)} className="space-y-4">
-            <div
-              className="rounded-xl border p-3 text-[11px] leading-relaxed"
-              style={{
-                backgroundColor: 'var(--danger-soft)',
-                borderColor: 'var(--danger-text)',
-                color: 'var(--text-strong)',
-              }}
-            >
-              Anyone with your <code className="font-mono">nsec1…</code> key has permanent control
-              over your Nostr identity. Prefer encrypted NIP-49 backups when storing digitally.
-            </div>
-            <Field label="Mill Vault Password" htmlFor="mill-nsec-pass">
-              <Input
-                id="mill-nsec-pass"
-                type="password"
-                value={nsecPassword}
-                onChange={(e) => setNsecPassword(e.target.value)}
-                placeholder="Enter vault password"
-                autoFocus
-              />
-            </Field>
-            {nsecError && <ErrorText>{nsecError}</ErrorText>}
-            <div className="flex gap-2">
-              <Button variant="secondary" fullWidth onClick={() => setNsecOpen(false)}>
-                Cancel
-              </Button>
-              <Button type="submit" variant="danger" fullWidth loading={busy}>
-                Reveal nsec
-              </Button>
-            </div>
-          </form>
-        ) : (
-          <div className="space-y-3.5">
-            <p className="text-[11px] leading-relaxed" style={{ color: 'var(--warning-text)' }}>
-              Auto-hides in 45 seconds. Never paste into untrusted websites.
-            </p>
-            <div
-              className="rounded-xl border p-3 font-mono text-xs break-all select-all"
-              style={{
-                backgroundColor: 'var(--surface-input)',
-                borderColor: 'var(--border-default)',
-                color: 'var(--text-strong)',
-              }}
-            >
-              {revealedNsec}
-            </div>
-            <div className="flex gap-2">
-              <CopyButton
-                value={revealedNsec}
-                label="Copy nsec"
-                size="md"
-                fullWidth
-                onCopied={() => pushToast('nsec copied. Clear your clipboard after use.', 'warning')}
-              />
-              <Button
-                variant="secondary"
-                fullWidth
-                onClick={() => {
-                  setRevealedNsec(null);
-                  setNsecOpen(false);
-                }}
-              >
-                Hide &amp; Close
-              </Button>
-            </div>
-          </div>
-        )}
-      </Modal>
-
-      {/* NIP-49 Encrypted Export Modal */}
-      <Modal
-        open={nip49Open}
-        onClose={() => {
-          setExportedNip49(null);
-          setNip49Open(false);
-        }}
-        title="Export NIP-49 Backup"
-        subtitle="Encrypts your key as ncryptsec1… (scrypt + XChaCha20-Poly1305)."
-      >
-        {!exportedNip49 ? (
-          <form onSubmit={(e) => void handleExportNip49(e)} className="space-y-4">
-            <Field
-              label="NIP-49 Passphrase"
-              htmlFor="mill-nip49-pass"
-              trailing={
-                <span className="text-[11px]" style={{ color: 'var(--text-subtle)' }}>
-                  8+ chars
-                </span>
-              }
-            >
-              <Input
-                id="mill-nip49-pass"
-                type="password"
-                value={nip49Pass}
-                onChange={(e) => setNip49Pass(e.target.value)}
-                placeholder="Choose a strong passphrase"
-                autoFocus
-              />
-            </Field>
-            <Field label="Confirm Passphrase" htmlFor="mill-nip49-confirm">
-              <Input
-                id="mill-nip49-confirm"
-                type="password"
-                value={nip49Confirm}
-                onChange={(e) => setNip49Confirm(e.target.value)}
-                placeholder="Re-enter passphrase"
-              />
-            </Field>
-            {nip49Error && <ErrorText>{nip49Error}</ErrorText>}
-            <div className="flex gap-2">
-              <Button variant="secondary" fullWidth onClick={() => setNip49Open(false)}>
-                Cancel
-              </Button>
-              <Button type="submit" variant="primary" fullWidth loading={busy}>
-                Encrypt Key
-              </Button>
-            </div>
-          </form>
-        ) : (
-          <div className="space-y-3.5">
-            <div
-              className="rounded-xl border p-3 font-mono text-[11px] break-all select-all"
-              style={{
-                backgroundColor: 'var(--surface-input)',
-                borderColor: 'var(--border-default)',
-                color: 'var(--text-strong)',
-              }}
-            >
-              {exportedNip49}
-            </div>
-            <div className="flex gap-2">
-              <CopyButton
-                value={exportedNip49}
-                label="Copy ncryptsec"
-                size="md"
-                fullWidth
-                onCopied={() => pushToast('ncryptsec1 copied to clipboard', 'success')}
-              />
-              <Button
-                variant="secondary"
-                fullWidth
-                onClick={() => {
-                  setExportedNip49(null);
-                  setNip49Open(false);
-                }}
-              >
-                Done
-              </Button>
-            </div>
-          </div>
-        )}
-      </Modal>
-
-      {/* Printable Paper PDF Backup Modal */}
-      <Modal
-        open={pdfOpen}
-        onClose={() => setPdfOpen(false)}
-        title="Printable Paper Backup"
-        subtitle="Generates an offline vector PDF with scannable QR codes."
-      >
-        <form onSubmit={(e) => void handleDownloadPdf(e)} className="space-y-4">
-          <div className="grid grid-cols-2 gap-1.5">
-            {(
-              [
-                { id: 'ncryptsec', label: 'Encrypted (NIP-49)' },
-                { id: 'nsec', label: 'Plaintext (nsec)' },
-              ] as const
-            ).map((opt) => {
-              const active = pdfMode === opt.id;
-              return (
-                <button
-                  key={opt.id}
-                  type="button"
-                  onClick={() => {
-                    setPdfMode(opt.id);
-                    setPdfPassword('');
-                    setPdfError(null);
-                  }}
-                  className="h-9 rounded-xl border text-xs font-semibold cursor-pointer transition-colors"
-                  style={{
-                    backgroundColor: active ? 'var(--accent-soft)' : 'var(--surface-soft)',
-                    borderColor: active ? 'var(--accent-border)' : 'var(--border-default)',
-                    color: active ? 'var(--accent-strong)' : 'var(--text-secondary)',
-                  }}
-                >
-                  {opt.label}
-                </button>
-              );
-            })}
-          </div>
-
-          {pdfMode === 'ncryptsec' ? (
-            <p className="text-[11px] leading-relaxed" style={{ color: 'var(--text-subtle)' }}>
-              Recommended: includes your public <code className="font-mono">npub</code> QR and a
-              passphrase-encrypted NIP-49 <code className="font-mono">ncryptsec1</code> QR.
-            </p>
-          ) : (
-            <div
-              className="rounded-xl border p-2.5 text-[11px] leading-relaxed"
-              style={{
-                backgroundColor: 'var(--danger-soft)',
-                borderColor: 'var(--danger-text)',
-                color: 'var(--text-strong)',
-              }}
-            >
-              Caution: exports an offline PDF containing your unencrypted{' '}
-              <code className="font-mono">nsec1…</code> secret key and QR code.
-            </div>
-          )}
-
-          <Field
-            label={pdfMode === 'ncryptsec' ? 'NIP-49 Passphrase' : 'Mill Vault Password'}
-            htmlFor="mill-nostr-pdf-pass"
-            trailing={
-              pdfMode === 'ncryptsec' ? (
-                <span className="text-[11px]" style={{ color: 'var(--text-subtle)' }}>
-                  8+ chars
-                </span>
-              ) : null
-            }
-          >
-            <Input
-              id="mill-nostr-pdf-pass"
-              type="password"
-              value={pdfPassword}
-              onChange={(e) => setPdfPassword(e.target.value)}
-              placeholder={
-                pdfMode === 'ncryptsec' ? 'Choose encryption passphrase' : 'Enter vault password'
-              }
-              autoFocus
-            />
-          </Field>
-
-          {pdfError && <ErrorText>{pdfError}</ErrorText>}
-
-          <div className="flex gap-2">
-            <Button variant="secondary" fullWidth onClick={() => setPdfOpen(false)}>
-              Cancel
-            </Button>
-            <Button type="submit" variant="primary" fullWidth loading={busy}>
-              <FileDown className="h-3.5 w-3.5" />
-              <span>Download PDF</span>
-            </Button>
-          </div>
-        </form>
-      </Modal>
-
-      {/* Delete Identity Confirm Modal */}
-      <Modal
-        open={deleteOpen}
-        onClose={() => setDeleteOpen(false)}
-        title="Delete Nostr Identity"
-        subtitle="Removes this key and purges all connected-site permissions."
-      >
-        <div className="space-y-4">
-          <p className="text-xs leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
-            Remove{' '}
-            <span className="font-semibold" style={{ color: 'var(--text-strong)' }}>
-              {activeNostrIdentity?.name}
-            </span>{' '}
-            from Mill? Make sure you have backed up your <code className="font-mono">nsec</code> or
-            NIP-49 key first.
-          </p>
-          <div className="flex gap-2">
-            <Button variant="secondary" fullWidth onClick={() => setDeleteOpen(false)}>
-              Cancel
-            </Button>
-            <Button
-              variant="danger"
-              fullWidth
-              loading={busy}
-              onClick={() => void handleDeleteIdentity()}
-            >
-              Delete Identity
-            </Button>
-          </div>
-        </div>
       </Modal>
     </div>
   );

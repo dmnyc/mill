@@ -23,8 +23,8 @@ import {
   randomBytes,
 } from '../keystore/crypto';
 import {
-  DEFAULT_NOSTR_RELAYS,
   KEYSTORE_SCHEMA_VERSION,
+  normalizeNostrProfile,
   normalizeNostrRelays,
   toNostrIdentitySummary,
   toWalletSummary,
@@ -58,6 +58,15 @@ import {
   normalizeOriginHost,
   summarizeNostrEvent,
 } from '../nostr/policy';
+import {
+  buildKind10002Tags,
+  createDefaultNostrRelayClient,
+  INDEXER_RELAYS,
+  NIP65_INDEXER_RELAYS,
+  serializeKind0Content,
+  starterRelayMapFor,
+  type NostrRelayNetworkClient,
+} from '../nostr/relays';
 import { explorerGetAddressDetail, explorerGetInfo } from '../rpc/scruple-explorer';
 import {
   rpcGetAddressHistory,
@@ -96,6 +105,25 @@ const EXPLORER_MAX_CONCURRENCY = 3;
 const MAX_DISCOVERY_PER_CHAIN = 250;
 const DEFAULT_DUST_FLOOR_GRAINS = 5_000n;
 
+function isVitestEnv(): boolean {
+  const proc = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process;
+  return Boolean(proc?.env?.VITEST);
+}
+
+const OFFLINE_NOSTR_RELAY_CLIENT: NostrRelayNetworkClient = {
+  fetchProfileAndRelays: async () => ({
+    profile: null,
+    profileCreatedAt: null,
+    relays: null,
+    relaysCreatedAt: null,
+    respondedRelays: [],
+  }),
+  publishEvent: async (_event, relayUrls) => ({
+    okRelays: [],
+    failedRelays: relayUrls.map((url) => ({ url, reason: 'Offline test environment' })),
+  }),
+};
+
 function generateWalletId(): string {
   const bytes = randomBytes(8);
   return `xsl-w-${Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')}`;
@@ -131,6 +159,8 @@ export interface MillEngineOptions {
   now?: () => number;
   /** Override fetch implementation for Scruple JSON-RPC tests. */
   fetchImpl?: typeof fetch;
+  /** Override Nostr relay network client (for tests or custom transports). */
+  nostrRelayClient?: NostrRelayNetworkClient;
 }
 
 export type EngineEventListener = (event: EngineEvent) => void;
@@ -144,6 +174,7 @@ export class MillEngine {
   private readonly miningEnabled: boolean;
   private readonly minerFeature: MinerFeatureController | null;
   private readonly fetchImpl?: typeof fetch;
+  private readonly nostrRelayClient: NostrRelayNetworkClient;
   private readonly listeners = new Set<EngineEventListener>();
   private readonly walletSyncById = new Map<string, WalletSyncSnapshot>();
   private readonly activeSyncPromises = new Map<string, Promise<EngineStatusSnapshot>>();
@@ -170,6 +201,9 @@ export class MillEngine {
     this.nip49LogN = options?.nip49LogN;
     this.now = options?.now ?? (() => Date.now());
     this.fetchImpl = options?.fetchImpl;
+    this.nostrRelayClient =
+      options?.nostrRelayClient ??
+      (isVitestEnv() ? OFFLINE_NOSTR_RELAY_CLIENT : createDefaultNostrRelayClient());
     const compileTimeMining = typeof __MILL_MINING__ !== 'undefined' ? __MILL_MINING__ : false;
     this.miningEnabled = compileTimeMining && (options?.miningEnabled ?? true);
     this.minerFeature =
@@ -1747,7 +1781,7 @@ export class MillEngine {
           pubkey: kp.pubkey,
           npub: kp.npub,
           privkeyHex: kp.privkeyHex,
-          relays: structuredClone(DEFAULT_NOSTR_RELAYS),
+          relays: starterRelayMapFor(kp.pubkey),
           createdAt: ts,
           backedUpAt: null,
           order: this.unlockedPayload.nostrIdentities.length,
@@ -1791,17 +1825,38 @@ export class MillEngine {
         if (this.unlockedPayload.nostrIdentities.some((n) => n.pubkey.toLowerCase() === pubkey)) {
           throw new Error('This Nostr identity is already in your vault');
         }
+
+        let fetchedProfile = undefined;
+        let fetchedRelays = null;
+        if (!request.payload.skipProfileFetch) {
+          try {
+            const discovered = await this.nostrRelayClient.fetchProfileAndRelays(pubkey);
+            if (discovered.profile) {
+              fetchedProfile = normalizeNostrProfile(discovered.profile);
+            }
+            if (discovered.relays && Object.keys(discovered.relays).length > 0) {
+              fetchedRelays = normalizeNostrRelays(discovered.relays);
+            }
+          } catch {
+            // Relay discovery is best-effort; offline key import must always succeed.
+          }
+        }
+
         const defaultName = `Identity ${this.unlockedPayload.nostrIdentities.length + 1}`;
+        const discoveredName = fetchedProfile?.displayName || fetchedProfile?.name;
+        const resolvedName = request.payload.name?.trim() || discoveredName || defaultName;
+
         const record: NostrIdentitySecretRecord = {
           id: generateNostrId(),
-          name: request.payload.name?.trim() || defaultName,
+          name: resolvedName,
           pubkey,
           npub: encodeNpub(pubkey),
           privkeyHex: privkeyHex.toLowerCase(),
-          relays: structuredClone(DEFAULT_NOSTR_RELAYS),
+          relays: fetchedRelays ?? starterRelayMapFor(pubkey),
           createdAt: ts,
           backedUpAt: ts,
           order: this.unlockedPayload.nostrIdentities.length,
+          ...(fetchedProfile ? { profile: fetchedProfile } : {}),
         };
         this.unlockedPayload.nostrIdentities.push(record);
         const persistedMeta = await this.store.persistUnlockedPayload(
@@ -1818,6 +1873,8 @@ export class MillEngine {
         return {
           status,
           identity: toNostrIdentitySummary(record),
+          profileFound: Boolean(fetchedProfile),
+          relaysFound: Boolean(fetchedRelays),
         } as EngineResponseMap[R['type']];
       }
 
@@ -1914,6 +1971,173 @@ export class MillEngine {
         const status = this.getStatusSnapshot();
         this.emit({ type: 'STATE_CHANGED', snapshot: status });
         return status as EngineResponseMap[R['type']];
+      }
+
+      case 'NOSTR_FETCH_PROFILE': {
+        if (this.getVaultState() !== 'unlocked' || !this.unlockedPayload || !this.sessionKey) {
+          throw new Error('Vault must be unlocked to refresh a Nostr profile');
+        }
+        await this.touchActivity();
+        const ts = this.now();
+        const identity = this.resolveNostrIdentity(request.payload?.identityId);
+        if (!identity) {
+          throw new Error('No Nostr identity available');
+        }
+
+        const fetched = await this.nostrRelayClient.fetchProfileAndRelays(
+          identity.pubkey,
+          Object.keys(identity.relays),
+        );
+
+        let changed = false;
+        const foundProfile = Boolean(fetched.profile);
+        if (fetched.profile) {
+          const normalized = normalizeNostrProfile(fetched.profile);
+          if (normalized) {
+            identity.profile = normalized;
+            changed = true;
+            const autoName = request.payload?.autoName !== false;
+            const discoveredLabel = normalized.displayName || normalized.name;
+            if (
+              autoName &&
+              discoveredLabel &&
+              /^(Nostr )?Identity \d+$/i.test(identity.name.trim())
+            ) {
+              identity.name = discoveredLabel;
+            }
+          }
+        }
+
+        const foundRelays = Boolean(fetched.relays && Object.keys(fetched.relays).length > 0);
+        if (request.payload?.applyRelays && fetched.relays && Object.keys(fetched.relays).length > 0) {
+          identity.relays = normalizeNostrRelays(fetched.relays);
+          changed = true;
+        }
+
+        if (changed) {
+          this.metadata = await this.store.persistUnlockedPayload(
+            this.unlockedPayload,
+            this.sessionKey,
+            ts,
+          );
+        }
+
+        const status = this.getStatusSnapshot();
+        if (changed) {
+          this.emit({ type: 'STATE_CHANGED', snapshot: status });
+        }
+        return {
+          status,
+          foundProfile,
+          foundRelays,
+          respondedRelays: fetched.respondedRelays,
+        } as EngineResponseMap[R['type']];
+      }
+
+      case 'NOSTR_UPDATE_PROFILE': {
+        if (this.getVaultState() !== 'unlocked' || !this.unlockedPayload || !this.sessionKey) {
+          throw new Error('Vault must be unlocked to update a Nostr profile');
+        }
+        await this.touchActivity();
+        const ts = this.now();
+        const identity = this.resolveNostrIdentity(request.payload.identityId);
+        if (!identity) {
+          throw new Error('No Nostr identity available');
+        }
+
+        const normalized = normalizeNostrProfile({
+          ...request.payload.profile,
+          updatedAt: ts,
+        });
+        identity.profile = normalized;
+        if (request.payload.syncLabel !== false) {
+          const label = normalized?.displayName || normalized?.name;
+          if (label) {
+            identity.name = label;
+          }
+        }
+
+        this.metadata = await this.store.persistUnlockedPayload(
+          this.unlockedPayload,
+          this.sessionKey,
+          ts,
+        );
+        const status = this.getStatusSnapshot();
+        this.emit({ type: 'STATE_CHANGED', snapshot: status });
+
+        if (request.payload.publish === false) {
+          return {
+            status,
+            eventId: null,
+            okRelays: [],
+            failedRelays: [],
+          } as unknown as EngineResponseMap[R['type']];
+        }
+
+        const signed = signNostrEvent(
+          {
+            created_at: Math.floor(ts / 1000),
+            kind: 0,
+            tags: [],
+            content: serializeKind0Content(normalized ?? {}),
+          },
+          identity.privkeyHex,
+        );
+        const writeRelays = Object.entries(identity.relays)
+          .filter(([, policy]) => policy.write)
+          .map(([url]) => url);
+        const targetRelays = Array.from(new Set([...writeRelays, ...INDEXER_RELAYS]));
+        const pubRes = await this.nostrRelayClient.publishEvent(signed, targetRelays);
+
+        return {
+          status,
+          eventId: signed.id,
+          okRelays: pubRes.okRelays,
+          failedRelays: pubRes.failedRelays,
+        } as EngineResponseMap[R['type']];
+      }
+
+      case 'NOSTR_PUBLISH_RELAYS': {
+        if (this.getVaultState() !== 'unlocked' || !this.unlockedPayload || !this.sessionKey) {
+          throw new Error('Vault must be unlocked to publish a relay list');
+        }
+        await this.touchActivity();
+        const ts = this.now();
+        const identity = this.resolveNostrIdentity(request.payload?.identityId);
+        if (!identity) {
+          throw new Error('No Nostr identity available');
+        }
+        if (request.payload?.relays) {
+          identity.relays = normalizeNostrRelays(request.payload.relays);
+          this.metadata = await this.store.persistUnlockedPayload(
+            this.unlockedPayload,
+            this.sessionKey,
+            ts,
+          );
+          this.emit({ type: 'STATE_CHANGED', snapshot: this.getStatusSnapshot() });
+        }
+
+        const tags = buildKind10002Tags(identity.relays);
+        const signed = signNostrEvent(
+          {
+            created_at: Math.floor(ts / 1000),
+            kind: 10002,
+            tags,
+            content: '',
+          },
+          identity.privkeyHex,
+        );
+        const targetRelays = Array.from(
+          new Set([...Object.keys(identity.relays), ...NIP65_INDEXER_RELAYS]),
+        );
+        const pubRes = await this.nostrRelayClient.publishEvent(signed, targetRelays);
+        const status = this.getStatusSnapshot();
+        return {
+          status,
+          eventId: signed.id,
+          okRelays: pubRes.okRelays,
+          failedRelays: pubRes.failedRelays,
+        } as EngineResponseMap[R['type']];
       }
 
       case 'NOSTR_DELETE': {

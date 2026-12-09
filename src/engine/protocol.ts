@@ -3,6 +3,7 @@ import type {
   DerivedAddressRecord,
   NodeProfile,
   NostrIdentitySummary,
+  NostrProfileMetadata,
   NostrRelayMap,
   NostrRelayPolicy,
   PoolProfile,
@@ -27,6 +28,7 @@ export type {
   IdentityPermissionsSnapshot,
   NodeProfile,
   NostrIdentitySummary,
+  NostrProfileMetadata,
   NostrProviderMethod,
   NostrRelayMap,
   NostrRelayPolicy,
@@ -347,12 +349,37 @@ export type EngineRequest =
         name?: string;
         secret: string;
         nip49Password?: string;
+        skipProfileFetch?: boolean;
       };
     }
   | { type: 'NOSTR_SELECT'; payload: { identityId: string } }
   | { type: 'NOSTR_RENAME'; payload: { identityId: string; name: string } }
   | { type: 'NOSTR_REORDER'; payload: { orderedIds: string[] } }
   | { type: 'NOSTR_UPDATE_RELAYS'; payload: { identityId: string; relays: NostrRelayMap } }
+  | {
+      type: 'NOSTR_FETCH_PROFILE';
+      payload?: {
+        identityId?: string;
+        applyRelays?: boolean;
+        autoName?: boolean;
+      };
+    }
+  | {
+      type: 'NOSTR_UPDATE_PROFILE';
+      payload: {
+        identityId?: string;
+        profile: NostrProfileMetadata;
+        publish?: boolean;
+        syncLabel?: boolean;
+      };
+    }
+  | {
+      type: 'NOSTR_PUBLISH_RELAYS';
+      payload?: {
+        identityId?: string;
+        relays?: NostrRelayMap;
+      };
+    }
   | { type: 'NOSTR_DELETE'; payload: { identityId: string } }
   | { type: 'NOSTR_EXPORT_NSEC'; payload: { identityId?: string; password: string } }
   | { type: 'NOSTR_EXPORT_NIP49'; payload: { identityId?: string; nip49Password: string } }
@@ -468,11 +495,31 @@ export interface EngineResponseMap {
   NOSTR_IMPORT: {
     status: EngineStatusSnapshot;
     identity: NostrIdentitySummary;
+    profileFound?: boolean;
+    relaysFound?: boolean;
   };
   NOSTR_SELECT: EngineStatusSnapshot;
   NOSTR_RENAME: EngineStatusSnapshot;
   NOSTR_REORDER: EngineStatusSnapshot;
   NOSTR_UPDATE_RELAYS: EngineStatusSnapshot;
+  NOSTR_FETCH_PROFILE: {
+    status: EngineStatusSnapshot;
+    foundProfile: boolean;
+    foundRelays: boolean;
+    respondedRelays: string[];
+  };
+  NOSTR_UPDATE_PROFILE: {
+    status: EngineStatusSnapshot;
+    eventId: string | null;
+    okRelays: string[];
+    failedRelays: Array<{ url: string; reason: string }>;
+  };
+  NOSTR_PUBLISH_RELAYS: {
+    status: EngineStatusSnapshot;
+    eventId: string;
+    okRelays: string[];
+    failedRelays: Array<{ url: string; reason: string }>;
+  };
   NOSTR_DELETE: EngineStatusSnapshot;
   NOSTR_EXPORT_NSEC: {
     identityId: string;

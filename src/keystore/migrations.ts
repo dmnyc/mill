@@ -94,10 +94,29 @@ export interface NostrRelayPolicy {
 
 export type NostrRelayMap = Record<string, NostrRelayPolicy>;
 
+export interface NostrProfileMetadata {
+  name?: string;
+  displayName?: string;
+  about?: string;
+  picture?: string;
+  banner?: string;
+  nip05?: string;
+  lud16?: string;
+  website?: string;
+  updatedAt?: number;
+}
+
+/**
+ * Sidecar-aligned bootstrap relay defaults (avoids unreliable relays like `nos.lol`
+ * and mega-hub-only defaults). Newly created keys receive a deterministic 3-relay
+ * starter set via `starterRelayMapFor(pubkey)`.
+ */
 export const DEFAULT_NOSTR_RELAYS: NostrRelayMap = {
-  'wss://relay.damus.io': { read: true, write: true },
-  'wss://nos.lol': { read: true, write: true },
   'wss://relay.primal.net': { read: true, write: true },
+  'wss://relay.ditto.pub': { read: true, write: true },
+  'wss://relay.nostr.net': { read: true, write: true },
+  'wss://nostr.data.haus': { read: true, write: true },
+  'wss://relay.nos.social': { read: true, write: false },
 };
 
 /**
@@ -111,12 +130,13 @@ export interface NostrIdentitySecretRecord {
   pubkey: string;
   /** NIP-19 `npub1...` representation of `pubkey`. */
   npub: string;
-  /** 64-char lowercase secp256k1 private key hex — stored ONLY inside encrypted vault. */
+  /** 64-char lowercase secp256k1 private key hex, stored ONLY inside encrypted vault. */
   privkeyHex: string;
   createdAt: number;
   order: number;
   relays: NostrRelayMap;
   backedUpAt: number | null;
+  profile?: NostrProfileMetadata;
 }
 
 /** Public projection of a Nostr identity (never contains `privkeyHex`). */
@@ -129,6 +149,7 @@ export interface NostrIdentitySummary {
   order: number;
   relays: NostrRelayMap;
   backedUpAt: number | null;
+  profile?: NostrProfileMetadata;
 }
 
 export interface VaultPayloadV2 {
@@ -278,6 +299,54 @@ export function normalizeNostrRelays(raw: unknown): NostrRelayMap {
     }
   }
   return Object.keys(out).length > 0 ? out : structuredClone(DEFAULT_NOSTR_RELAYS);
+}
+
+function sanitizeHttpsProfileUrl(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const trimmed = raw.trim();
+  if (!trimmed) return undefined;
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === 'https:' ? parsed.toString() : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function sanitizeProfileText(raw: unknown, maxLen: number): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const trimmed = raw.trim();
+  if (!trimmed) return undefined;
+  return trimmed.length > maxLen ? trimmed.slice(0, maxLen) : trimmed;
+}
+
+export function normalizeNostrProfile(raw: unknown): NostrProfileMetadata | undefined {
+  if (!isRecord(raw)) return undefined;
+  const out: NostrProfileMetadata = {};
+  const name = sanitizeProfileText(raw.name, 80);
+  const displayName = sanitizeProfileText(raw.displayName ?? raw.display_name, 80);
+  const about = sanitizeProfileText(raw.about, 600);
+  const picture = sanitizeHttpsProfileUrl(raw.picture);
+  const banner = sanitizeHttpsProfileUrl(raw.banner);
+  const nip05 = sanitizeProfileText(raw.nip05, 160);
+  const lud16 = sanitizeProfileText(raw.lud16, 160);
+  const website = sanitizeHttpsProfileUrl(raw.website);
+  const updatedAt =
+    typeof raw.updatedAt === 'number' && Number.isFinite(raw.updatedAt) && raw.updatedAt > 0
+      ? raw.updatedAt
+      : undefined;
+
+  if (name) out.name = name;
+  if (displayName) out.displayName = displayName;
+  if (about) out.about = about;
+  if (picture) out.picture = picture;
+  if (banner) out.banner = banner;
+  if (nip05) out.nip05 = nip05;
+  if (lud16) out.lud16 = lud16;
+  if (website) out.website = website;
+  if (updatedAt !== undefined) out.updatedAt = updatedAt;
+
+  return Object.keys(out).length > 0 ? out : undefined;
 }
 
 function normalizeEncryptedField(raw: unknown, label: string): EncryptedField {
@@ -569,6 +638,7 @@ export function migrateNostrIdentitySecretRecord(
     );
   }
 
+  const profile = normalizeNostrProfile(entry.profile);
   return {
     id: typeof entry.id === 'string' && entry.id.trim() ? entry.id : `nostr-${idx + 1}`,
     name:
@@ -585,6 +655,7 @@ export function migrateNostrIdentitySecretRecord(
       typeof entry.backedUpAt === 'number' && Number.isFinite(entry.backedUpAt) && entry.backedUpAt > 0
         ? entry.backedUpAt
         : null,
+    ...(profile ? { profile } : {}),
   };
 }
 
@@ -716,19 +787,23 @@ export function migratePublicMetadata(raw: unknown): PublicMetadata {
             typeof n.npub === 'string' &&
             n.npub.startsWith('npub1'),
         )
-        .map((n, idx) => ({
-          id: typeof n.id === 'string' && n.id ? n.id : `nostr-${idx + 1}`,
-          name: typeof n.name === 'string' && n.name ? n.name : `Nostr Identity ${idx + 1}`,
-          pubkey: (n.pubkey as string).toLowerCase(),
-          npub: n.npub as string,
-          createdAt: typeof n.createdAt === 'number' ? n.createdAt : Date.now(),
-          order: typeof n.order === 'number' && Number.isFinite(n.order) ? n.order : idx,
-          relays: normalizeNostrRelays(n.relays),
-          backedUpAt:
-            typeof n.backedUpAt === 'number' && Number.isFinite(n.backedUpAt) && n.backedUpAt > 0
-              ? n.backedUpAt
-              : null,
-        }))
+        .map((n, idx) => {
+          const profile = normalizeNostrProfile(n.profile);
+          return {
+            id: typeof n.id === 'string' && n.id ? n.id : `nostr-${idx + 1}`,
+            name: typeof n.name === 'string' && n.name ? n.name : `Nostr Identity ${idx + 1}`,
+            pubkey: (n.pubkey as string).toLowerCase(),
+            npub: n.npub as string,
+            createdAt: typeof n.createdAt === 'number' ? n.createdAt : Date.now(),
+            order: typeof n.order === 'number' && Number.isFinite(n.order) ? n.order : idx,
+            relays: normalizeNostrRelays(n.relays),
+            backedUpAt:
+              typeof n.backedUpAt === 'number' && Number.isFinite(n.backedUpAt) && n.backedUpAt > 0
+                ? n.backedUpAt
+                : null,
+            ...(profile ? { profile } : {}),
+          };
+        })
         .sort((a, b) => a.order - b.order)
         .map((n, idx) => ({ ...n, order: idx }))
     : [];
@@ -843,5 +918,6 @@ export function toNostrIdentitySummary(record: NostrIdentitySecretRecord): Nostr
     order: record.order,
     relays: structuredClone(record.relays),
     backedUpAt: record.backedUpAt,
+    ...(record.profile ? { profile: { ...record.profile } } : {}),
   };
 }

@@ -6,6 +6,7 @@ import {
   type EngineResponseMap,
   type EngineStatusSnapshot,
   type MinerMode,
+  type NostrProfileMetadata,
   type NostrRelayMap,
   type NostrTrustLevel,
   type PortEnvelope,
@@ -28,6 +29,9 @@ const LONG_TIMEOUT_TYPES = new Set<EngineRequest['type']>([
   'WALLET_SYNC',
   'TX_SEND',
   'NOSTR_IMPORT',
+  'NOSTR_FETCH_PROFILE',
+  'NOSTR_UPDATE_PROFILE',
+  'NOSTR_PUBLISH_RELAYS',
   'NOSTR_EXPORT_NIP49',
   'NOSTR_PAPER_BACKUP_PDF',
   'SCRUPLE_PAPER_BACKUP_PDF',
@@ -276,6 +280,27 @@ class ExtensionWalletClient {
 
   updateNostrRelays(identityId: string, relays: NostrRelayMap) {
     return this.request({ type: 'NOSTR_UPDATE_RELAYS', payload: { identityId, relays } });
+  }
+
+  fetchNostrProfile(payload?: {
+    identityId?: string;
+    applyRelays?: boolean;
+    autoName?: boolean;
+  }) {
+    return this.request({ type: 'NOSTR_FETCH_PROFILE', payload });
+  }
+
+  updateNostrProfile(payload: {
+    identityId?: string;
+    profile: NostrProfileMetadata;
+    publish?: boolean;
+    syncLabel?: boolean;
+  }) {
+    return this.request({ type: 'NOSTR_UPDATE_PROFILE', payload });
+  }
+
+  publishNostrRelays(payload?: { identityId?: string; relays?: NostrRelayMap }) {
+    return this.request({ type: 'NOSTR_PUBLISH_RELAYS', payload });
   }
 
   deleteNostrIdentity(identityId: string) {
@@ -767,6 +792,56 @@ const previewFallbackClient = (() => {
           metadata: { ...snapshot.metadata, wallets: [], activeWalletId: null },
         };
         return structuredClone(snapshot) as EngineResponseMap[R['type']];
+      case 'NOSTR_PERMISSIONS_GET': {
+        const res: EngineResponseMap['NOSTR_PERMISSIONS_GET'] = {
+          pubkey: req.payload?.pubkey ?? snapshot.activeNostrIdentity?.pubkey ?? '',
+          hosts: [],
+        };
+        return res as unknown as EngineResponseMap[R['type']];
+      }
+      case 'NOSTR_SELECT':
+      case 'NOSTR_RENAME':
+      case 'NOSTR_UPDATE_RELAYS':
+      case 'NOSTR_DELETE':
+        return structuredClone(snapshot) as EngineResponseMap[R['type']];
+      case 'NOSTR_FETCH_PROFILE': {
+        const res: EngineResponseMap['NOSTR_FETCH_PROFILE'] = {
+          status: structuredClone(snapshot),
+          foundProfile: false,
+          foundRelays: false,
+          respondedRelays: [],
+        };
+        return res as unknown as EngineResponseMap[R['type']];
+      }
+      case 'NOSTR_UPDATE_PROFILE': {
+        const res: EngineResponseMap['NOSTR_UPDATE_PROFILE'] = {
+          status: structuredClone(snapshot),
+          eventId: null,
+          okRelays: [],
+          failedRelays: [],
+        };
+        return res as unknown as EngineResponseMap[R['type']];
+      }
+      case 'NOSTR_PUBLISH_RELAYS': {
+        const res: EngineResponseMap['NOSTR_PUBLISH_RELAYS'] = {
+          status: structuredClone(snapshot),
+          eventId: 'preview-nip65',
+          okRelays: [],
+          failedRelays: [],
+        };
+        return res as unknown as EngineResponseMap[R['type']];
+      }
+      case 'NOSTR_PERMISSION_SET_TRUST':
+      case 'NOSTR_PERMISSION_REVOKE_KIND':
+      case 'NOSTR_PERMISSION_REMOVE_HOST':
+      case 'NOSTR_RELAX_START':
+      case 'NOSTR_RELAX_CLEAR': {
+        const res: EngineResponseMap['NOSTR_PERMISSIONS_GET'] = {
+          pubkey: req.payload.pubkey,
+          hosts: [],
+        };
+        return res as unknown as EngineResponseMap[R['type']];
+      }
       default:
         throw new Error('Unsupported request in wallet-only build');
     }
