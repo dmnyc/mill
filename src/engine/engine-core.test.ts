@@ -30,7 +30,13 @@ describe('MillEngine protocol & lock/unlock/auto-lock transitions', () => {
     });
     expect(created.status.vaultState).toBe('unlocked');
     expect(created.status.activeWallet?.name).toBe('Main Mill');
+    expect(created.status.activeWallet?.backedUpAt).toBeNull();
     expect(created.recoveryWords).toHaveLength(24);
+
+    // Confirming backup persists backedUpAt across lock/unlock
+    clock += 1_000;
+    const backedUp = await engine.handle({ type: 'WALLET_MARK_BACKED_UP' });
+    expect(backedUp.activeWallet?.backedUpAt).toBe(clock);
 
     // Lock vault
     const locked = await engine.handle({ type: 'VAULT_LOCK' });
@@ -45,13 +51,14 @@ describe('MillEngine protocol & lock/unlock/auto-lock transitions', () => {
     ).rejects.toThrow();
     expect((await engine.handle({ type: 'WALLET_STATUS' })).vaultState).toBe('locked');
 
-    // Correct password unlocks
+    // Correct password unlocks and retains backup verification timestamp
     clock += 5_000;
     const unlocked = await engine.handle({
       type: 'VAULT_UNLOCK',
       payload: { password: 'harvest-ochre-password' },
     });
     expect(unlocked.vaultState).toBe('unlocked');
+    expect(unlocked.activeWallet?.backedUpAt).toBe(1_700_000_001_000);
 
     const exported = await engine.handle({ type: 'WALLET_EXPORT_WORDS' });
     expect(exported.words).toEqual(created.recoveryWords);

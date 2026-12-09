@@ -212,6 +212,7 @@ export class MillEngine {
       createdAt: ts,
     };
 
+    const isImported = Boolean(suppliedWords && suppliedWords.length > 0);
     const record: WalletSecretRecord = {
       id: generateWalletId(),
       name: name.trim() || 'Primary Harvest',
@@ -225,6 +226,7 @@ export class MillEngine {
       addresses: [addrRecord],
       primaryAddress: derived0.address,
       balanceGrains: '0',
+      backedUpAt: isImported ? ts : null,
     };
 
     return { record, words };
@@ -517,6 +519,30 @@ export class MillEngine {
           walletId: wallet.id,
           words: [...wallet.recoveryWords],
         } as EngineResponseMap[R['type']];
+      }
+
+      case 'WALLET_MARK_BACKED_UP': {
+        if (this.getVaultState() !== 'unlocked' || !this.unlockedPayload || !this.sessionKey) {
+          throw new Error('Vault must be unlocked to update backup status');
+        }
+        await this.touchActivity();
+        const ts = this.now();
+        const targetId = request.payload?.walletId ?? this.metadata!.activeWalletId;
+        const wallet =
+          this.unlockedPayload.wallets.find((w) => w.id === targetId) ??
+          this.unlockedPayload.wallets[0];
+        if (!wallet) {
+          throw new Error('No wallet available in vault');
+        }
+        wallet.backedUpAt = ts;
+        this.metadata = await this.store.persistUnlockedPayload(
+          this.unlockedPayload,
+          this.sessionKey,
+          ts,
+        );
+        const status = this.getStatusSnapshot();
+        this.emit({ type: 'STATE_CHANGED', snapshot: status });
+        return status as EngineResponseMap[R['type']];
       }
 
       case 'ADDRESS_VALIDATE': {

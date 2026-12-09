@@ -165,6 +165,7 @@ export type EngineRequest =
       };
     }
   | { type: 'WALLET_EXPORT_WORDS'; payload?: { walletId?: string } }
+  | { type: 'WALLET_MARK_BACKED_UP'; payload?: { walletId?: string } }
   | {
       type: 'ADDRESS_VALIDATE';
       payload: {
@@ -218,6 +219,7 @@ export interface EngineResponseMap {
     walletId: string;
     words: string[];
   };
+  WALLET_MARK_BACKED_UP: EngineStatusSnapshot;
   ADDRESS_VALIDATE: AddressValidationResult;
   MNEMONIC_VALIDATE: {
     valid: boolean;

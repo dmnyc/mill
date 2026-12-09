@@ -113,7 +113,7 @@ export function OnboardingScreen({ onComplete }: OnboardingScreenProps) {
     }
   }
 
-  function handleVerifySubmit(event: FormEvent) {
+  async function handleVerifySubmit(event: FormEvent) {
     event.preventDefault();
     if (!createdState) return;
     setVerifyError(null);
@@ -127,8 +127,18 @@ export function OnboardingScreen({ onComplete }: OnboardingScreenProps) {
       }
     }
 
-    pushToast('Recovery phrase verified — welcome to Mill', 'success');
-    onComplete(createdState.status);
+    setBusy(true);
+    try {
+      const updatedStatus = await walletClient.markWalletBackedUp(
+        createdState.status.activeWallet?.id,
+      );
+      pushToast('Recovery phrase verified — welcome to Mill', 'success');
+      onComplete(updatedStatus);
+    } catch (err) {
+      setVerifyError(err instanceof Error ? err.message : 'Unable to save backup confirmation.');
+    } finally {
+      setBusy(false);
+    }
   }
 
   if (createdState) {
@@ -142,7 +152,7 @@ export function OnboardingScreen({ onComplete }: OnboardingScreenProps) {
           subtitle="Confirm three words from your recovery phrase to verify your offline backup."
           footerItems={['scruple-hd-v1', 'SQIsign L1', 'Stored locally']}
         >
-          <form className="space-y-3.5" onSubmit={handleVerifySubmit}>
+          <form className="space-y-3.5" onSubmit={(e) => void handleVerifySubmit(e)}>
             <div className="space-y-3">
               {createdState.verifyIndices.map((idx) => (
                 <Field
@@ -160,6 +170,7 @@ export function OnboardingScreen({ onComplete }: OnboardingScreenProps) {
                     placeholder={`Enter word #${idx + 1}`}
                     autoComplete="off"
                     spellCheck={false}
+                    disabled={busy}
                     className="font-mono"
                   />
                 </Field>
@@ -173,6 +184,7 @@ export function OnboardingScreen({ onComplete }: OnboardingScreenProps) {
                 type="button"
                 variant="secondary"
                 size="md"
+                disabled={busy}
                 onClick={() => {
                   setBackupStep('display');
                   setVerifyError(null);
@@ -181,7 +193,7 @@ export function OnboardingScreen({ onComplete }: OnboardingScreenProps) {
                 <ArrowLeft className="h-3.5 w-3.5" />
                 <span>View Words</span>
               </Button>
-              <Button type="submit" variant="primary" size="md" disabled={!allFilled}>
+              <Button type="submit" variant="primary" size="md" loading={busy} disabled={!allFilled}>
                 <CheckCircle2 className="h-3.5 w-3.5" />
                 <span>Verify &amp; Open</span>
               </Button>
@@ -229,15 +241,28 @@ export function OnboardingScreen({ onComplete }: OnboardingScreenProps) {
           </span>
         </label>
 
-        <Button
-          fullWidth
-          size="lg"
-          disabled={!acknowledged}
-          onClick={() => setBackupStep('verify')}
-        >
-          <span>Verify 3 Words</span>
-          <ArrowRight className="h-4 w-4" />
-        </Button>
+        <div className="space-y-2">
+          <Button
+            fullWidth
+            size="lg"
+            disabled={!acknowledged}
+            onClick={() => setBackupStep('verify')}
+          >
+            <span>Verify 3 Words</span>
+            <ArrowRight className="h-4 w-4" />
+          </Button>
+          <Button
+            fullWidth
+            variant="ghost"
+            size="sm"
+            onClick={() => {
+              pushToast('Reminder: back up your 24 recovery words from the dashboard', 'warning');
+              onComplete(createdState.status);
+            }}
+          >
+            <span>I&apos;ll back up later</span>
+          </Button>
+        </div>
       </WelcomeShell>
     );
   }

@@ -182,6 +182,10 @@ class ExtensionWalletClient {
     return this.request({ type: 'WALLET_EXPORT_WORDS', payload: { walletId } });
   }
 
+  markWalletBackedUp(walletId?: string) {
+    return this.request({ type: 'WALLET_MARK_BACKED_UP', payload: { walletId } });
+  }
+
   validateAddress(address: string, expectedNetwork?: ScrupleNetwork) {
     return this.request({
       type: 'ADDRESS_VALIDATE',
@@ -366,6 +370,7 @@ const previewFallbackClient = (() => {
             : [...PREVIEW_WORDS];
         const addr = `${previewPrefix(snapshot.metadata.network)}preview0millscruplehdv1sqisign000000000000000000000`;
         const now = Date.now();
+        const isImported = req.payload.recoveryWords?.length === 24;
         const wallet = {
           id: 'xsl-w-preview-1',
           name: req.payload.walletName?.trim() || 'Primary Harvest',
@@ -386,6 +391,7 @@ const previewFallbackClient = (() => {
           nextReceiveIndex: 2,
           nextChangeIndex: 1,
           balanceGrains: '0',
+          backedUpAt: isImported ? now : null,
         };
         walletWords.set(wallet.id, words);
         snapshot = {
@@ -435,10 +441,8 @@ const previewFallbackClient = (() => {
         return structuredClone(snapshot) as EngineResponseMap[R['type']];
       }
       case 'WALLET_ADD': {
-        const words =
-          req.payload.recoveryWords?.length === 24
-            ? req.payload.recoveryWords
-            : [...PREVIEW_WORDS];
+        const isImported = req.payload.recoveryWords?.length === 24;
+        const words = isImported ? req.payload.recoveryWords! : [...PREVIEW_WORDS];
         const idx = snapshot.wallets.length + 1;
         const addr = `${previewPrefix(snapshot.metadata.network)}preview${idx}millscruplehdv1sqisign00000000000000000000`;
         const now = Date.now();
@@ -462,6 +466,7 @@ const previewFallbackClient = (() => {
           nextReceiveIndex: 2,
           nextChangeIndex: 1,
           balanceGrains: '0',
+          backedUpAt: isImported ? now : null,
         };
         walletWords.set(wallet.id, words);
         const wallets = [...snapshot.wallets, wallet];
@@ -514,6 +519,20 @@ const previewFallbackClient = (() => {
           walletId,
           words: [...(walletWords.get(walletId) ?? PREVIEW_WORDS)],
         } as EngineResponseMap[R['type']];
+      }
+      case 'WALLET_MARK_BACKED_UP': {
+        const walletId = req.payload?.walletId ?? snapshot.activeWallet?.id;
+        const target = snapshot.wallets.find((w) => w.id === walletId) ?? snapshot.activeWallet;
+        if (target) {
+          target.backedUpAt = Date.now();
+        }
+        snapshot = {
+          ...snapshot,
+          activeWallet: target ? { ...target } : snapshot.activeWallet,
+          wallets: [...snapshot.wallets],
+          metadata: { ...snapshot.metadata, wallets: [...snapshot.wallets] },
+        };
+        return structuredClone(snapshot) as EngineResponseMap[R['type']];
       }
       case 'ADDRESS_VALIDATE': {
         const raw = req.payload.address.trim().toLowerCase();

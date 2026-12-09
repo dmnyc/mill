@@ -55,6 +55,8 @@ export interface WalletSecretRecord {
   primaryAddress: string;
   /** Cached spendable balance in exact integer grains (stringified bigint). */
   balanceGrains: string;
+  /** Epoch ms when the user confirmed/verified offline backup of the 24 words, or null if unbacked. */
+  backedUpAt: number | null;
 }
 
 export interface WalletSummary {
@@ -68,6 +70,7 @@ export interface WalletSummary {
   nextReceiveIndex: number;
   nextChangeIndex: number;
   balanceGrains: string;
+  backedUpAt: number | null;
 }
 
 export interface VaultPayloadV1 {
@@ -300,6 +303,11 @@ export function migrateVaultPayload(raw: unknown): VaultPayloadV1 {
         ? entry.balanceGrains
         : '0';
 
+    const backedUpAt =
+      typeof entry.backedUpAt === 'number' && Number.isFinite(entry.backedUpAt) && entry.backedUpAt > 0
+        ? entry.backedUpAt
+        : null;
+
     return {
       id,
       name,
@@ -313,6 +321,7 @@ export function migrateVaultPayload(raw: unknown): VaultPayloadV1 {
       addresses,
       primaryAddress,
       balanceGrains,
+      backedUpAt,
     };
   });
 
@@ -385,6 +394,10 @@ export function migratePublicMetadata(raw: unknown): PublicMetadata {
               typeof w.balanceGrains === 'string' && /^\d+$/.test(w.balanceGrains)
                 ? w.balanceGrains
                 : '0',
+            backedUpAt:
+              typeof w.backedUpAt === 'number' && Number.isFinite(w.backedUpAt) && w.backedUpAt > 0
+                ? w.backedUpAt
+                : null,
           };
         })
     : [];
@@ -444,5 +457,6 @@ export function toWalletSummary(record: WalletSecretRecord): WalletSummary {
     nextReceiveIndex: record.nextReceiveIndex,
     nextChangeIndex: record.nextChangeIndex,
     balanceGrains: record.balanceGrains,
+    backedUpAt: record.backedUpAt,
   };
 }

@@ -1,9 +1,12 @@
 import {
+  ArrowLeft,
+  ArrowRight,
   ArrowUpRight,
   CheckCircle2,
   Plus,
   QrCode,
   ScanLine,
+  ShieldAlert,
   ShieldCheck,
   Sparkles,
 } from 'lucide-react';
@@ -75,6 +78,18 @@ function parseScrupleQrPayload(raw: string): { address: string; amount?: string 
   return { address: trimmed };
 }
 
+function pickVerificationIndices(wordCount: number): number[] {
+  const pool = Array.from({ length: wordCount }, (_, i) => i);
+  const picked: number[] = [];
+  for (let n = 0; n < 3 && pool.length > 0; n += 1) {
+    const rand = new Uint32Array(1);
+    crypto.getRandomValues(rand);
+    const pos = (rand[0] ?? 0) % pool.length;
+    picked.push(pool.splice(pos, 1)[0]!);
+  }
+  return picked.sort((a, b) => a - b);
+}
+
 export function WalletTab({ status, onToggleUnit, onStatusChange }: WalletTabProps) {
   const { pushToast } = useToast();
   const [receiveOpen, setReceiveOpen] = useState(false);
@@ -94,6 +109,15 @@ export function WalletTab({ status, onToggleUnit, onStatusChange }: WalletTabPro
   const [addBusy, setAddBusy] = useState(false);
   const [addError, setAddError] = useState<string | null>(null);
   const [addedWords, setAddedWords] = useState<string[] | null>(null);
+
+  const [backupOpen, setBackupOpen] = useState(false);
+  const [backupWords, setBackupWords] = useState<string[]>([]);
+  const [backupStep, setBackupStep] = useState<'display' | 'verify'>('display');
+  const [backupAck, setBackupAck] = useState(false);
+  const [backupVerifyIndices, setBackupVerifyIndices] = useState<number[]>([]);
+  const [backupVerifyInputs, setBackupVerifyInputs] = useState<Record<number, string>>({});
+  const [backupBusy, setBackupBusy] = useState(false);
+  const [backupError, setBackupError] = useState<string | null>(null);
 
   const { metadata, activeWallet, wallets } = status;
   const balanceGrains = activeWallet?.balanceGrains ?? '0';
@@ -307,6 +331,67 @@ export function WalletTab({ status, onToggleUnit, onStatusChange }: WalletTabPro
     setAddMode('create');
   }
 
+  function closeBackupModal() {
+    setBackupOpen(false);
+    setBackupWords([]);
+    setBackupStep('display');
+    setBackupAck(false);
+    setBackupVerifyIndices([]);
+    setBackupVerifyInputs({});
+    setBackupError(null);
+  }
+
+  async function handleOpenBackupModal(prefetchedWords?: string[]) {
+    if (!activeWallet) return;
+    setBackupError(null);
+    setBackupBusy(true);
+    try {
+      const words =
+        prefetchedWords && prefetchedWords.length === 24
+          ? prefetchedWords
+          : (await walletClient.exportRecoveryWords(activeWallet.id)).words;
+      setBackupWords(words);
+      setBackupVerifyIndices(pickVerificationIndices(words.length));
+      setBackupVerifyInputs({});
+      setBackupAck(false);
+      setBackupStep('display');
+      setBackupOpen(true);
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : 'Unable to load recovery words', 'danger');
+    } finally {
+      setBackupBusy(false);
+    }
+  }
+
+  async function handleVerifyBackupSubmit(event: FormEvent) {
+    event.preventDefault();
+    if (!activeWallet) return;
+    setBackupError(null);
+
+    for (const idx of backupVerifyIndices) {
+      const expected = backupWords[idx]?.toLowerCase() ?? '';
+      const entered = (backupVerifyInputs[idx] ?? '').trim().toLowerCase();
+      if (entered !== expected) {
+        setBackupError(`Word #${idx + 1} does not match your recovery phrase.`);
+        return;
+      }
+    }
+
+    setBackupBusy(true);
+    try {
+      const next = await walletClient.markWalletBackedUp(activeWallet.id);
+      onStatusChange(next);
+      closeBackupModal();
+      pushToast(`Backup verified for "${activeWallet.name}"`, 'success');
+    } catch (err) {
+      setBackupError(err instanceof Error ? err.message : 'Failed to save backup status');
+    } finally {
+      setBackupBusy(false);
+    }
+  }
+
+  const needsSeedBackup = Boolean(activeWallet && activeWallet.backedUpAt === null);
+
   return (
     <div className="space-y-3">
       {/* Multi-Wallet Selector Strip */}
@@ -344,6 +429,56 @@ export function WalletTab({ status, onToggleUnit, onStatusChange }: WalletTabPro
           <span>Wallet</span>
         </Button>
       </div>
+
+      {/* Prominent Seed Backup Card (shown whenever active wallet has never been backed up) */}
+      {needsSeedBackup && activeWallet ? (
+        <Card
+          className="space-y-3"
+          style={{
+            backgroundColor: 'var(--warning-soft)',
+            borderColor: 'var(--warning-text)',
+          }}
+        >
+          <div className="flex items-start gap-2.5">
+            <div
+              className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border"
+              style={{
+                backgroundColor: 'var(--surface-card)',
+                borderColor: 'var(--accent-border)',
+                color: 'var(--warning-text)',
+              }}
+            >
+              <ShieldAlert className="h-4 w-4" />
+            </div>
+            <div className="min-w-0 space-y-1">
+              <h2
+                className="text-[13px] font-semibold leading-snug"
+                style={{ color: 'var(--text-strong)' }}
+              >
+                Back up your recovery phrase
+              </h2>
+              <p
+                className="text-xs leading-relaxed text-pretty"
+                style={{ color: 'var(--text-secondary)' }}
+              >
+                You haven&apos;t verified an offline backup for{' '}
+                <strong style={{ color: 'var(--text-strong)' }}>{activeWallet.name}</strong> yet.
+                Save your 24 words offline so you never lose access to your funds.
+              </p>
+            </div>
+          </div>
+          <Button
+            fullWidth
+            variant="primary"
+            size="md"
+            loading={backupBusy}
+            onClick={() => void handleOpenBackupModal()}
+          >
+            <ShieldCheck className="h-4 w-4" />
+            <span>Back Up 24 Words Now</span>
+          </Button>
+        </Card>
+      ) : null}
 
       {/* Balance Card */}
       <Card className="space-y-4">
@@ -715,7 +850,7 @@ export function WalletTab({ status, onToggleUnit, onStatusChange }: WalletTabPro
       >
         {addedWords ? (
           <div className="space-y-3">
-            <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>
+            <p className="text-xs leading-relaxed text-pretty" style={{ color: 'var(--text-secondary)' }}>
               Write down this 24-word BIP-39 phrase offline. It derives all SQIsign keys for your
               new wallet.
             </p>
@@ -724,9 +859,24 @@ export function WalletTab({ status, onToggleUnit, onStatusChange }: WalletTabPro
               defaultRevealed
               onCopied={() => pushToast('Recovery words copied', 'warning')}
             />
-            <Button fullWidth variant="primary" size="md" onClick={closeAddWalletModal}>
-              Done
-            </Button>
+            <div className="space-y-2">
+              <Button
+                fullWidth
+                variant="primary"
+                size="md"
+                onClick={() => {
+                  const words = [...addedWords];
+                  closeAddWalletModal();
+                  void handleOpenBackupModal(words);
+                }}
+              >
+                <span>Verify 3 Words</span>
+                <ArrowRight className="h-3.5 w-3.5" />
+              </Button>
+              <Button fullWidth variant="ghost" size="sm" onClick={closeAddWalletModal}>
+                I&apos;ll back up later
+              </Button>
+            </div>
           </div>
         ) : (
           <form className="space-y-3" onSubmit={(e) => void handleAddWalletSubmit(e)}>
@@ -747,10 +897,10 @@ export function WalletTab({ status, onToggleUnit, onStatusChange }: WalletTabPro
                       setAddMode(tab);
                       setAddError(null);
                     }}
-                    className="h-7 rounded-lg text-xs font-semibold transition-colors cursor-pointer"
+                    className="h-8 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer"
                     style={{
                       backgroundColor: active ? 'var(--surface-card)' : 'transparent',
-                      color: active ? 'var(--text-strong)' : 'var(--text-subtle)',
+                      color: active ? 'var(--text-strong)' : 'var(--text-secondary)',
                     }}
                   >
                     {tab === 'create' ? 'Generate New' : 'Import 24 Words'}
@@ -772,7 +922,7 @@ export function WalletTab({ status, onToggleUnit, onStatusChange }: WalletTabPro
 
             {addMode === 'import' ? (
               <Field
-                label="24-Word BIP-39 Recovery Phrase"
+                label="24-Word Recovery Phrase"
                 htmlFor="mill-add-wallet-phrase"
                 hint="Separate words with spaces."
               >
@@ -805,6 +955,125 @@ export function WalletTab({ status, onToggleUnit, onStatusChange }: WalletTabPro
               </Button>
             </div>
           </form>
+        )}
+      </Modal>
+
+      {/* Dashboard Seed Backup & 3-Word Verification Modal */}
+      <Modal
+        open={backupOpen}
+        title={
+          backupStep === 'verify'
+            ? 'Verify Recovery Phrase'
+            : `Back Up ${activeWallet?.name ?? 'Wallet'}`
+        }
+        onClose={closeBackupModal}
+      >
+        {backupStep === 'verify' ? (
+          <form className="space-y-3" onSubmit={(e) => void handleVerifyBackupSubmit(e)}>
+            <p className="text-xs leading-relaxed text-pretty" style={{ color: 'var(--text-secondary)' }}>
+              Enter these three words from your 24-word recovery phrase to confirm your offline
+              backup.
+            </p>
+            <div className="space-y-2.5">
+              {backupVerifyIndices.map((idx) => (
+                <Field
+                  key={idx}
+                  label={`Word #${idx + 1}`}
+                  htmlFor={`mill-dash-verify-word-${idx}`}
+                >
+                  <Input
+                    id={`mill-dash-verify-word-${idx}`}
+                    value={backupVerifyInputs[idx] ?? ''}
+                    onChange={(e) => {
+                      setBackupVerifyInputs((prev) => ({ ...prev, [idx]: e.target.value }));
+                      setBackupError(null);
+                    }}
+                    placeholder={`Enter word #${idx + 1}`}
+                    autoComplete="off"
+                    spellCheck={false}
+                    disabled={backupBusy}
+                    className="font-mono"
+                  />
+                </Field>
+              ))}
+            </div>
+
+            {backupError ? <ErrorText>{backupError}</ErrorText> : null}
+
+            <div className="grid grid-cols-2 gap-2 pt-1">
+              <Button
+                type="button"
+                variant="secondary"
+                size="md"
+                disabled={backupBusy}
+                onClick={() => {
+                  setBackupStep('display');
+                  setBackupError(null);
+                }}
+              >
+                <ArrowLeft className="h-3.5 w-3.5" />
+                <span>View Words</span>
+              </Button>
+              <Button
+                type="submit"
+                variant="primary"
+                size="md"
+                loading={backupBusy}
+                disabled={
+                  !backupVerifyIndices.every(
+                    (idx) => (backupVerifyInputs[idx] ?? '').trim().length > 0,
+                  )
+                }
+              >
+                <CheckCircle2 className="h-3.5 w-3.5" />
+                <span>Confirm Backup</span>
+              </Button>
+            </div>
+          </form>
+        ) : (
+          <div className="space-y-3">
+            <p className="text-xs leading-relaxed text-pretty" style={{ color: 'var(--text-secondary)' }}>
+              Write down all 24 words in order and store them offline. Anyone with this phrase can
+              spend funds from this wallet.
+            </p>
+
+            <RecoveryWords
+              words={backupWords}
+              defaultRevealed
+              onCopied={() => pushToast('Recovery words copied', 'warning')}
+            />
+
+            <label
+              className="flex items-start gap-2.5 rounded-xl border p-2.5 text-xs leading-relaxed text-pretty cursor-pointer"
+              style={{
+                backgroundColor: 'var(--surface-soft)',
+                borderColor: 'var(--border-default)',
+                color: 'var(--text-secondary)',
+              }}
+            >
+              <input
+                type="checkbox"
+                checked={backupAck}
+                onChange={(e) => setBackupAck(e.target.checked)}
+                className="mt-0.5 accent-[var(--accent)]"
+              />
+              <span>I have recorded my 24-word recovery phrase offline.</span>
+            </label>
+
+            <Button
+              fullWidth
+              variant="primary"
+              size="md"
+              disabled={!backupAck}
+              onClick={() => {
+                setBackupStep('verify');
+                setBackupError(null);
+              }}
+            >
+              <span>Verify 3 Words</span>
+              <ArrowRight className="h-3.5 w-3.5" />
+            </Button>
+          </div>
         )}
       </Modal>
     </div>
