@@ -693,30 +693,47 @@ export function WalletTab({
           ) : null}
         </Card>
       ) : node.state === 'error' && node.errorCode === 'OFFLINE' ? (
-        <Card className="flex items-center justify-between gap-2 py-2.5">
-          <div className="flex min-w-0 items-center gap-2">
-            <WifiOff
-              className="h-3.5 w-3.5 shrink-0"
-              style={{ color: 'var(--danger-text)' }}
-            />
-            <span className="truncate text-[11px]" style={{ color: 'var(--text-secondary)' }}>
-              Node offline ({node.url})
-            </span>
-          </div>
-          <div className="flex shrink-0 items-center gap-1">
-            <Button
-              variant="ghost"
-              size="sm"
-              loading={isSyncing}
-              onClick={() => void handleSyncWallet(false)}
-            >
-              Retry
-            </Button>
-            {onOpenSettings ? (
-              <Button variant="ghost" size="sm" onClick={onOpenSettings}>
-                Settings
+        <Card className="space-y-2 py-2.5">
+          <div className="flex items-start justify-between gap-2">
+            <div className="flex min-w-0 items-start gap-2">
+              <WifiOff
+                className="mt-0.5 h-3.5 w-3.5 shrink-0"
+                style={{ color: 'var(--danger-text)' }}
+              />
+              <div className="min-w-0 space-y-0.5">
+                <p className="truncate text-xs font-semibold" style={{ color: 'var(--text-strong)' }}>
+                  Node offline ({node.url})
+                </p>
+                <p className="text-[11px] leading-relaxed text-pretty" style={{ color: 'var(--text-secondary)' }}>
+                  Start your local{' '}
+                  <a
+                    href="https://github.com/scruple-money/scruple"
+                    target="_blank"
+                    rel="noreferrer"
+                    className="font-medium underline"
+                    style={{ color: 'var(--accent-strong)' }}
+                  >
+                    Scruple node
+                  </a>{' '}
+                  (recommended to keep RPC load decentralized) or switch endpoint in Settings.
+                </p>
+              </div>
+            </div>
+            <div className="flex shrink-0 items-center gap-1">
+              <Button
+                variant="ghost"
+                size="sm"
+                loading={isSyncing}
+                onClick={() => void handleSyncWallet(false)}
+              >
+                Retry
               </Button>
-            ) : null}
+              {onOpenSettings ? (
+                <Button variant="ghost" size="sm" onClick={onOpenSettings}>
+                  Settings
+                </Button>
+              ) : null}
+            </div>
           </div>
         </Card>
       ) : null}

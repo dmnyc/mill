@@ -28,12 +28,22 @@ Mill compiles into two distinct, compile-time tree-shaken flavors controlled by 
 | **`store`** *(default)* | Chrome Web Store & Firefox AMO (`mill@scruple.money`) | **Pure wallet & signer — zero mining capacity.** All miner UI, engine handlers, pool strings, and RandomX workers are excluded at compile time and verified by `scripts/check-store-bundle.mjs`. | `Mill — Scruple Wallet` · Strict CSP · **No COOP/COEP headers** |
 | **`full`** | Direct / sideloaded releases *(future)* | Full Scruple wallet & signer **plus** opt-in RandomX CPU miner (`scruple-pool-v1` & Solo RPC) + `ConnectionBar` miner telemetry. | `Mill — Scruple Wallet & Miner` · Strict CSP · COOP/COEP (`SharedArrayBuffer`) |
 
-## Connecting to Your Local Scruple Node
+## Run Your Own Local Scruple Node *(Recommended)*
 
-1. Run your [Scruple](https://github.com/scruple-money/scruple) node locally (default mainnet RPC: `http://127.0.0.1:18332`).
+Mill prioritizes and encourages connecting to **your own local [Scruple](https://github.com/scruple-money/scruple) node** (`http://127.0.0.1:18332`) rather than relying on shared public or explorer RPC endpoints:
+
+- **Reduces shared RPC load** across the Scruple network and avoids rate limits or downtime.
+- **Preserves privacy** — your derived HD addresses, UTXO queries, and transaction history never leave your machine.
+- **Direct verification** — balances and broadcasts go straight to your own validating node.
+
+### Setup
+
+1. Install and run your local **[Scruple](https://github.com/scruple-money/scruple)** node (default mainnet RPC: `http://127.0.0.1:18332`).
 2. Open Mill and navigate to **Settings → Scruple Node & Network**.
 3. Load or paste your node's `.cookie` authentication token (on macOS, `~/Library/Application Support/Scruple/.cookie`; Mill includes both a **Load `.cookie`** picker and a 1-click terminal copy command).
 4. Click **Save & Sync** — Mill verifies the node network, scans your HD receive and change addresses across the gap limit, and displays your live balance, UTXOs, and recent activity.
+
+> You can also change the **RPC Endpoint URL** in Settings at any time to point to another self-hosted or remote Scruple RPC server.
 
 ## Development
 

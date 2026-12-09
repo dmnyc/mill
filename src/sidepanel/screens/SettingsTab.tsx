@@ -299,6 +299,31 @@ export function SettingsTab({
         </div>
 
         <div
+          className="rounded-xl border px-3 py-2 text-[11px] leading-relaxed text-pretty"
+          style={{
+            backgroundColor: 'var(--accent-soft)',
+            borderColor: 'var(--accent-border)',
+            color: 'var(--text-secondary)',
+          }}
+        >
+          <span className="font-semibold" style={{ color: 'var(--text-strong)' }}>
+            Run your own local node (recommended):
+          </span>{' '}
+          Connecting to a local{' '}
+          <a
+            href="https://github.com/scruple-money/scruple"
+            target="_blank"
+            rel="noreferrer"
+            className="font-medium underline"
+            style={{ color: 'var(--accent-strong)' }}
+          >
+            Scruple node
+          </a>{' '}
+          reduces shared RPC load and keeps your address queries private. You can still change the
+          RPC URL below to any custom endpoint.
+        </div>
+
+        <div
           className="grid grid-cols-3 gap-1 rounded-xl border p-1"
           style={{
             backgroundColor: 'var(--surface-soft)',
