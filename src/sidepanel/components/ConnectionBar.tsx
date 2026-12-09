@@ -11,7 +11,7 @@ export interface ConnectionBarProps {
 function getNodeTone(node: NodeStatusSnapshot): StatusTone {
   switch (node.state) {
     case 'connected':
-      return 'success';
+      return node.readOnly ? 'warning' : 'success';
     case 'connecting':
       return 'warning';
     case 'error':
@@ -46,7 +46,11 @@ export function ConnectionBar({ node, miner, onOpenSettings }: ConnectionBarProp
         type="button"
         onClick={onOpenSettings}
         className="flex min-w-0 items-center gap-2 text-left cursor-pointer hover:opacity-90"
-        title={`${node.label} (${node.url})`}
+        title={
+          node.readOnly
+            ? `${node.label} (${node.url}) — Read-only bootstrap (balances & history only)`
+            : `${node.label} (${node.url})`
+        }
       >
         <StatusDot tone={tone} pulse={node.state === 'connecting'} label={node.label} />
         <span
@@ -55,15 +59,27 @@ export function ConnectionBar({ node, miner, onOpenSettings }: ConnectionBarProp
         >
           {node.label}
         </span>
-        <span
-          className="shrink-0 rounded px-1.5 py-0.5 font-mono text-[10px] uppercase"
-          style={{
-            backgroundColor: 'var(--surface-soft)',
-            color: 'var(--text-subtle)',
-          }}
-        >
-          {node.network}
-        </span>
+        {node.readOnly ? (
+          <span
+            className="shrink-0 rounded px-1.5 py-0.5 font-mono text-[9px] uppercase font-semibold"
+            style={{
+              backgroundColor: 'var(--warning-soft)',
+              color: 'var(--warning-text)',
+            }}
+          >
+            Read-Only
+          </span>
+        ) : (
+          <span
+            className="shrink-0 rounded px-1.5 py-0.5 font-mono text-[10px] uppercase"
+            style={{
+              backgroundColor: 'var(--surface-soft)',
+              color: 'var(--text-subtle)',
+            }}
+          >
+            {node.network}
+          </span>
+        )}
       </button>
 
       <div className="flex shrink-0 items-center gap-2">

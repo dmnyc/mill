@@ -58,6 +58,7 @@ import {
   normalizeOriginHost,
   summarizeNostrEvent,
 } from '../nostr/policy';
+import { explorerGetAddressDetail, explorerGetInfo } from '../rpc/scruple-explorer';
 import {
   rpcGetAddressHistory,
   rpcGetInfo,
@@ -67,6 +68,8 @@ import {
   ScrupleRpcError,
   type ScrupleChainInfo,
   type ScrupleRpcConfig,
+  type ScrupleRpcHistoryEntry,
+  type ScrupleRpcUtxo,
 } from '../rpc/scruple-rpc';
 import type { MinerFeatureController } from './miner-feature.full';
 import type {
@@ -87,6 +90,9 @@ import type {
 
 const FULL_RESCAN_GAP_LIMIT = 10;
 const INCREMENTAL_LOOKAHEAD = 4;
+const EXPLORER_RESCAN_GAP_LIMIT = 4;
+const EXPLORER_LOOKAHEAD = 2;
+const EXPLORER_MAX_CONCURRENCY = 3;
 const MAX_DISCOVERY_PER_CHAIN = 250;
 const DEFAULT_DUST_FLOOR_GRAINS = 5_000n;
 
@@ -215,10 +221,14 @@ export class MillEngine {
     );
   }
 
+  private isReadOnlyProfile(profile: NodeProfile): boolean {
+    return profile.mode === 'explorer-readonly';
+  }
+
   private buildRpcConfig(profile: NodeProfile): ScrupleRpcConfig {
     return {
       url: profile.url,
-      token: profile.rpcToken,
+      token: this.isReadOnlyProfile(profile) ? undefined : profile.rpcToken,
       fetchImpl: this.fetchImpl,
     };
   }
@@ -232,6 +242,7 @@ export class MillEngine {
       label: profile.label,
       url: profile.url,
       network: profile.network,
+      readOnly: this.isReadOnlyProfile(profile),
       blockHeight: null,
       peerCount: null,
       mempoolLen: null,
@@ -375,6 +386,7 @@ export class MillEngine {
     info: ScrupleChainInfo | null;
   }> {
     const profile = this.getActiveNodeProfile(nodeId);
+    const readOnly = this.isReadOnlyProfile(profile);
     const checkedAt = this.now();
     const expectedNetwork = this.metadata!.network;
 
@@ -385,13 +397,17 @@ export class MillEngine {
       label: profile.label,
       url: profile.url,
       network: profile.network,
+      readOnly,
       errorCode: null,
       errorMessage: null,
     };
     this.emit({ type: 'STATE_CHANGED', snapshot: this.getStatusSnapshot() });
 
     try {
-      const info = await rpcGetInfo(this.buildRpcConfig(profile));
+      const rpcConfig = this.buildRpcConfig(profile);
+      const info = readOnly
+        ? await explorerGetInfo(rpcConfig)
+        : await rpcGetInfo(rpcConfig);
 
       if (info.network !== expectedNetwork) {
         this.nodeState = {
@@ -400,6 +416,7 @@ export class MillEngine {
           label: profile.label,
           url: profile.url,
           network: info.network,
+          readOnly,
           blockHeight: info.height,
           peerCount: info.connectedPeers,
           mempoolLen: info.mempoolLen,
@@ -420,6 +437,7 @@ export class MillEngine {
         label: profile.label,
         url: profile.url,
         network: info.network,
+        readOnly,
         blockHeight: info.height,
         peerCount: info.connectedPeers,
         mempoolLen: info.mempoolLen,
@@ -440,6 +458,7 @@ export class MillEngine {
         label: profile.label,
         url: profile.url,
         network: profile.network,
+        readOnly,
         blockHeight: null,
         peerCount: null,
         mempoolLen: null,
@@ -458,7 +477,7 @@ export class MillEngine {
   /**
    * Synchronize a wallet's HD addresses (even receive + odd change gap-limit discovery),
    * live UTXOs (spendable vs immature coinbase), and recent transaction history against
-   * the active Scruple node.
+   * the active Scruple node (or read-only Explorer bootstrap).
    */
   private async syncWalletInternal(
     walletId?: string,
@@ -520,7 +539,9 @@ export class MillEngine {
 
       const ts = this.now();
       const network = this.metadata!.network;
-      const rpcConfig = this.buildRpcConfig(this.getActiveNodeProfile());
+      const activeProfile = this.getActiveNodeProfile();
+      const isReadOnlyExplorer = this.isReadOnlyProfile(activeProfile);
+      const rpcConfig = this.buildRpcConfig(activeProfile);
       const masterSeedHex = await this.ensureMasterSeedHex(wallet);
 
       const candidateByIndex = new Map<number, DerivedAddressRecord>();
@@ -528,8 +549,13 @@ export class MillEngine {
         candidateByIndex.set(addr.index, addr);
       }
 
-      const gapLimit =
-        rescan || !prevSync?.syncedAt ? FULL_RESCAN_GAP_LIMIT : INCREMENTAL_LOOKAHEAD;
+      const gapLimit = isReadOnlyExplorer
+        ? rescan || !prevSync?.syncedAt
+          ? EXPLORER_RESCAN_GAP_LIMIT
+          : EXPLORER_LOOKAHEAD
+        : rescan || !prevSync?.syncedAt
+          ? FULL_RESCAN_GAP_LIMIT
+          : INCREMENTAL_LOOKAHEAD;
 
       let highestSeenReceive = wallet.addresses
         .filter((a) => a.kind === 'receive')
@@ -542,82 +568,200 @@ export class MillEngine {
       const seenHashes = new Set<string>();
 
       try {
-        while (true) {
-          const receiveTargetMax = Math.min(
-            Math.max(highestSeenReceive + 2 * gapLimit, 2 * (gapLimit - 1)),
-            2 * (MAX_DISCOVERY_PER_CHAIN - 1),
-          );
-          const changeTargetMax = Math.min(
-            Math.max(highestSeenChange + 2 * gapLimit, 2 * gapLimit - 1),
-            2 * MAX_DISCOVERY_PER_CHAIN - 1,
-          );
+        let rawUtxos: ScrupleRpcUtxo[] = [];
+        let history: ScrupleRpcHistoryEntry[] = prevSync?.history ?? [];
 
-          const batchIndices: number[] = [];
-          for (let i = 0; i <= receiveTargetMax; i += 2) {
-            if (!checkedIndices.has(i)) batchIndices.push(i);
-          }
-          for (let i = 1; i <= changeTargetMax; i += 2) {
-            if (!checkedIndices.has(i)) batchIndices.push(i);
-          }
-          if (batchIndices.length === 0) break;
+        if (isReadOnlyExplorer) {
+          // Conservative per-address discovery via Explorer REST API (`GET /api/address/<addr>`).
+          const utxoByOutpoint = new Map<string, ScrupleRpcUtxo>();
+          const historyByTxid = new Map<string, ScrupleRpcHistoryEntry>();
 
-          const batchHashes: string[] = [];
-          const hashToIndex = new Map<string, number>();
+          while (true) {
+            const receiveTargetMax = Math.min(
+              Math.max(highestSeenReceive + 2 * gapLimit, 2 * (gapLimit - 1)),
+              2 * (MAX_DISCOVERY_PER_CHAIN - 1),
+            );
+            const changeTargetMax = Math.min(
+              Math.max(highestSeenChange + 2 * gapLimit, 2 * gapLimit - 1),
+              2 * MAX_DISCOVERY_PER_CHAIN - 1,
+            );
 
-          for (const idx of batchIndices) {
-            let rec = candidateByIndex.get(idx);
-            if (!rec) {
-              const derived = await deriveScrupleAddress(masterSeedHex, idx, network);
-              rec = {
-                index: idx,
-                kind: idx % 2 === 0 ? 'receive' : 'change',
-                addressHashHex: derived.addrHashHex.toLowerCase(),
-                pubkeyHex: derived.pubkeyHex,
-                address: derived.address,
-                createdAt: ts,
-              };
-              candidateByIndex.set(idx, rec);
+            const batchIndices: number[] = [];
+            for (let i = 0; i <= receiveTargetMax; i += 2) {
+              if (!checkedIndices.has(i)) batchIndices.push(i);
             }
-            const h = rec.addressHashHex.toLowerCase();
-            checkedIndices.add(idx);
-            batchHashes.push(h);
-            hashToIndex.set(h, idx);
-          }
-
-          let batchSeen: Set<string>;
-          try {
-            batchSeen = await rpcSeenAddresses(rpcConfig, batchHashes);
-          } catch {
-            // Fallback for older nodes without seen_addresses: check current UTXOs directly.
-            const fallbackUtxos = await rpcGetUtxos(rpcConfig, batchHashes);
-            batchSeen = new Set(fallbackUtxos.map((u) => u.addrHashHex));
-          }
-
-          let expanded = false;
-          for (const h of batchSeen) {
-            seenHashes.add(h);
-            const idx = hashToIndex.get(h);
-            if (idx === undefined) continue;
-            if (idx % 2 === 0 && idx > highestSeenReceive) {
-              highestSeenReceive = idx;
-              expanded = true;
-            } else if (idx % 2 === 1 && idx > highestSeenChange) {
-              highestSeenChange = idx;
-              expanded = true;
+            for (let i = 1; i <= changeTargetMax; i += 2) {
+              if (!checkedIndices.has(i)) batchIndices.push(i);
             }
+            if (batchIndices.length === 0) break;
+
+            const batchRecords: DerivedAddressRecord[] = [];
+            for (const idx of batchIndices) {
+              let rec = candidateByIndex.get(idx);
+              if (!rec) {
+                const derived = await deriveScrupleAddress(masterSeedHex, idx, network);
+                rec = {
+                  index: idx,
+                  kind: idx % 2 === 0 ? 'receive' : 'change',
+                  addressHashHex: derived.addrHashHex.toLowerCase(),
+                  pubkeyHex: derived.pubkeyHex,
+                  address: derived.address,
+                  createdAt: ts,
+                };
+                candidateByIndex.set(idx, rec);
+              }
+              checkedIndices.add(idx);
+              batchRecords.push(rec);
+            }
+
+            let expanded = false;
+            for (let i = 0; i < batchRecords.length; i += EXPLORER_MAX_CONCURRENCY) {
+              const slice = batchRecords.slice(i, i + EXPLORER_MAX_CONCURRENCY);
+              const details = await Promise.all(
+                slice.map(async (rec) => ({
+                  rec,
+                  detail: await explorerGetAddressDetail(rpcConfig, rec.address),
+                })),
+              );
+
+              for (const { rec, detail } of details) {
+                if (detail.hasActivity) {
+                  seenHashes.add(rec.addressHashHex.toLowerCase());
+                  if (rec.kind === 'receive' && rec.index > highestSeenReceive) {
+                    highestSeenReceive = rec.index;
+                    expanded = true;
+                  } else if (rec.kind === 'change' && rec.index > highestSeenChange) {
+                    highestSeenChange = rec.index;
+                    expanded = true;
+                  }
+                }
+                for (const u of detail.utxos) {
+                  utxoByOutpoint.set(u.outpointKey, u);
+                }
+                for (const h of detail.history) {
+                  const existing = historyByTxid.get(h.txid);
+                  if (!existing) {
+                    historyByTxid.set(h.txid, h);
+                  } else {
+                    // Combine net signed amounts across multiple wallet addresses participating in the same tx.
+                    const combinedAmount = BigInt(existing.amountGrains) + BigInt(h.amountGrains);
+                    const direction =
+                      existing.coinbase || h.coinbase
+                        ? 'mined'
+                        : combinedAmount > 0n
+                          ? 'received'
+                          : combinedAmount < 0n
+                            ? 'sent'
+                            : 'self';
+                    historyByTxid.set(h.txid, {
+                      ...existing,
+                      direction,
+                      amountGrains: combinedAmount.toString(),
+                      feeGrains:
+                        BigInt(h.feeGrains) > BigInt(existing.feeGrains)
+                          ? h.feeGrains
+                          : existing.feeGrains,
+                    });
+                  }
+                }
+              }
+            }
+
+            if (!expanded) break;
           }
 
-          if (!expanded) break;
+          rawUtxos = Array.from(utxoByOutpoint.values());
+          history = Array.from(historyByTxid.values())
+            .sort((a, b) => {
+              const aPending = a.blockHeight === null;
+              const bPending = b.blockHeight === null;
+              if (aPending !== bPending) return aPending ? -1 : 1;
+              return (b.blockHeight ?? 0) - (a.blockHeight ?? 0);
+            })
+            .slice(0, 50);
+        } else {
+          while (true) {
+            const receiveTargetMax = Math.min(
+              Math.max(highestSeenReceive + 2 * gapLimit, 2 * (gapLimit - 1)),
+              2 * (MAX_DISCOVERY_PER_CHAIN - 1),
+            );
+            const changeTargetMax = Math.min(
+              Math.max(highestSeenChange + 2 * gapLimit, 2 * gapLimit - 1),
+              2 * MAX_DISCOVERY_PER_CHAIN - 1,
+            );
+
+            const batchIndices: number[] = [];
+            for (let i = 0; i <= receiveTargetMax; i += 2) {
+              if (!checkedIndices.has(i)) batchIndices.push(i);
+            }
+            for (let i = 1; i <= changeTargetMax; i += 2) {
+              if (!checkedIndices.has(i)) batchIndices.push(i);
+            }
+            if (batchIndices.length === 0) break;
+
+            const batchHashes: string[] = [];
+            const hashToIndex = new Map<string, number>();
+
+            for (const idx of batchIndices) {
+              let rec = candidateByIndex.get(idx);
+              if (!rec) {
+                const derived = await deriveScrupleAddress(masterSeedHex, idx, network);
+                rec = {
+                  index: idx,
+                  kind: idx % 2 === 0 ? 'receive' : 'change',
+                  addressHashHex: derived.addrHashHex.toLowerCase(),
+                  pubkeyHex: derived.pubkeyHex,
+                  address: derived.address,
+                  createdAt: ts,
+                };
+                candidateByIndex.set(idx, rec);
+              }
+              const h = rec.addressHashHex.toLowerCase();
+              checkedIndices.add(idx);
+              batchHashes.push(h);
+              hashToIndex.set(h, idx);
+            }
+
+            let batchSeen: Set<string>;
+            try {
+              batchSeen = await rpcSeenAddresses(rpcConfig, batchHashes);
+            } catch {
+              // Fallback for older nodes without seen_addresses: check current UTXOs directly.
+              const fallbackUtxos = await rpcGetUtxos(rpcConfig, batchHashes);
+              batchSeen = new Set(fallbackUtxos.map((u) => u.addrHashHex));
+            }
+
+            let expanded = false;
+            for (const h of batchSeen) {
+              seenHashes.add(h);
+              const idx = hashToIndex.get(h);
+              if (idx === undefined) continue;
+              if (idx % 2 === 0 && idx > highestSeenReceive) {
+                highestSeenReceive = idx;
+                expanded = true;
+              } else if (idx % 2 === 1 && idx > highestSeenChange) {
+                highestSeenChange = idx;
+                expanded = true;
+              }
+            }
+
+            if (!expanded) break;
+          }
+
+          // Query live UTXOs across all candidate hashes (including lookahead for 0-conf/newly funded outputs).
+          const allCandidates = Array.from(candidateByIndex.values()).sort(
+            (a, b) => a.index - b.index,
+          );
+          const allCandidateHashes = allCandidates.map((a) => a.addressHashHex.toLowerCase());
+          rawUtxos = await rpcGetUtxos(rpcConfig, allCandidateHashes);
         }
 
-        // Query live UTXOs across all candidate hashes (including lookahead for 0-conf/newly funded outputs).
-        const allCandidates = Array.from(candidateByIndex.values()).sort((a, b) => a.index - b.index);
-        const allCandidateHashes = allCandidates.map((a) => a.addressHashHex.toLowerCase());
+        const allCandidates = Array.from(candidateByIndex.values()).sort(
+          (a, b) => a.index - b.index,
+        );
         const hashToCandidate = new Map<string, DerivedAddressRecord>(
           allCandidates.map((a) => [a.addressHashHex.toLowerCase(), a]),
         );
-
-        const rawUtxos = await rpcGetUtxos(rpcConfig, allCandidateHashes);
 
         // Promote any address holding a live UTXO into the persisted wallet address set.
         for (const u of rawUtxos) {
@@ -686,15 +830,16 @@ export class MillEngine {
           return diff > 0n ? 1 : diff < 0n ? -1 : 0;
         });
 
-        const persistedHashes = persistedAddresses.map((a) => a.addressHashHex.toLowerCase());
-        let history = prevSync?.history ?? [];
-        try {
-          history = await rpcGetAddressHistory(rpcConfig, persistedHashes, {
-            includeMempool: true,
-            limit: 50,
-          });
-        } catch {
-          // Keep existing history if address_history is unavailable or timed out.
+        if (!isReadOnlyExplorer) {
+          const persistedHashes = persistedAddresses.map((a) => a.addressHashHex.toLowerCase());
+          try {
+            history = await rpcGetAddressHistory(rpcConfig, persistedHashes, {
+              includeMempool: true,
+              limit: 50,
+            });
+          } catch {
+            // Keep existing history if address_history is unavailable or timed out.
+          }
         }
 
         const newSpendableStr = spendableTotal.toString();
@@ -1434,6 +1579,12 @@ export class MillEngine {
           throw new Error('Vault must be unlocked to send transactions');
         }
         await this.touchActivity();
+        const activeProfile = this.getActiveNodeProfile();
+        if (this.isReadOnlyProfile(activeProfile)) {
+          throw new Error(
+            'Scruple Explorer bootstrap is read-only (balances & history only). Download and run your own Scruple full node and connect it in Settings to send XSL.',
+          );
+        }
         const ts = this.now();
         const network = this.metadata!.network;
         const targetId = request.payload.walletId ?? this.metadata!.activeWalletId;

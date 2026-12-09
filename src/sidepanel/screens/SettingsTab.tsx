@@ -1,6 +1,8 @@
 import {
   Archive,
   CheckCircle2,
+  ExternalLink,
+  Eye,
   FileDown,
   FileKey2,
   KeyRound,
@@ -150,12 +152,15 @@ export function SettingsTab({
         return;
       }
 
+      const isReadOnlyProfile = activeProfile.mode === 'explorer-readonly';
       const updatedProfiles = metadata.nodeProfiles.map((p) =>
         p.id === activeProfile.id
           ? {
               ...p,
               url: trimmedUrl,
-              ...(trimmedToken ? { rpcToken: trimmedToken } : { rpcToken: undefined }),
+              ...(!isReadOnlyProfile && trimmedToken
+                ? { rpcToken: trimmedToken }
+                : { rpcToken: undefined }),
             }
           : p,
       );
@@ -548,6 +553,7 @@ export function SettingsTab({
         <div className="space-y-1.5">
           {metadata.nodeProfiles.map((profile) => {
             const selected = profile.id === metadata.activeNodeId;
+            const isReadOnlyProfile = profile.mode === 'explorer-readonly';
             return (
               <button
                 key={profile.id}
@@ -564,7 +570,17 @@ export function SettingsTab({
                     <p className="truncate text-xs font-medium" style={{ color: 'var(--text-strong)' }}>
                       {profile.label}
                     </p>
-                    {profile.rpcToken ? (
+                    {isReadOnlyProfile ? (
+                      <span
+                        className="shrink-0 rounded px-1 py-0.5 font-mono text-[9px] uppercase"
+                        style={{
+                          backgroundColor: 'var(--warning-soft)',
+                          color: 'var(--warning-text)',
+                        }}
+                      >
+                        read-only
+                      </span>
+                    ) : profile.rpcToken ? (
                       <span
                         className="shrink-0 rounded px-1 py-0.5 font-mono text-[9px]"
                         style={{
@@ -602,86 +618,161 @@ export function SettingsTab({
             borderColor: 'var(--border-default)',
           }}
         >
-          <Field label="RPC Endpoint URL" htmlFor="mill-node-url">
+          {activeProfile.mode === 'explorer-readonly' ? (
+            <div
+              className="space-y-2 rounded-xl border p-2.5 text-[11px] leading-relaxed"
+              style={{
+                backgroundColor: 'var(--warning-soft)',
+                borderColor: 'var(--warning-text)',
+                color: 'var(--text-secondary)',
+              }}
+            >
+              <div className="flex items-start gap-2">
+                <Eye
+                  className="mt-0.5 h-3.5 w-3.5 shrink-0"
+                  style={{ color: 'var(--warning-text)' }}
+                />
+                <div className="min-w-0 space-y-0.5">
+                  <p className="font-semibold" style={{ color: 'var(--text-strong)' }}>
+                    Read-only bootstrap mode
+                  </p>
+                  <p className="text-pretty">
+                    Scruple Explorer can only view balances, UTXOs, and history — it cannot
+                    broadcast transactions. Download and run your own Scruple full node to send XSL
+                    and keep your queries private.
+                  </p>
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <a
+                  href="https://github.com/scruple-money/scruple"
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex h-7 items-center gap-1 rounded-lg border px-2.5 text-[11px] font-medium transition-opacity hover:opacity-90"
+                  style={{
+                    backgroundColor: 'var(--accent)',
+                    borderColor: 'var(--accent)',
+                    color: 'var(--accent-fg)',
+                  }}
+                >
+                  <span>Download Full Node</span>
+                  <ExternalLink className="h-3 w-3 shrink-0" />
+                </a>
+                {metadata.nodeProfiles.some((p) => p.id === 'local-mainnet') ? (
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => void onUpdateSettings({ activeNodeId: 'local-mainnet' })}
+                  >
+                    <Server className="h-3 w-3" />
+                    <span>Use Local Full Node</span>
+                  </Button>
+                ) : null}
+              </div>
+            </div>
+          ) : null}
+
+          <Field
+            label={
+              activeProfile.mode === 'explorer-readonly'
+                ? 'Explorer API Base URL'
+                : 'RPC Endpoint URL'
+            }
+            htmlFor="mill-node-url"
+          >
             <Input
               id="mill-node-url"
               value={nodeUrlInput}
               onChange={(e) => setNodeUrlInput(e.target.value)}
-              placeholder="http://127.0.0.1:18332"
+              placeholder={
+                activeProfile.mode === 'explorer-readonly'
+                  ? 'https://explorer.scruple.money'
+                  : 'http://127.0.0.1:18332'
+              }
               className="font-mono text-xs"
               disabled={syncBusy}
             />
           </Field>
 
-          <Field
-            label="RPC Cookie / Token"
-            htmlFor="mill-node-token"
-            trailing={
-              <button
-                type="button"
-                onClick={() => cookieFileRef.current?.click()}
-                disabled={syncBusy}
-                className="inline-flex items-center gap-1 text-[11px] font-medium cursor-pointer hover:underline"
-                style={{ color: 'var(--accent-strong)' }}
+          {activeProfile.mode !== 'explorer-readonly' ? (
+            <>
+              <Field
+                label="RPC Cookie / Token"
+                htmlFor="mill-node-token"
+                trailing={
+                  <button
+                    type="button"
+                    onClick={() => cookieFileRef.current?.click()}
+                    disabled={syncBusy}
+                    className="inline-flex items-center gap-1 text-[11px] font-medium cursor-pointer hover:underline"
+                    style={{ color: 'var(--accent-strong)' }}
+                  >
+                    <FileKey2 className="h-3 w-3" />
+                    <span>Load .cookie</span>
+                  </button>
+                }
+                hint="Required by Scruple node RPC (X-Scruple-Cookie). Paste your .cookie hex or static --rpc-token."
               >
-                <FileKey2 className="h-3 w-3" />
-                <span>Load .cookie</span>
-              </button>
-            }
-            hint="Required by Scruple node RPC (X-Scruple-Cookie). Paste your .cookie hex or static --rpc-token."
-          >
-            <Input
-              id="mill-node-token"
-              type="password"
-              value={rpcTokenInput}
-              onChange={(e) => setRpcTokenInput(e.target.value)}
-              placeholder="Paste 64-char .cookie hex or RPC token"
-              className="font-mono text-xs"
-              autoComplete="off"
-              spellCheck={false}
-              disabled={syncBusy}
-            />
-          </Field>
+                <Input
+                  id="mill-node-token"
+                  type="password"
+                  value={rpcTokenInput}
+                  onChange={(e) => setRpcTokenInput(e.target.value)}
+                  placeholder="Paste 64-char .cookie hex or RPC token"
+                  className="font-mono text-xs"
+                  autoComplete="off"
+                  spellCheck={false}
+                  disabled={syncBusy}
+                />
+              </Field>
 
-          <input
-            ref={cookieFileRef}
-            type="file"
-            accept=".cookie,text/plain,*"
-            className="hidden"
-            onChange={(e) => void handleCookieFileSelected(e)}
-          />
+              <input
+                ref={cookieFileRef}
+                type="file"
+                accept=".cookie,text/plain,*"
+                className="hidden"
+                onChange={(e) => void handleCookieFileSelected(e)}
+              />
 
-          <div
-            className="flex items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5"
-            style={{
-              backgroundColor: 'var(--surface-card)',
-              borderColor: 'var(--border-default)',
-            }}
-          >
-            <code
-              className="min-w-0 flex-1 truncate font-mono text-[10px]"
-              style={{ color: 'var(--text-subtle)' }}
-              title={cookieCopyCmd}
-            >
-              {cookieCopyCmd}
-            </code>
-            <CopyButton
-              value={cookieCopyCmd}
-              label="Copy"
-              compact
-              onCopied={() => pushToast('Terminal command copied — run it then paste above', 'info')}
-            />
-          </div>
+              <div
+                className="flex items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5"
+                style={{
+                  backgroundColor: 'var(--surface-card)',
+                  borderColor: 'var(--border-default)',
+                }}
+              >
+                <code
+                  className="min-w-0 flex-1 truncate font-mono text-[10px]"
+                  style={{ color: 'var(--text-subtle)' }}
+                  title={cookieCopyCmd}
+                >
+                  {cookieCopyCmd}
+                </code>
+                <CopyButton
+                  value={cookieCopyCmd}
+                  label="Copy"
+                  compact
+                  onCopied={() => pushToast('Terminal command copied — run it then paste above', 'info')}
+                />
+              </div>
+            </>
+          ) : null}
 
           <div className="flex items-center justify-between gap-2 pt-0.5">
             {node.state === 'connected' ? (
               <span
                 className="inline-flex min-w-0 items-center gap-1.5 truncate font-mono text-[11px]"
-                style={{ color: 'var(--success-text)' }}
+                style={{ color: node.readOnly ? 'var(--warning-text)' : 'var(--success-text)' }}
               >
-                <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                {node.readOnly ? (
+                  <Eye className="h-3.5 w-3.5 shrink-0" />
+                ) : (
+                  <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                )}
                 <span className="truncate">
-                  #{node.blockHeight?.toLocaleString() ?? 0} · {node.peerCount ?? 0} peers
+                  #{node.blockHeight?.toLocaleString() ?? 0}
+                  {node.readOnly ? ' · read-only' : ` · ${node.peerCount ?? 0} peers`}
                 </span>
               </span>
             ) : (
@@ -696,7 +787,10 @@ export function SettingsTab({
                         : 'var(--text-subtle)',
                 }}
               >
-                {node.errorMessage ?? 'Enter your node .cookie token and sync'}
+                {node.errorMessage ??
+                  (activeProfile.mode === 'explorer-readonly'
+                    ? 'Sync read-only balances & history via Explorer'
+                    : 'Enter your node .cookie token and sync')}
               </span>
             )}
             <Button
@@ -706,7 +800,9 @@ export function SettingsTab({
               onClick={() => void handleSaveAndSyncNode()}
             >
               <RefreshCw className="h-3 w-3" />
-              <span>Save &amp; Sync</span>
+              <span>
+                {activeProfile.mode === 'explorer-readonly' ? 'Sync Explorer' : 'Save & Sync'}
+              </span>
             </Button>
           </div>
         </div>

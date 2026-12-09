@@ -230,7 +230,11 @@ export async function openScannerTab(purpose: ScannerPurpose = 'scruple-address'
 export async function requestHostPermissionForUrl(rawUrl: string): Promise<boolean> {
   try {
     const parsed = new URL(rawUrl);
-    if (parsed.hostname === '127.0.0.1' || parsed.hostname === 'localhost') {
+    if (
+      parsed.hostname === '127.0.0.1' ||
+      parsed.hostname === 'localhost' ||
+      (parsed.protocol === 'https:' && parsed.hostname === 'explorer.scruple.money')
+    ) {
       return true;
     }
     const permissions = getPermissions();

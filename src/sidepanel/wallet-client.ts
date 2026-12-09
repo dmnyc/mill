@@ -417,21 +417,31 @@ const previewFallbackClient = (() => {
           label: 'Local Scruple Node',
           url: 'http://127.0.0.1:18332',
           network: 'mainnet',
+          mode: 'rpc',
+        },
+        {
+          id: 'explorer-mainnet',
+          label: 'Scruple Explorer (Read-Only)',
+          url: 'https://explorer.scruple.money',
+          network: 'mainnet',
+          mode: 'explorer-readonly',
         },
         {
           id: 'local-testnet',
           label: 'Local Testnet Node',
           url: 'http://127.0.0.1:28332',
           network: 'testnet',
+          mode: 'rpc',
         },
         {
           id: 'local-devnet',
           label: 'Local Devnet Node',
           url: 'http://127.0.0.1:38332',
           network: 'devnet',
+          mode: 'rpc',
         },
       ],
-      activeNodeId: 'local-mainnet',
+      activeNodeId: 'explorer-mainnet',
       poolProfiles: __MILL_MINING__
         ? [
             {
@@ -446,10 +456,11 @@ const previewFallbackClient = (() => {
     },
     node: {
       state: 'disconnected',
-      profileId: 'local-mainnet',
-      label: 'Local Scruple Node',
-      url: 'http://127.0.0.1:18332',
+      profileId: 'explorer-mainnet',
+      label: 'Scruple Explorer (Read-Only)',
+      url: 'https://explorer.scruple.money',
       network: 'mainnet',
+      readOnly: true,
       blockHeight: null,
       peerCount: null,
       mempoolLen: null,

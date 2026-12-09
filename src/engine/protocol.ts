@@ -65,6 +65,8 @@ export interface NodeStatusSnapshot {
   label: string;
   url: string;
   network: ScrupleNetwork;
+  /** True when synced via read-only Explorer bootstrap (balances & history only; cannot send XSL). */
+  readOnly: boolean;
   blockHeight: number | null;
   peerCount: number | null;
   mempoolLen: number | null;

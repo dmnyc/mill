@@ -17,12 +17,15 @@ export { KEYSTORE_SCHEMA_VERSION };
 
 export type ThemeMode = 'dark' | 'light';
 export type ScrupleNetwork = 'mainnet' | 'testnet' | 'devnet';
+export type NodeProfileMode = 'rpc' | 'explorer-readonly';
 
 export interface NodeProfile {
   id: string;
   label: string;
   url: string;
   network: ScrupleNetwork;
+  /** Transport mode: full Scruple JSON-RPC node (default) or read-only Explorer bootstrap. */
+  mode?: NodeProfileMode;
   /** Optional Scruple RPC `.cookie` hex or static `--rpc-token` auth secret. */
   rpcToken?: string;
 }
@@ -158,24 +161,37 @@ export interface PublicMetadata {
   activePoolId: string;
 }
 
+export const EXPLORER_BOOTSTRAP_NODE_ID = 'explorer-mainnet' as const;
+export const EXPLORER_BOOTSTRAP_URL = 'https://explorer.scruple.money' as const;
+
 export const DEFAULT_NODE_PROFILES: NodeProfile[] = [
   {
     id: 'local-mainnet',
     label: 'Local Scruple Node',
     url: 'http://127.0.0.1:18332',
     network: 'mainnet',
+    mode: 'rpc',
+  },
+  {
+    id: EXPLORER_BOOTSTRAP_NODE_ID,
+    label: 'Scruple Explorer (Read-Only)',
+    url: EXPLORER_BOOTSTRAP_URL,
+    network: 'mainnet',
+    mode: 'explorer-readonly',
   },
   {
     id: 'local-testnet',
     label: 'Local Testnet Node',
     url: 'http://127.0.0.1:28332',
     network: 'testnet',
+    mode: 'rpc',
   },
   {
     id: 'local-devnet',
     label: 'Local Devnet Node',
     url: 'http://127.0.0.1:38332',
     network: 'devnet',
+    mode: 'rpc',
   },
 ];
 
@@ -204,7 +220,7 @@ export function createDefaultPublicMetadata(): PublicMetadata {
     ambientScene: true,
     autoLockMinutes: 15,
     nodeProfiles: structuredClone(DEFAULT_NODE_PROFILES),
-    activeNodeId: DEFAULT_NODE_PROFILES[0]!.id,
+    activeNodeId: EXPLORER_BOOTSTRAP_NODE_ID,
     poolProfiles: structuredClone(DEFAULT_POOL_PROFILES),
     activePoolId: DEFAULT_POOL_PROFILES[0]?.id ?? '',
   };
@@ -723,22 +739,49 @@ export function migratePublicMetadata(raw: unknown): PublicMetadata {
       ? raw.activeNostrId
       : nostrIdentities[0]?.id ?? null;
 
-  const nodeProfiles =
+  const rawNodeProfiles: NodeProfile[] =
     Array.isArray(raw.nodeProfiles) && raw.nodeProfiles.length > 0
-      ? (raw.nodeProfiles as NodeProfile[]).map((n) => ({
-          id: typeof n.id === 'string' && n.id ? n.id : 'node-custom',
-          label: typeof n.label === 'string' && n.label ? n.label : 'Scruple Node',
-          url: typeof n.url === 'string' && n.url ? n.url : 'http://127.0.0.1:18332',
-          network: normalizeNetwork(n.network),
-          ...(typeof n.rpcToken === 'string' && n.rpcToken.trim()
-            ? { rpcToken: n.rpcToken.trim() }
-            : {}),
-        }))
+      ? (raw.nodeProfiles as NodeProfile[]).map((n) => {
+          const id = typeof n.id === 'string' && n.id ? n.id : 'node-custom';
+          const mode: NodeProfileMode =
+            n.mode === 'explorer-readonly' || id === EXPLORER_BOOTSTRAP_NODE_ID
+              ? 'explorer-readonly'
+              : 'rpc';
+          return {
+            id,
+            label: typeof n.label === 'string' && n.label ? n.label : 'Scruple Node',
+            url:
+              typeof n.url === 'string' && n.url
+                ? n.url
+                : mode === 'explorer-readonly'
+                  ? EXPLORER_BOOTSTRAP_URL
+                  : 'http://127.0.0.1:18332',
+            network: normalizeNetwork(n.network),
+            mode,
+            ...(mode === 'rpc' && typeof n.rpcToken === 'string' && n.rpcToken.trim()
+              ? { rpcToken: n.rpcToken.trim() }
+              : {}),
+          };
+        })
       : defaults.nodeProfiles;
+
+  const nodeProfiles = rawNodeProfiles.some((n) => n.id === EXPLORER_BOOTSTRAP_NODE_ID)
+    ? rawNodeProfiles
+    : [
+        ...rawNodeProfiles,
+        {
+          id: EXPLORER_BOOTSTRAP_NODE_ID,
+          label: 'Scruple Explorer (Read-Only)',
+          url: EXPLORER_BOOTSTRAP_URL,
+          network: 'mainnet' as const,
+          mode: 'explorer-readonly' as const,
+        },
+      ];
+
   const activeNodeId =
     typeof raw.activeNodeId === 'string' && nodeProfiles.some((n) => n.id === raw.activeNodeId)
       ? raw.activeNodeId
-      : nodeProfiles[0]!.id;
+      : defaults.activeNodeId;
 
   const poolProfiles =
     Array.isArray(raw.poolProfiles) && raw.poolProfiles.length > 0

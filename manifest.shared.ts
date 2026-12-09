@@ -41,6 +41,8 @@ export const MILL_LOOPBACK_HOST_PERMISSIONS = [
   'http://localhost/*',
 ] as const;
 
+export const MILL_EXPLORER_HOST_PERMISSION = 'https://explorer.scruple.money/*' as const;
+
 export const MILL_OPTIONAL_HOST_PERMISSIONS = [
   'http://*/*',
   'https://*/*',
@@ -61,7 +63,7 @@ export function buildSharedManifest(flavor: MillFlavor = resolveMillFlavor()) {
       default_title: MILL_SHORT_NAME,
       default_icon: { ...MILL_ICONS },
     },
-    host_permissions: [...MILL_LOOPBACK_HOST_PERMISSIONS],
+    host_permissions: [...MILL_LOOPBACK_HOST_PERMISSIONS, MILL_EXPLORER_HOST_PERMISSION],
     optional_host_permissions: [...MILL_OPTIONAL_HOST_PERMISSIONS],
     content_security_policy: {
       extension_pages: MILL_EXTENSION_CSP,

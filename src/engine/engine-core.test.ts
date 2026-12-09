@@ -450,18 +450,27 @@ describe('MillEngine protocol & lock/unlock/auto-lock transitions', () => {
     expect(created.status.activeWallet?.addresses).toHaveLength(1);
     expect(created.status.activeWallet?.balanceGrains).toBe('0');
 
+    // Switch from default read-only Explorer bootstrap to local full RPC node
+    expect(created.status.metadata.activeNodeId).toBe('explorer-mainnet');
+    expect(created.status.node.readOnly).toBe(true);
+    await engine.handle({
+      type: 'SETTINGS_UPDATE',
+      payload: { activeNodeId: 'local-mainnet' },
+    });
+
     // Without cookie -> NODE_PING reports UNAUTHORIZED
     const unauthNode = await engine.handle({ type: 'NODE_PING' });
     expect(unauthNode.state).toBe('error');
     expect(unauthNode.errorCode).toBe('UNAUTHORIZED');
+    expect(unauthNode.readOnly).toBe(false);
 
-    // Configure cookie on active node profile
+    // Configure cookie on local-mainnet profile
     const updatedProfiles = created.status.metadata.nodeProfiles.map((p) =>
-      p.id === created.status.metadata.activeNodeId ? { ...p, rpcToken: REQUIRED_COOKIE } : p,
+      p.id === 'local-mainnet' ? { ...p, rpcToken: REQUIRED_COOKIE } : p,
     );
     await engine.handle({
       type: 'SETTINGS_UPDATE',
-      payload: { nodeProfiles: updatedProfiles },
+      payload: { nodeProfiles: updatedProfiles, activeNodeId: 'local-mainnet' },
     });
 
     // Wrong network from node -> NETWORK_MISMATCH
@@ -734,5 +743,123 @@ describe('MillEngine protocol & lock/unlock/auto-lock transitions', () => {
       },
     });
     expect(dec.result).toBe('encrypted via mill provider');
+  });
+
+  it('bootstraps read-only balances and history via Scruple Explorer API and rejects TX_SEND', async () => {
+    const { deriveScrupleAddress, mnemonicToMasterSeedHex } = await import('../crypto/scruple-wasm');
+    const localArea = new MemoryStorageArea();
+    const sessionArea = new MemoryStorageArea();
+    const canonical24 = [...Array<string>(23).fill('abandon'), 'art'];
+    const masterSeedHex = await mnemonicToMasterSeedHex(canonical24);
+    const receive0 = await deriveScrupleAddress(masterSeedHex, 0, 'mainnet');
+    const receive2 = await deriveScrupleAddress(masterSeedHex, 2, 'mainnet');
+
+    const mockFetch: typeof fetch = async (input) => {
+      const url = String(input);
+      if (url === 'https://explorer.scruple.money/api/info') {
+        return new Response(
+          JSON.stringify({
+            height: 412,
+            header_height: 412,
+            tip_hash: 'ee'.repeat(32),
+            genesis_hash: '00'.repeat(32),
+            mempool_len: 1,
+            mempool_bytes: 900,
+            utxo_count: 500,
+            connected_peers: 8,
+            network: 'mainnet',
+            coinbase_maturity: 24,
+            block_reward: 100_000_000,
+            dust_floor: 5_000,
+            txindex: true,
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+
+      if (url === `https://explorer.scruple.money/api/address/${encodeURIComponent(receive2.address)}`) {
+        return new Response(
+          JSON.stringify({
+            address: receive2.address,
+            txCount: 1,
+            utxos: [
+              {
+                outpoint: { height: 400, tx_index: 1, out_index: 0 },
+                txid: 'ab'.repeat(32),
+                amount: 75_000_000,
+                addr_version: 1,
+                addr_hash: receive2.addrHashHex,
+                coinbase: false,
+                mature: true,
+              },
+            ],
+            history: [
+              {
+                txid: 'ab'.repeat(32),
+                direction: 'received',
+                amount: 75_000_000,
+                fee: 2_000,
+                block_height: 400,
+                timestamp: 1_796_500_000,
+                confirmations: 13,
+                coinbase: false,
+              },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+
+      if (url.startsWith('https://explorer.scruple.money/api/address/')) {
+        return new Response(
+          JSON.stringify({ txCount: 0, utxos: [], history: [] }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+
+      return new Response(JSON.stringify({ error: `Unexpected URL: ${url}` }), {
+        status: 404,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    };
+
+    const engine = new MillEngine({
+      localArea,
+      sessionArea,
+      kdfIterations: 100_000,
+      fetchImpl: mockFetch,
+    });
+
+    const created = await engine.handle({
+      type: 'VAULT_CREATE',
+      payload: {
+        password: 'explorer-bootstrap-pass',
+        walletName: 'Bootstrap Wallet',
+        recoveryWords: canonical24,
+      },
+    });
+    expect(created.status.metadata.activeNodeId).toBe('explorer-mainnet');
+    expect(created.status.node.readOnly).toBe(true);
+
+    const synced = await engine.handle({ type: 'WALLET_SYNC', payload: { rescan: true } });
+    expect(synced.node.state).toBe('connected');
+    expect(synced.node.readOnly).toBe(true);
+    expect(synced.node.blockHeight).toBe(412);
+    expect(synced.activeWallet?.balanceGrains).toBe('75000000');
+    expect(synced.activeWallet?.nextReceiveIndex).toBe(4);
+    expect(synced.activeWalletSync?.utxos).toHaveLength(1);
+    expect(synced.activeWalletSync?.history).toHaveLength(1);
+    expect(synced.activeWalletSync?.history[0]?.txid).toBe('ab'.repeat(32));
+
+    // Read-only Explorer bootstrap must reject TX_SEND and guide user to run a full node
+    await expect(
+      engine.handle({
+        type: 'TX_SEND',
+        payload: {
+          toAddress: receive0.address,
+          amountGrains: '10000000',
+        },
+      }),
+    ).rejects.toThrow(/read-only/i);
   });
 });

@@ -4,6 +4,8 @@ import {
   ArrowRight,
   ArrowUpRight,
   CheckCircle2,
+  ExternalLink,
+  Eye,
   KeyRound,
   Plus,
   QrCode,
@@ -408,6 +410,12 @@ export function WalletTab({
       setSendError(parsedSendPreview.error ?? 'Enter a valid amount.');
       return;
     }
+    if (node.readOnly) {
+      setSendError(
+        'Scruple Explorer bootstrap is read-only (balances & history only). Download and run your own Scruple full node and connect it in Settings to send XSL.',
+      );
+      return;
+    }
     if (node.state !== 'connected') {
       setSendError('Connect and authenticate your Scruple node in Settings before sending.');
       return;
@@ -548,6 +556,7 @@ export function WalletTab({
     parsedSendPreview.grains !== null &&
     !parsedSendPreview.error &&
     node.state === 'connected' &&
+    !node.readOnly &&
     !sendingTx;
 
   return (
@@ -741,6 +750,54 @@ export function WalletTab({
                 </Button>
               ) : null}
             </div>
+          </div>
+        </Card>
+      ) : node.readOnly ? (
+        <Card
+          className="space-y-2.5"
+          style={{
+            backgroundColor: 'var(--warning-soft)',
+            borderColor: 'var(--warning-text)',
+          }}
+        >
+          <div className="flex items-start gap-2">
+            <Eye
+              className="mt-0.5 h-4 w-4 shrink-0"
+              style={{ color: 'var(--warning-text)' }}
+            />
+            <div className="min-w-0 space-y-0.5">
+              <p className="text-xs font-semibold" style={{ color: 'var(--text-strong)' }}>
+                Read-only Explorer bootstrap
+              </p>
+              <p className="text-[11px] leading-relaxed text-pretty" style={{ color: 'var(--text-secondary)' }}>
+                Connected to <code className="font-mono">explorer.scruple.money</code> to{' '}
+                <strong style={{ color: 'var(--text-strong)' }}>view balances and history only</strong>.
+                To send XSL, keep queries private, and reduce shared RPC load, download and run your
+                own Scruple full node.
+              </p>
+            </div>
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            <a
+              href="https://github.com/scruple-money/scruple"
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex h-8 items-center justify-center gap-1.5 rounded-xl border px-2.5 text-xs font-medium transition-opacity hover:opacity-90"
+              style={{
+                backgroundColor: 'var(--accent)',
+                borderColor: 'var(--accent)',
+                color: 'var(--accent-fg)',
+              }}
+            >
+              <span>Download Full Node</span>
+              <ExternalLink className="h-3 w-3 shrink-0" />
+            </a>
+            {onOpenSettings ? (
+              <Button variant="secondary" size="sm" onClick={onOpenSettings}>
+                <Settings className="h-3.5 w-3.5" />
+                <span>Connect Node</span>
+              </Button>
+            ) : null}
           </div>
         </Card>
       ) : null}
@@ -1214,6 +1271,66 @@ export function WalletTab({
           </div>
         ) : (
           <form className="space-y-3" onSubmit={(e) => void handleSendSubmit(e)}>
+            {node.readOnly ? (
+              <div
+                className="space-y-2 rounded-xl border p-3"
+                style={{
+                  backgroundColor: 'var(--warning-soft)',
+                  borderColor: 'var(--warning-text)',
+                }}
+              >
+                <div className="flex items-start gap-2">
+                  <Eye
+                    className="mt-0.5 h-4 w-4 shrink-0"
+                    style={{ color: 'var(--warning-text)' }}
+                  />
+                  <div className="min-w-0 space-y-0.5">
+                    <p className="text-xs font-semibold" style={{ color: 'var(--text-strong)' }}>
+                      Sending requires a Scruple full node
+                    </p>
+                    <p
+                      className="text-[11px] leading-relaxed text-pretty"
+                      style={{ color: 'var(--text-secondary)' }}
+                    >
+                      The Explorer bootstrap only views balances and history and cannot broadcast
+                      transactions. Download and run the Scruple full node, then connect it in
+                      Settings to send XSL.
+                    </p>
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <a
+                    href="https://github.com/scruple-money/scruple"
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex h-8 items-center justify-center gap-1.5 rounded-xl border px-2.5 text-xs font-medium transition-opacity hover:opacity-90"
+                    style={{
+                      backgroundColor: 'var(--accent)',
+                      borderColor: 'var(--accent)',
+                      color: 'var(--accent-fg)',
+                    }}
+                  >
+                    <span>Download Node</span>
+                    <ExternalLink className="h-3 w-3 shrink-0" />
+                  </a>
+                  {onOpenSettings ? (
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => {
+                        closeSendModal();
+                        onOpenSettings();
+                      }}
+                    >
+                      <Settings className="h-3.5 w-3.5" />
+                      <span>Node Settings</span>
+                    </Button>
+                  ) : null}
+                </div>
+              </div>
+            ) : null}
+
             <div
               className="flex items-center justify-between rounded-xl border px-3 py-2 text-xs"
               style={{

@@ -36,18 +36,19 @@ Mill compiles into two distinct, compile-time tree-shaken flavors controlled by 
 
 ## Run Your Own Local Scruple Node *(Recommended)*
 
-Mill prioritizes and encourages connecting to **your own local [Scruple](https://github.com/scruple-money/scruple) node** (`http://127.0.0.1:18332`) rather than relying on shared public or explorer RPC endpoints:
+Out of the box, Mill bootstraps in **read-only mode** via `https://explorer.scruple.money` so new users can immediately view balances, UTXOs, and history before installing a node. However, Explorer mode is **strictly read-only (cannot broadcast transactions)** — Mill displays a clear disclaimer and directs you to download and run your own **[Scruple](https://github.com/scruple-money/scruple)** full node (`http://127.0.0.1:18332`):
 
-- **Reduces shared RPC load** across the Scruple network and avoids rate limits or downtime.
+- **Enables sending XSL** — broadcasting signed SQIsign transactions requires a Scruple RPC node.
+- **Reduces shared load** on the public Scruple explorer and avoids rate limits or downtime.
 - **Preserves privacy** — your derived HD addresses, UTXO queries, and transaction history never leave your machine.
 - **Direct verification** — balances and broadcasts go straight to your own validating node.
 
 ### Setup
 
-1. Install and run your local **[Scruple](https://github.com/scruple-money/scruple)** node (default mainnet RPC: `http://127.0.0.1:18332`).
-2. Open Mill and navigate to **Settings → Scruple Node & Network**.
+1. Download, install, and run your local **[Scruple](https://github.com/scruple-money/scruple)** node (default mainnet RPC: `http://127.0.0.1:18332`).
+2. Open Mill and navigate to **Settings → Scruple Node & Network**, then select **Local Scruple Node**.
 3. Load or paste your node's `.cookie` authentication token (on macOS, `~/Library/Application Support/Scruple/.cookie`; Mill includes both a **Load `.cookie`** picker and a 1-click terminal copy command).
-4. Click **Save & Sync** — Mill verifies the node network, scans your HD receive and change addresses across the gap limit, and displays your live balance, UTXOs, and recent activity.
+4. Click **Save & Sync** — Mill verifies the node network, scans your HD receive and change addresses across the gap limit, and enables full sending and live node sync.
 
 > You can also change the **RPC Endpoint URL** in Settings at any time to point to another self-hosted or remote Scruple RPC server.
 
