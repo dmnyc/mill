@@ -1,7 +1,18 @@
-import { ArrowUpRight, QrCode, ScanLine } from 'lucide-react';
+import {
+  ArrowUpRight,
+  CheckCircle2,
+  Plus,
+  QrCode,
+  ScanLine,
+  ShieldCheck,
+  Sparkles,
+} from 'lucide-react';
 import { QRCodeSVG } from 'qrcode.react';
-import { useMemo, useState } from 'react';
-import type { EngineStatusSnapshot } from '../../engine/protocol';
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
+import type {
+  AddressValidationResult,
+  EngineStatusSnapshot,
+} from '../../engine/protocol';
 import {
   formatScruple,
   parseScrupleToGrains,
@@ -9,8 +20,13 @@ import {
   XSL_TICKER,
   type DisplayUnit,
 } from '../../lib/amount';
-import { openScannerTab } from '../../lib/ext';
+import {
+  openScannerTab,
+  storageSessionGet,
+  storageSessionRemove,
+} from '../../lib/ext';
 import { HiddenValue } from '../components/HiddenValue';
+import { RecoveryWords } from '../components/RecoveryWords';
 import { useToast } from '../components/Toast';
 import {
   Button,
@@ -19,13 +35,24 @@ import {
   ErrorText,
   Field,
   Input,
+  LoadingPill,
   Modal,
   TelemetryNumber,
+  Textarea,
 } from '../components/ui';
+import { walletClient } from '../wallet-client';
+
+const STORAGE_KEY_SCANNED_QR = 'mill:scanned_qr';
+
+interface ScannedQrRecord {
+  payload: string;
+  detectedAt: number;
+}
 
 export interface WalletTabProps {
   status: EngineStatusSnapshot;
   onToggleUnit: (unit: DisplayUnit) => void;
+  onStatusChange: (next: EngineStatusSnapshot) => void;
 }
 
 function readComputedToken(token: string, fallback: string): string {
@@ -34,16 +61,136 @@ function readComputedToken(token: string, fallback: string): string {
   return val || fallback;
 }
 
-export function WalletTab({ status, onToggleUnit }: WalletTabProps) {
+function parseScrupleQrPayload(raw: string): { address: string; amount?: string } {
+  const trimmed = raw.trim();
+  if (/^scruple:/i.test(trimmed)) {
+    const rest = trimmed.slice('scruple:'.length);
+    const [addrPart, queryPart] = rest.split('?');
+    const params = new URLSearchParams(queryPart ?? '');
+    return {
+      address: (addrPart ?? '').trim(),
+      amount: params.get('amount') ?? undefined,
+    };
+  }
+  return { address: trimmed };
+}
+
+export function WalletTab({ status, onToggleUnit, onStatusChange }: WalletTabProps) {
   const { pushToast } = useToast();
   const [receiveOpen, setReceiveOpen] = useState(false);
-  const [sendOpen, setSendOpen] = useState(false);
-  const [sendAmount, setSendAmount] = useState('');
+  const [selectedReceiveIdx, setSelectedReceiveIdx] = useState<number>(0);
+  const [derivingAddress, setDerivingAddress] = useState(false);
 
-  const { metadata, activeWallet } = status;
+  const [sendOpen, setSendOpen] = useState(false);
+  const [sendRecipient, setSendRecipient] = useState('');
+  const [sendAmount, setSendAmount] = useState('');
+  const [addressCheck, setAddressCheck] = useState<AddressValidationResult | null>(null);
+  const [validatingAddr, setValidatingAddr] = useState(false);
+
+  const [addWalletOpen, setAddWalletOpen] = useState(false);
+  const [addMode, setAddMode] = useState<'create' | 'import'>('create');
+  const [addName, setAddName] = useState('');
+  const [addPhrase, setAddPhrase] = useState('');
+  const [addBusy, setAddBusy] = useState(false);
+  const [addError, setAddError] = useState<string | null>(null);
+  const [addedWords, setAddedWords] = useState<string[] | null>(null);
+
+  const { metadata, activeWallet, wallets } = status;
   const balanceGrains = activeWallet?.balanceGrains ?? '0';
   const unit = metadata.unit;
   const primaryAddress = activeWallet?.primaryAddress ?? '';
+
+  const receiveAddresses = useMemo(() => {
+    const list = (activeWallet?.addresses ?? []).filter((a) => a.kind === 'receive');
+    if (list.length > 0) return list;
+    if (!primaryAddress) return [];
+    return [
+      {
+        index: 0,
+        kind: 'receive' as const,
+        addressHashHex: '',
+        pubkeyHex: '',
+        address: primaryAddress,
+        createdAt: activeWallet?.createdAt ?? 0,
+      },
+    ];
+  }, [activeWallet, primaryAddress]);
+
+  const activeReceiveRecord =
+    receiveAddresses.find((a) => a.index === selectedReceiveIdx) ??
+    receiveAddresses[receiveAddresses.length - 1] ??
+    receiveAddresses[0] ??
+    null;
+
+  useEffect(() => {
+    const latest = receiveAddresses[receiveAddresses.length - 1];
+    if (latest && !receiveAddresses.some((a) => a.index === selectedReceiveIdx)) {
+      setSelectedReceiveIdx(latest.index);
+    }
+  }, [receiveAddresses, selectedReceiveIdx]);
+
+  // Pick up scanned QR payload handed off by src/scanner/scanner.ts via storage.session
+  const consumeScannedQr = useCallback(async () => {
+    try {
+      const record = await storageSessionGet<ScannedQrRecord>(STORAGE_KEY_SCANNED_QR);
+      if (!record?.payload) return;
+      await storageSessionRemove(STORAGE_KEY_SCANNED_QR);
+      const parsed = parseScrupleQrPayload(record.payload);
+      if (parsed.address) {
+        setSendRecipient(parsed.address);
+        if (parsed.amount) setSendAmount(parsed.amount);
+        setSendOpen(true);
+        pushToast('Scanned Scruple address loaded', 'success');
+      }
+    } catch {
+      // Ignore transient storage access issues.
+    }
+  }, [pushToast]);
+
+  useEffect(() => {
+    void consumeScannedQr();
+    const onFocus = () => void consumeScannedQr();
+    window.addEventListener('focus', onFocus);
+    return () => window.removeEventListener('focus', onFocus);
+  }, [consumeScannedQr]);
+
+  // Live Bech32m address validation via scruple-wasm in engine
+  useEffect(() => {
+    const trimmed = sendRecipient.trim();
+    if (!trimmed) {
+      setAddressCheck(null);
+      setValidatingAddr(false);
+      return;
+    }
+
+    let cancelled = false;
+    setValidatingAddr(true);
+    const timer = setTimeout(() => {
+      void walletClient
+        .validateAddress(trimmed, metadata.network)
+        .then((res) => {
+          if (!cancelled) {
+            setAddressCheck(res);
+          }
+        })
+        .catch((err) => {
+          if (!cancelled) {
+            setAddressCheck({
+              valid: false,
+              error: err instanceof Error ? err.message : 'Address validation failed',
+            });
+          }
+        })
+        .finally(() => {
+          if (!cancelled) setValidatingAddr(false);
+        });
+    }, 150);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [sendRecipient, metadata.network]);
 
   const formattedPrimary = formatScruple(balanceGrains, {
     unit,
@@ -83,14 +230,149 @@ export function WalletTab({ status, onToggleUnit }: WalletTabProps) {
 
   const nextUnit: DisplayUnit = unit === 'xsl' ? 'grains' : 'xsl';
 
+  async function handleSelectWallet(walletId: string) {
+    try {
+      const next = await walletClient.selectWallet(walletId);
+      onStatusChange(next);
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : 'Failed to switch wallet', 'danger');
+    }
+  }
+
+  async function handleDeriveNextReceive() {
+    if (!activeWallet) return;
+    setDerivingAddress(true);
+    try {
+      const res = await walletClient.deriveNextAddress({
+        walletId: activeWallet.id,
+        kind: 'receive',
+      });
+      onStatusChange(res.status);
+      setSelectedReceiveIdx(res.address.index);
+      pushToast(`Derived receive address #${res.address.index}`, 'success');
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : 'Failed to derive address', 'danger');
+    } finally {
+      setDerivingAddress(false);
+    }
+  }
+
+  async function handleAddWalletSubmit(event: FormEvent) {
+    event.preventDefault();
+    setAddError(null);
+
+    let recoveryWords: string[] | undefined;
+    if (addMode === 'import') {
+      const parsed = addPhrase
+        .trim()
+        .split(/\s+/)
+        .map((w) => w.toLowerCase())
+        .filter(Boolean);
+      if (parsed.length !== 24) {
+        setAddError(`Enter exactly 24 BIP-39 words (currently ${parsed.length}).`);
+        return;
+      }
+      recoveryWords = parsed;
+    }
+
+    setAddBusy(true);
+    try {
+      if (recoveryWords) {
+        const check = await walletClient.validateMnemonic(recoveryWords);
+        if (!check.valid) {
+          setAddError(check.error ?? 'Invalid 24-word BIP-39 recovery phrase.');
+          return;
+        }
+      }
+
+      const res = await walletClient.addWallet({
+        walletName: addName.trim() || `Wallet ${wallets.length + 1}`,
+        recoveryWords,
+      });
+      onStatusChange(res.status);
+
+      if (addMode === 'import') {
+        pushToast(`Imported "${res.wallet.name}"`, 'success');
+        closeAddWalletModal();
+      } else {
+        setAddedWords(res.recoveryWords);
+        pushToast(`Created "${res.wallet.name}"`, 'success');
+      }
+    } catch (err) {
+      setAddError(err instanceof Error ? err.message : 'Failed to add wallet');
+    } finally {
+      setAddBusy(false);
+    }
+  }
+
+  function closeAddWalletModal() {
+    setAddWalletOpen(false);
+    setAddName('');
+    setAddPhrase('');
+    setAddError(null);
+    setAddedWords(null);
+    setAddMode('create');
+  }
+
   return (
     <div className="space-y-3">
+      {/* Multi-Wallet Selector Strip */}
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto">
+          {wallets.map((w) => {
+            const active = w.id === activeWallet?.id;
+            return (
+              <button
+                key={w.id}
+                type="button"
+                onClick={() => void handleSelectWallet(w.id)}
+                className="shrink-0 rounded-lg border px-2.5 py-1 text-[11px] font-medium transition-colors cursor-pointer"
+                style={{
+                  backgroundColor: active ? 'var(--accent-soft)' : 'var(--surface-card)',
+                  borderColor: active ? 'var(--accent-border)' : 'var(--border-default)',
+                  color: active ? 'var(--accent-strong)' : 'var(--text-secondary)',
+                }}
+              >
+                {w.name}
+              </button>
+            );
+          })}
+        </div>
+
+        <Button
+          variant="ghost"
+          size="sm"
+          onClick={() => {
+            setAddName(`Wallet ${wallets.length + 1}`);
+            setAddWalletOpen(true);
+          }}
+        >
+          <Plus className="h-3.5 w-3.5" />
+          <span>Wallet</span>
+        </Button>
+      </div>
+
+      {/* Balance Card */}
       <Card className="space-y-4">
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0">
-            <p className="text-[11px] uppercase tracking-wider" style={{ color: 'var(--text-subtle)' }}>
-              {activeWallet?.name ?? 'Scruple Wallet'}
-            </p>
+            <div className="flex items-center gap-1.5">
+              <p
+                className="truncate text-[11px] uppercase tracking-wider"
+                style={{ color: 'var(--text-subtle)' }}
+              >
+                {activeWallet?.name ?? 'Scruple Wallet'}
+              </p>
+              <span
+                className="rounded px-1.5 py-0.5 font-mono text-[9px] uppercase"
+                style={{
+                  backgroundColor: 'var(--surface-soft)',
+                  color: 'var(--text-subtle)',
+                }}
+              >
+                {metadata.network}
+              </span>
+            </div>
             <div className="mt-1 flex items-baseline gap-1.5">
               <HiddenValue hidden={metadata.hideBalances} size="lg" stalks={5}>
                 <TelemetryNumber
@@ -144,13 +426,14 @@ export function WalletTab({ status, onToggleUnit }: WalletTabProps) {
         </div>
       </Card>
 
+      {/* Primary Post-Quantum Address Card */}
       <Card className="space-y-2.5">
         <div className="flex items-center justify-between gap-2">
           <span
             className="text-[11px] font-medium uppercase tracking-wide"
             style={{ color: 'var(--text-secondary)' }}
           >
-            Primary Address
+            Receive Address #{activeReceiveRecord?.index ?? 0}
           </span>
           <span
             className="rounded px-1.5 py-0.5 font-mono text-[10px]"
@@ -159,7 +442,7 @@ export function WalletTab({ status, onToggleUnit }: WalletTabProps) {
               color: 'var(--accent-strong)',
             }}
           >
-            {activeWallet?.derivationScheme ?? 'scruple-hd-v1'}
+            SQIsign L1 · scruple-hd-v1
           </span>
         </div>
 
@@ -174,24 +457,35 @@ export function WalletTab({ status, onToggleUnit }: WalletTabProps) {
             className="truncate text-[11px] font-mono"
             style={{ color: 'var(--text-strong)' }}
           >
-            {primaryAddress || 'No address derived'}
+            {activeReceiveRecord?.address || primaryAddress || 'No address derived'}
           </code>
-          {primaryAddress ? (
+          {activeReceiveRecord?.address || primaryAddress ? (
             <CopyButton
-              value={primaryAddress}
+              value={activeReceiveRecord?.address || primaryAddress}
               label="Copy address"
               compact
-              onCopied={() => pushToast('Address copied', 'success')}
+              onCopied={() => pushToast('Bech32m address copied', 'success')}
             />
           ) : null}
         </div>
 
-        <p className="text-[11px]" style={{ color: 'var(--text-subtle)' }}>
-          Phase 0 scaffold address. Phase 1 activates deterministic post-quantum SQIsign derivation via{' '}
-          <code className="font-mono">crates/scruple-wasm</code>.
-        </p>
+        <div className="flex items-center justify-between text-[11px]" style={{ color: 'var(--text-subtle)' }}>
+          <span>
+            {receiveAddresses.length}{' '}
+            {receiveAddresses.length === 1 ? 'derived address' : 'derived addresses'}
+          </span>
+          <button
+            type="button"
+            onClick={() => setReceiveOpen(true)}
+            className="font-medium underline-offset-2 hover:underline cursor-pointer"
+            style={{ color: 'var(--accent-strong)' }}
+          >
+            Manage addresses
+          </button>
+        </div>
       </Card>
 
+      {/* Recent Activity Card */}
       <Card className="space-y-1.5">
         <div className="flex items-center justify-between">
           <span
@@ -205,51 +499,162 @@ export function WalletTab({ status, onToggleUnit }: WalletTabProps) {
           </span>
         </div>
         <p className="py-3 text-center text-xs" style={{ color: 'var(--text-subtle)' }}>
-          Connect a Scruple node in Phase 2 to sync UTXOs and transaction history.
+          Connect a Scruple node in Phase 2 to sync UTXOs and broadcast signed transactions.
         </p>
       </Card>
 
-      <Modal open={receiveOpen} title="Receive Scruple (℈ XSL)" onClose={() => setReceiveOpen(false)}>
-        <div className="flex flex-col items-center gap-3 py-1">
-          <div
-            className="rounded-xl border p-3"
-            style={{
-              backgroundColor: 'var(--surface-card)',
-              borderColor: 'var(--border-default)',
-            }}
-          >
-            <QRCodeSVG
-              value={primaryAddress || 'scruple:'}
-              size={168}
-              bgColor={qrColors.bg}
-              fgColor={qrColors.fg}
-              level="M"
-            />
+      {/* Receive & HD Address Manager Modal */}
+      <Modal
+        open={receiveOpen}
+        title="Receive Scruple (℈ XSL)"
+        onClose={() => setReceiveOpen(false)}
+      >
+        <div className="space-y-3">
+          <div className="flex flex-col items-center gap-2.5">
+            <div
+              className="rounded-xl border p-3"
+              style={{
+                backgroundColor: 'var(--surface-card)',
+                borderColor: 'var(--border-default)',
+              }}
+            >
+              <QRCodeSVG
+                value={activeReceiveRecord?.address || primaryAddress || 'scruple:'}
+                size={164}
+                bgColor={qrColors.bg}
+                fgColor={qrColors.fg}
+                level="M"
+              />
+            </div>
+
+            <code
+              className="w-full break-all rounded-xl border p-2.5 text-center font-mono text-[11px]"
+              style={{
+                backgroundColor: 'var(--surface-soft)',
+                borderColor: 'var(--border-default)',
+                color: 'var(--text-strong)',
+              }}
+            >
+              {activeReceiveRecord?.address || primaryAddress}
+            </code>
+
+            <div className="flex w-full items-center justify-between gap-2">
+              <CopyButton
+                value={activeReceiveRecord?.address || primaryAddress}
+                label="Copy Bech32m"
+                onCopied={() => pushToast('Address copied to clipboard', 'success')}
+              />
+              <Button
+                variant="secondary"
+                size="sm"
+                loading={derivingAddress}
+                onClick={() => void handleDeriveNextReceive()}
+              >
+                <Sparkles className="h-3.5 w-3.5" />
+                <span>New Address</span>
+              </Button>
+            </div>
           </div>
-          <code
-            className="w-full break-all rounded-xl border p-2.5 text-center font-mono text-[11px]"
-            style={{
-              backgroundColor: 'var(--surface-soft)',
-              borderColor: 'var(--border-default)',
-              color: 'var(--text-strong)',
-            }}
-          >
-            {primaryAddress}
-          </code>
-          <CopyButton
-            value={primaryAddress}
-            label="Copy Bech32m Address"
-            onCopied={() => pushToast('Address copied to clipboard', 'success')}
-          />
+
+          {derivingAddress ? (
+            <div className="flex justify-center">
+              <LoadingPill label="Deriving SQIsign L1 key…" />
+            </div>
+          ) : null}
+
+          <div className="space-y-1.5">
+            <p
+              className="text-[11px] font-medium uppercase tracking-wide"
+              style={{ color: 'var(--text-secondary)' }}
+            >
+              Derived Receive Addresses (Even HD Indices)
+            </p>
+            <div className="max-h-36 space-y-1 overflow-y-auto pr-0.5">
+              {receiveAddresses.map((rec) => {
+                const selected = rec.index === activeReceiveRecord?.index;
+                return (
+                  <button
+                    key={rec.index}
+                    type="button"
+                    onClick={() => setSelectedReceiveIdx(rec.index)}
+                    className="flex w-full items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-left transition-colors cursor-pointer"
+                    style={{
+                      backgroundColor: selected ? 'var(--accent-soft)' : 'var(--surface-soft)',
+                      borderColor: selected ? 'var(--accent-border)' : 'var(--border-default)',
+                    }}
+                  >
+                    <span
+                      className="shrink-0 font-mono text-[10px] font-semibold"
+                      style={{ color: selected ? 'var(--accent-strong)' : 'var(--text-subtle)' }}
+                    >
+                      #{rec.index}
+                    </span>
+                    <code
+                      className="min-w-0 flex-1 truncate font-mono text-[10px]"
+                      style={{ color: 'var(--text-strong)' }}
+                    >
+                      {rec.address}
+                    </code>
+                    {selected ? (
+                      <CheckCircle2
+                        className="h-3.5 w-3.5 shrink-0"
+                        style={{ color: 'var(--accent-strong)' }}
+                      />
+                    ) : null}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
         </div>
       </Modal>
 
-      <Modal open={sendOpen} title="Send Scruple (Phase 2 RPC)" onClose={() => setSendOpen(false)}>
+      {/* Send Preview & Bech32m Validator Modal */}
+      <Modal open={sendOpen} title="Send Scruple (℈ XSL)" onClose={() => setSendOpen(false)}>
         <div className="space-y-3">
           <Field
-            label={`Exact Amount Preview (${unit === 'xsl' ? '℈ XSL' : 'grains'})`}
+            label="Recipient Address"
+            htmlFor="mill-send-recipient"
+            hint={`Bech32m (${metadata.network === 'mainnet' ? 'xsl1' : metadata.network === 'testnet' ? 'txsl1' : 'dxsl1'}) validated via scruple-wasm`}
+          >
+            <Input
+              id="mill-send-recipient"
+              value={sendRecipient}
+              onChange={(e) => setSendRecipient(e.target.value)}
+              placeholder={
+                metadata.network === 'mainnet'
+                  ? 'xsl1p...'
+                  : metadata.network === 'testnet'
+                    ? 'txsl1p...'
+                    : 'dxsl1p...'
+              }
+              className="font-mono"
+              hasError={Boolean(addressCheck && !addressCheck.valid)}
+            />
+          </Field>
+
+          {validatingAddr ? (
+            <LoadingPill label="Validating Bech32m checksum…" />
+          ) : addressCheck ? (
+            addressCheck.valid ? (
+              <div
+                className="flex items-center gap-1.5 text-xs font-medium"
+                style={{ color: 'var(--success-text)' }}
+              >
+                <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
+                <span>
+                  Valid {addressCheck.network} {addressCheck.kind === 'multisig' ? 'multisig' : 'single-sig'} address
+                </span>
+              </div>
+            ) : (
+              <ErrorText>{addressCheck.error ?? 'Invalid Scruple address'}</ErrorText>
+            )
+          ) : null}
+
+          <Field
+            label={`Exact Amount (${unit === 'xsl' ? '℈ XSL' : 'grains'})`}
             htmlFor="mill-send-preview"
-            hint="1 ℈ = 100,000,000 grains (exact BigInt math, zero float drift)"
+            hint="1 ℈ = 100,000,000 grains · dust floor 5,000 grains"
           >
             <Input
               id="mill-send-preview"
@@ -287,16 +692,127 @@ export function WalletTab({ status, onToggleUnit }: WalletTabProps) {
           ) : null}
 
           <p className="text-[11px]" style={{ color: 'var(--text-subtle)' }}>
-            Transaction signing and broadcasting activate once SQIsign WASM (Phase 1) and Scruple
-            JSON-RPC (Phase 2) are wired.
+            Offline SQIsign transaction signing is ready in <code className="font-mono">scruple-wasm</code>.
+            Live UTXO selection and broadcast wire up with Scruple JSON-RPC in Phase 2.
           </p>
 
-          <div className="flex justify-end">
-            <Button variant="secondary" size="sm" onClick={() => setSendOpen(false)}>
+          <div className="flex justify-end gap-2">
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => {
+                void openScannerTab();
+              }}
+            >
+              <ScanLine className="h-3.5 w-3.5" />
+              <span>Scan QR</span>
+            </Button>
+            <Button variant="primary" size="sm" onClick={() => setSendOpen(false)}>
               Done
             </Button>
           </div>
         </div>
+      </Modal>
+
+      {/* Add / Import Wallet Modal */}
+      <Modal
+        open={addWalletOpen}
+        title={addedWords ? 'Back Up New Wallet' : 'Add Scruple Wallet'}
+        onClose={closeAddWalletModal}
+      >
+        {addedWords ? (
+          <div className="space-y-3">
+            <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>
+              Write down this 24-word BIP-39 phrase offline. It derives all SQIsign keys for your
+              new wallet.
+            </p>
+            <RecoveryWords
+              words={addedWords}
+              defaultRevealed
+              onCopied={() => pushToast('Recovery words copied', 'warning')}
+            />
+            <Button fullWidth variant="primary" size="md" onClick={closeAddWalletModal}>
+              Done
+            </Button>
+          </div>
+        ) : (
+          <form className="space-y-3" onSubmit={(e) => void handleAddWalletSubmit(e)}>
+            <div
+              className="grid grid-cols-2 gap-1 rounded-xl border p-1"
+              style={{
+                backgroundColor: 'var(--surface-soft)',
+                borderColor: 'var(--border-default)',
+              }}
+            >
+              {(['create', 'import'] as const).map((tab) => {
+                const active = addMode === tab;
+                return (
+                  <button
+                    key={tab}
+                    type="button"
+                    onClick={() => {
+                      setAddMode(tab);
+                      setAddError(null);
+                    }}
+                    className="h-7 rounded-lg text-xs font-semibold transition-colors cursor-pointer"
+                    style={{
+                      backgroundColor: active ? 'var(--surface-card)' : 'transparent',
+                      color: active ? 'var(--text-strong)' : 'var(--text-subtle)',
+                    }}
+                  >
+                    {tab === 'create' ? 'Generate New' : 'Import 24 Words'}
+                  </button>
+                );
+              })}
+            </div>
+
+            <Field label="Wallet Label" htmlFor="mill-add-wallet-name">
+              <Input
+                id="mill-add-wallet-name"
+                value={addName}
+                onChange={(e) => setAddName(e.target.value)}
+                placeholder={`Wallet ${wallets.length + 1}`}
+                maxLength={40}
+                disabled={addBusy}
+              />
+            </Field>
+
+            {addMode === 'import' ? (
+              <Field
+                label="24-Word BIP-39 Recovery Phrase"
+                htmlFor="mill-add-wallet-phrase"
+                hint="Separate words with spaces."
+              >
+                <Textarea
+                  id="mill-add-wallet-phrase"
+                  rows={3}
+                  value={addPhrase}
+                  onChange={(e) => setAddPhrase(e.target.value)}
+                  placeholder="abandon ability able..."
+                  disabled={addBusy}
+                  className="font-mono"
+                />
+              </Field>
+            ) : null}
+
+            {addError ? <ErrorText>{addError}</ErrorText> : null}
+
+            {addBusy ? (
+              <div className="flex justify-center">
+                <LoadingPill label="Deriving SQIsign L1 address…" />
+              </div>
+            ) : null}
+
+            <div className="flex justify-end gap-2 pt-1">
+              <Button variant="secondary" size="sm" onClick={closeAddWalletModal} disabled={addBusy}>
+                Cancel
+              </Button>
+              <Button type="submit" variant="primary" size="sm" loading={addBusy}>
+                <span>{addMode === 'create' ? 'Create Wallet' : 'Import Wallet'}</span>
+              </Button>
+            </div>
+          </form>
+        )}
       </Modal>
     </div>
   );

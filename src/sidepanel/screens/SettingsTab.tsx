@@ -232,7 +232,7 @@ export function SettingsTab({
             borderColor: 'var(--border-default)',
           }}
         >
-          {(['mainnet', 'testnet', 'regtest'] as ScrupleNetwork[]).map((net) => {
+          {(['mainnet', 'testnet', 'devnet'] as ScrupleNetwork[]).map((net) => {
             const active = metadata.network === net;
             return (
               <button

@@ -230,6 +230,7 @@ function MillSidePanelShell() {
               <WalletTab
                 status={status}
                 onToggleUnit={(unit) => void handleUpdateSettings({ unit })}
+                onStatusChange={setStatus}
               />
             ) : __MILL_MINING__ && activeTab === 'mine' ? (
               <MineTabView status={status} onStatusChange={setStatus} />

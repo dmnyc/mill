@@ -25,6 +25,7 @@ Mill compiles into two distinct, compile-time tree-shaken flavors controlled by 
 
 - Node.js `>= 22`
 - pnpm `>= 10`
+- *(Optional, only to rebuild `crates/scruple-wasm`)* Rust toolchain with `wasm32-unknown-unknown` target & `wasm-pack`
 
 ### Commands
 
@@ -35,8 +36,14 @@ pnpm install
 # Run TypeScript strict type-checking
 pnpm typecheck
 
-# Run prebuild hygiene checks and Vitest unit tests
+# Run prebuild hygiene checks and Vitest unit tests (including scruple-wasm tests)
 pnpm test
+
+# Run Rust tests & golden vectors for crates/scruple-wasm
+pnpm wasm:test
+
+# Rebuild src/wasm/scruple-wasm from crates/scruple-wasm (wasm32-unknown-unknown)
+pnpm wasm:build
 
 # Build store flavor (default — wallet-only, CWS/AMO policy-compliant, verified)
 pnpm build                 # Chrome MV3 -> dist/
@@ -61,22 +68,27 @@ pnpm icons:generate
 
 ```text
 mill/
+├── crates/
+│   └── scruple-wasm/           # Rust -> WASM SQIsign L1, BIP-39, scruple-hd-v1, Bech32m & UTXO tx signer
 ├── manifest.shared.ts          # Flavor-aware MV3 manifest builders, permissions, and CSP
 ├── manifest.config.ts          # Chrome MV3 manifest entry (@crxjs/vite-plugin)
 ├── public/icons/               # Finalized Mill SVG brand marks & PNG extension icons
 ├── scripts/
 │   ├── build-firefox.ts        # Firefox 128+ MV3 bundler -> dist-firefox/
+│   ├── build-wasm.mjs          # wasm-pack builder -> src/wasm/scruple-wasm/
 │   ├── check-prebuild.mjs      # Prebuild hygiene, CSP, token, and UI boundary guard
 │   ├── check-store-bundle.mjs  # Post-build store-flavor verifier (0 mining code/copy)
 │   └── generate-icons.mjs      # Crisp raster icon generator
 ├── src/
 │   ├── background/             # Chrome SW / Firefox background host, alarms, badge
+│   ├── crypto/                 # Lazy browser/Node scruple-wasm TypeScript bridge
 │   ├── engine/                 # Typed protocol, MillEngine, and store|full miner feature
 │   ├── keystore/               # mill-keystore-v1 PBKDF2-600k + AES-GCM vault & migrations
 │   ├── lib/                    # Cross-browser WebExtension helper & BigInt XSL/grain math
 │   ├── offscreen/              # Chrome MV3 offscreen document hosting mill-engine
-│   ├── scanner/                # Standalone camera QR scanner tab scaffold
-│   └── sidepanel/              # React 19 UI, earth-tone theme, primitives, and screens
+│   ├── scanner/                # Standalone camera QR scanner tab with sidepanel handoff
+│   ├── sidepanel/              # React 19 UI, earth-tone theme, primitives, and screens
+│   └── wasm/scruple-wasm/      # Prebuilt release WebAssembly package (1.16 MiB)
 ├── PLAN.md                     # Clean-room architecture & Phases 0–4 roadmap
 └── package.json
 ```

@@ -1,4 +1,4 @@
-import { ArrowRight, KeyRound, ShieldCheck } from 'lucide-react';
+import { ArrowLeft, ArrowRight, CheckCircle2, KeyRound, ShieldCheck } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import type { EngineStatusSnapshot } from '../../engine/protocol';
 import { RecoveryWords } from '../components/RecoveryWords';
@@ -18,6 +18,18 @@ export interface OnboardingScreenProps {
   onComplete: (status: EngineStatusSnapshot) => void;
 }
 
+function pickVerificationIndices(wordCount: number): number[] {
+  const pool = Array.from({ length: wordCount }, (_, i) => i);
+  const picked: number[] = [];
+  for (let n = 0; n < 3 && pool.length > 0; n += 1) {
+    const rand = new Uint32Array(1);
+    crypto.getRandomValues(rand);
+    const pos = (rand[0] ?? 0) % pool.length;
+    picked.push(pool.splice(pos, 1)[0]!);
+  }
+  return picked.sort((a, b) => a - b);
+}
+
 export function OnboardingScreen({ onComplete }: OnboardingScreenProps) {
   const { pushToast } = useToast();
   const [mode, setMode] = useState<'create' | 'import'>('create');
@@ -31,8 +43,17 @@ export function OnboardingScreen({ onComplete }: OnboardingScreenProps) {
   const [createdState, setCreatedState] = useState<{
     status: EngineStatusSnapshot;
     words: string[];
+    verifyIndices: number[];
   } | null>(null);
+  const [backupStep, setBackupStep] = useState<'display' | 'verify'>('display');
   const [acknowledged, setAcknowledged] = useState(false);
+  const [verifyInputs, setVerifyInputs] = useState<Record<number, string>>({});
+  const [verifyError, setVerifyError] = useState<string | null>(null);
+
+  const importWordCount = importPhrase
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean).length;
 
   async function handleSubmit(event: FormEvent) {
     event.preventDefault();
@@ -55,7 +76,7 @@ export function OnboardingScreen({ onComplete }: OnboardingScreenProps) {
         .map((w) => w.toLowerCase())
         .filter(Boolean);
       if (parsed.length !== 24) {
-        setError(`Enter exactly 24 recovery words (currently ${parsed.length}).`);
+        setError(`Enter exactly 24 BIP-39 recovery words (currently ${parsed.length}).`);
         return;
       }
       recoveryWords = parsed;
@@ -63,6 +84,14 @@ export function OnboardingScreen({ onComplete }: OnboardingScreenProps) {
 
     setBusy(true);
     try {
+      if (recoveryWords) {
+        const check = await walletClient.validateMnemonic(recoveryWords);
+        if (!check.valid) {
+          setError(check.error ?? 'Invalid 24-word BIP-39 recovery phrase.');
+          return;
+        }
+      }
+
       const result = await walletClient.createVault({
         password,
         walletName: walletName.trim() || 'Primary Harvest',
@@ -70,10 +99,18 @@ export function OnboardingScreen({ onComplete }: OnboardingScreenProps) {
       });
 
       if (mode === 'import') {
-        pushToast('Vault imported and encrypted', 'success');
+        pushToast('SQIsign wallet imported and encrypted', 'success');
         onComplete(result.status);
       } else {
-        setCreatedState({ status: result.status, words: result.recoveryWords });
+        setCreatedState({
+          status: result.status,
+          words: result.recoveryWords,
+          verifyIndices: pickVerificationIndices(result.recoveryWords.length),
+        });
+        setBackupStep('display');
+        setAcknowledged(false);
+        setVerifyInputs({});
+        setVerifyError(null);
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to create vault');
@@ -82,15 +119,95 @@ export function OnboardingScreen({ onComplete }: OnboardingScreenProps) {
     }
   }
 
+  function handleVerifySubmit(event: FormEvent) {
+    event.preventDefault();
+    if (!createdState) return;
+    setVerifyError(null);
+
+    for (const idx of createdState.verifyIndices) {
+      const expected = createdState.words[idx]?.toLowerCase() ?? '';
+      const entered = (verifyInputs[idx] ?? '').trim().toLowerCase();
+      if (entered !== expected) {
+        setVerifyError(`Word #${idx + 1} does not match your recovery phrase.`);
+        return;
+      }
+    }
+
+    pushToast('Recovery phrase verified — welcome to Mill', 'success');
+    onComplete(createdState.status);
+  }
+
   if (createdState) {
+    if (backupStep === 'verify') {
+      const allFilled = createdState.verifyIndices.every(
+        (idx) => (verifyInputs[idx] ?? '').trim().length > 0,
+      );
+
+      return (
+        <WelcomeShell
+          subtitle="Confirm 3 words from your recovery phrase to verify your offline backup."
+          footer="scruple-hd-v1 · SQIsign Level 1 · Local Only"
+        >
+          <form className="space-y-3" onSubmit={handleVerifySubmit}>
+            <div className="space-y-2.5">
+              {createdState.verifyIndices.map((idx) => (
+                <Field
+                  key={idx}
+                  label={`Word #${idx + 1}`}
+                  htmlFor={`mill-verify-word-${idx}`}
+                >
+                  <Input
+                    id={`mill-verify-word-${idx}`}
+                    value={verifyInputs[idx] ?? ''}
+                    onChange={(e) => {
+                      setVerifyInputs((prev) => ({ ...prev, [idx]: e.target.value }));
+                      setVerifyError(null);
+                    }}
+                    placeholder={`Enter word #${idx + 1}`}
+                    autoComplete="off"
+                    spellCheck={false}
+                    className="font-mono"
+                  />
+                </Field>
+              ))}
+            </div>
+
+            {verifyError ? <ErrorText>{verifyError}</ErrorText> : null}
+
+            <div className="grid grid-cols-2 gap-2 pt-1">
+              <Button
+                type="button"
+                variant="secondary"
+                size="md"
+                onClick={() => {
+                  setBackupStep('display');
+                  setVerifyError(null);
+                }}
+              >
+                <ArrowLeft className="h-3.5 w-3.5" />
+                <span>View Words</span>
+              </Button>
+              <Button type="submit" variant="primary" size="md" disabled={!allFilled}>
+                <CheckCircle2 className="h-3.5 w-3.5" />
+                <span>Verify &amp; Open</span>
+              </Button>
+            </div>
+          </form>
+        </WelcomeShell>
+      );
+    }
+
     return (
       <WelcomeShell
-        subtitle="Your encrypted mill-keystore-v1 vault is ready. Record your 24 words offline."
-        footer="PBKDF2-SHA256 (600,000 rounds) · AES-GCM-256 · Local Only"
+        subtitle="Your encrypted mill-keystore-v1 vault and post-quantum SQIsign key are ready. Record your 24 BIP-39 words offline."
+        footer="PBKDF2-SHA256 (600,000 rounds) · AES-GCM-256 · SQIsign L1"
       >
-        <div className="flex items-center gap-2 text-xs font-medium" style={{ color: 'var(--success-text)' }}>
+        <div
+          className="flex items-center gap-2 text-xs font-medium"
+          style={{ color: 'var(--success-text)' }}
+        >
           <ShieldCheck className="h-4 w-4 shrink-0" />
-          <span>Vault encrypted locally in extension storage</span>
+          <span>Vault encrypted locally · Bech32m address derived</span>
         </div>
 
         <RecoveryWords
@@ -114,7 +231,8 @@ export function OnboardingScreen({ onComplete }: OnboardingScreenProps) {
             className="mt-0.5 accent-[var(--accent)]"
           />
           <span>
-            I have saved my 24-word recovery phrase. Mill never transmits secrets off this device.
+            I have saved my 24-word BIP-39 recovery phrase. Mill never transmits secrets off this
+            device.
           </span>
         </label>
 
@@ -122,12 +240,9 @@ export function OnboardingScreen({ onComplete }: OnboardingScreenProps) {
           fullWidth
           size="lg"
           disabled={!acknowledged}
-          onClick={() => {
-            pushToast('Welcome to Mill', 'success');
-            onComplete(createdState.status);
-          }}
+          onClick={() => setBackupStep('verify')}
         >
-          <span>Open Mill Wallet</span>
+          <span>Verify 3 Words</span>
           <ArrowRight className="h-4 w-4" />
         </Button>
       </WelcomeShell>
@@ -138,10 +253,10 @@ export function OnboardingScreen({ onComplete }: OnboardingScreenProps) {
     <WelcomeShell
       subtitle={
         __MILL_MINING__
-          ? 'Independent Scruple (XSL / ℈) browser wallet & CPU miner.'
-          : 'Independent Scruple (XSL / ℈) browser wallet.'
+          ? 'Independent post-quantum Scruple (XSL / ℈) browser wallet & CPU miner.'
+          : 'Independent post-quantum Scruple (XSL / ℈) browser wallet.'
       }
-      footer="mill-keystore-v1 · PBKDF2-600k + AES-GCM-256"
+      footer="mill-keystore-v1 · PBKDF2-600k + AES-GCM-256 · SQIsign L1"
     >
       <div
         className="grid grid-cols-2 gap-1 rounded-xl border p-1"
@@ -186,16 +301,16 @@ export function OnboardingScreen({ onComplete }: OnboardingScreenProps) {
 
         {mode === 'import' ? (
           <Field
-            label="24-Word Recovery Phrase"
+            label="24-Word BIP-39 Recovery Phrase"
             htmlFor="mill-import-phrase"
-            hint="Separate words with spaces."
+            hint={`Separate words with spaces (${importWordCount} / 24 words).`}
           >
             <Textarea
               id="mill-import-phrase"
               rows={3}
               value={importPhrase}
               onChange={(e) => setImportPhrase(e.target.value)}
-              placeholder="amber barley cedar..."
+              placeholder="abandon ability able about above absent..."
               disabled={busy}
               className="font-mono"
             />
@@ -234,7 +349,7 @@ export function OnboardingScreen({ onComplete }: OnboardingScreenProps) {
 
         {busy ? (
           <div className="flex justify-center py-1">
-            <LoadingPill label="Deriving PBKDF2-600k key…" />
+            <LoadingPill label="Deriving SQIsign key & PBKDF2-600k vault…" />
           </div>
         ) : null}
 

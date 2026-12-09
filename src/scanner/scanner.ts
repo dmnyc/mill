@@ -1,4 +1,7 @@
 import '../sidepanel/theme.css';
+import { storageSessionSet } from '../lib/ext';
+
+export const STORAGE_KEY_SCANNED_QR = 'mill:scanned_qr';
 
 interface BarcodeDetectorLike {
   detect(source: HTMLVideoElement): Promise<Array<{ rawValue: string }>>;
@@ -10,7 +13,7 @@ declare global {
   }
 }
 
-const SCRUPLE_PAYLOAD_RE = /^(xsl1[0-9a-z]+|txsl1[0-9a-z]+|rxsl1[0-9a-z]+|xsl2:.+|scruple:.+)$/i;
+const SCRUPLE_PAYLOAD_RE = /^(xsl1[0-9a-z]+|txsl1[0-9a-z]+|dxsl1[0-9a-z]+|xsl[12]:[0-9a-f]{64}|scruple:.+)$/i;
 
 const videoEl = document.getElementById('scanner-video') as HTMLVideoElement | null;
 const placeholderEl = document.getElementById('scanner-placeholder') as HTMLElement | null;
@@ -83,7 +86,16 @@ async function startCamera(): Promise<void> {
           if (first) {
             const validScruple = SCRUPLE_PAYLOAD_RE.test(first);
             setStatus(validScruple ? 'Scruple QR' : 'QR Detected');
-            setOutput(first);
+            if (validScruple) {
+              await storageSessionSet(STORAGE_KEY_SCANNED_QR, {
+                payload: first,
+                detectedAt: Date.now(),
+              });
+              setOutput(`${first} — handed off to Mill side panel`);
+            } else {
+              setOutput(first);
+            }
+            stopCamera();
             return;
           }
         } catch {
@@ -97,7 +109,7 @@ async function startCamera(): Promise<void> {
         void tick();
       });
     } else {
-      setOutput('Camera active. Native BarcodeDetector unavailable; WASM QR fallback lands in Phase 1.');
+      setOutput('Camera active. Native BarcodeDetector is unavailable in this browser.');
     }
   } catch (err) {
     setStatus('Denied');

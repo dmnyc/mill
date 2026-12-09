@@ -1,5 +1,6 @@
 import {
   MILL_UI_PORT,
+  type BuildAndSignTxPayload,
   type EngineEvent,
   type EngineRequest,
   type EngineResponseMap,
@@ -7,6 +8,7 @@ import {
   type MinerMode,
   type PortEnvelope,
   type PortRequestEnvelope,
+  type ScrupleNetwork,
   type SettingsPatch,
 } from '../engine/protocol';
 import { getRuntime, hasExtensionRuntime } from '../lib/ext';
@@ -105,7 +107,7 @@ class ExtensionWalletClient {
       const timer = setTimeout(() => {
         this.pending.delete(id);
         reject(new Error(`Request timed out: ${request.type}`));
-      }, 30_000);
+      }, 60_000);
 
       this.pending.set(id, {
         resolve: resolve as (data: unknown) => void,
@@ -150,8 +152,34 @@ class ExtensionWalletClient {
     return this.request({ type: 'WALLET_SELECT', payload: { walletId } });
   }
 
+  addWallet(payload: { walletName?: string; recoveryWords?: string[] }) {
+    return this.request({ type: 'WALLET_ADD', payload });
+  }
+
+  deriveNextAddress(payload?: { walletId?: string; kind?: 'receive' | 'change' }) {
+    return this.request({ type: 'WALLET_NEXT_ADDRESS', payload });
+  }
+
   exportRecoveryWords(walletId?: string) {
     return this.request({ type: 'WALLET_EXPORT_WORDS', payload: { walletId } });
+  }
+
+  validateAddress(address: string, expectedNetwork?: ScrupleNetwork) {
+    return this.request({
+      type: 'ADDRESS_VALIDATE',
+      payload: { address, expectedNetwork },
+    });
+  }
+
+  validateMnemonic(words: string[]) {
+    return this.request({
+      type: 'MNEMONIC_VALIDATE',
+      payload: { words },
+    });
+  }
+
+  buildAndSignTx(payload: BuildAndSignTxPayload) {
+    return this.request({ type: 'TX_BUILD_AND_SIGN', payload });
   }
 
   updateSettings(patch: SettingsPatch) {
@@ -183,7 +211,7 @@ class ExtensionWalletClient {
 
 /**
  * Lightweight standalone browser-tab preview fallback when running `vite dev`
- * outside Chrome/Firefox extension context. Never imports engine or keystore code.
+ * outside Chrome/Firefox extension context. Never imports engine, keystore, or WASM code.
  */
 const previewFallbackClient = (() => {
   const version = typeof __MILL_VERSION__ !== 'undefined' ? __MILL_VERSION__ : '0.1.0';
@@ -193,8 +221,19 @@ const previewFallbackClient = (() => {
       : 4
     : 1;
 
+  const PREVIEW_WORDS = [
+    'abandon', 'abandon', 'abandon', 'abandon', 'abandon', 'abandon',
+    'abandon', 'abandon', 'abandon', 'abandon', 'abandon', 'abandon',
+    'abandon', 'abandon', 'abandon', 'abandon', 'abandon', 'abandon',
+    'abandon', 'abandon', 'abandon', 'abandon', 'abandon', 'art',
+  ];
+
   let storedPassword: string | null = null;
-  let storedWords: string[] = [];
+  const walletWords = new Map<string, string[]>();
+
+  function previewPrefix(network: ScrupleNetwork): string {
+    return network === 'mainnet' ? 'xsl1p' : network === 'testnet' ? 'txsl1p' : 'dxsl1p';
+  }
 
   let snapshot: EngineStatusSnapshot = {
     flavor: __MILL_MINING__ ? 'full' : 'store',
@@ -223,6 +262,12 @@ const previewFallbackClient = (() => {
           label: 'Local Testnet Node',
           url: 'http://127.0.0.1:28332',
           network: 'testnet',
+        },
+        {
+          id: 'local-devnet',
+          label: 'Local Devnet Node',
+          url: 'http://127.0.0.1:38332',
+          network: 'devnet',
         },
       ],
       activeNodeId: 'local-mainnet',
@@ -297,36 +342,46 @@ const previewFallbackClient = (() => {
         return structuredClone(snapshot) as EngineResponseMap[R['type']];
       case 'VAULT_CREATE': {
         storedPassword = req.payload.password;
-        storedWords =
+        const words =
           req.payload.recoveryWords?.length === 24
             ? req.payload.recoveryWords
-            : [
-                'amber', 'barley', 'cedar', 'chaff', 'clay', 'copper',
-                'earth', 'ember', 'field', 'flint', 'grain', 'granite',
-                'harvest', 'hearth', 'kernel', 'kiln', 'loam', 'mill',
-                'ochre', 'parchment', 'rye', 'scruple', 'stalk', 'umber',
-              ];
+            : [...PREVIEW_WORDS];
+        const addr = `${previewPrefix(snapshot.metadata.network)}preview0millscruplehdv1sqisign000000000000000000000`;
+        const now = Date.now();
         const wallet = {
-          id: 'xsl-w-preview',
+          id: 'xsl-w-preview-1',
           name: req.payload.walletName?.trim() || 'Primary Harvest',
-          createdAt: Date.now(),
+          createdAt: now,
           network: snapshot.metadata.network,
           derivationScheme: 'scruple-hd-v1' as const,
-          primaryAddress: 'xsl1qpreviewphase0millscruplewalletscaffold0000000',
+          primaryAddress: addr,
+          addresses: [
+            {
+              index: 0,
+              kind: 'receive' as const,
+              addressHashHex: '00'.repeat(32),
+              pubkeyHex: '00'.repeat(83),
+              address: addr,
+              createdAt: now,
+            },
+          ],
+          nextReceiveIndex: 2,
+          nextChangeIndex: 1,
           balanceGrains: '0',
         };
+        walletWords.set(wallet.id, words);
         snapshot = {
           ...snapshot,
           vaultState: 'unlocked',
           activeWallet: wallet,
           wallets: [wallet],
           metadata: { ...snapshot.metadata, wallets: [wallet], activeWalletId: wallet.id },
-          unlockedAt: Date.now(),
-          lastActivityAt: Date.now(),
+          unlockedAt: now,
+          lastActivityAt: now,
         };
         return {
           status: structuredClone(snapshot),
-          recoveryWords: [...storedWords],
+          recoveryWords: [...words],
         } as EngineResponseMap[R['type']];
       }
       case 'VAULT_UNLOCK': {
@@ -361,11 +416,113 @@ const previewFallbackClient = (() => {
         };
         return structuredClone(snapshot) as EngineResponseMap[R['type']];
       }
-      case 'WALLET_EXPORT_WORDS':
+      case 'WALLET_ADD': {
+        const words =
+          req.payload.recoveryWords?.length === 24
+            ? req.payload.recoveryWords
+            : [...PREVIEW_WORDS];
+        const idx = snapshot.wallets.length + 1;
+        const addr = `${previewPrefix(snapshot.metadata.network)}preview${idx}millscruplehdv1sqisign00000000000000000000`;
+        const now = Date.now();
+        const wallet = {
+          id: `xsl-w-preview-${idx}`,
+          name: req.payload.walletName?.trim() || `Wallet ${idx}`,
+          createdAt: now,
+          network: snapshot.metadata.network,
+          derivationScheme: 'scruple-hd-v1' as const,
+          primaryAddress: addr,
+          addresses: [
+            {
+              index: 0,
+              kind: 'receive' as const,
+              addressHashHex: '00'.repeat(32),
+              pubkeyHex: '00'.repeat(83),
+              address: addr,
+              createdAt: now,
+            },
+          ],
+          nextReceiveIndex: 2,
+          nextChangeIndex: 1,
+          balanceGrains: '0',
+        };
+        walletWords.set(wallet.id, words);
+        const wallets = [...snapshot.wallets, wallet];
+        snapshot = {
+          ...snapshot,
+          activeWallet: wallet,
+          wallets,
+          metadata: { ...snapshot.metadata, wallets, activeWalletId: wallet.id },
+        };
         return {
-          walletId: snapshot.activeWallet?.id ?? 'xsl-w-preview',
-          words: [...storedWords],
+          status: structuredClone(snapshot),
+          wallet: structuredClone(wallet),
+          recoveryWords: [...words],
         } as EngineResponseMap[R['type']];
+      }
+      case 'WALLET_NEXT_ADDRESS': {
+        const target =
+          snapshot.wallets.find((w) => w.id === (req.payload?.walletId ?? snapshot.activeWallet?.id)) ??
+          snapshot.activeWallet;
+        if (!target) throw new Error('No active wallet');
+        const kind = req.payload?.kind ?? 'receive';
+        const index = kind === 'change' ? target.nextChangeIndex : target.nextReceiveIndex;
+        const derived = {
+          index,
+          kind,
+          addressHashHex: '00'.repeat(32),
+          pubkeyHex: '00'.repeat(83),
+          address: `${previewPrefix(snapshot.metadata.network)}previewidx${index}millscruplehdv1sqisign000000000000000`,
+          createdAt: Date.now(),
+        };
+        target.addresses = [...target.addresses, derived];
+        if (kind === 'change') {
+          target.nextChangeIndex = index + 2;
+        } else {
+          target.nextReceiveIndex = index + 2;
+        }
+        snapshot = {
+          ...snapshot,
+          wallets: [...snapshot.wallets],
+          metadata: { ...snapshot.metadata, wallets: [...snapshot.wallets] },
+        };
+        return {
+          status: structuredClone(snapshot),
+          address: structuredClone(derived),
+        } as EngineResponseMap[R['type']];
+      }
+      case 'WALLET_EXPORT_WORDS': {
+        const walletId = req.payload?.walletId ?? snapshot.activeWallet?.id ?? 'xsl-w-preview-1';
+        return {
+          walletId,
+          words: [...(walletWords.get(walletId) ?? PREVIEW_WORDS)],
+        } as EngineResponseMap[R['type']];
+      }
+      case 'ADDRESS_VALIDATE': {
+        const raw = req.payload.address.trim().toLowerCase();
+        const valid = /^(xsl1|txsl1|dxsl1)[qpzry9x8gf2tvdw0s3jn54khce6mua7l]{50,}$/.test(raw);
+        return {
+          valid,
+          canonical: valid ? raw : undefined,
+          network: raw.startsWith('txsl1')
+            ? 'testnet'
+            : raw.startsWith('dxsl1')
+              ? 'devnet'
+              : 'mainnet',
+          version: 1,
+          kind: 'single_sig',
+          error: valid ? undefined : 'Invalid Bech32m Scruple address (preview mode)',
+        } as EngineResponseMap[R['type']];
+      }
+      case 'MNEMONIC_VALIDATE': {
+        const valid = req.payload.words.length === 24;
+        return {
+          valid,
+          wordCount: req.payload.words.length,
+          error: valid ? undefined : 'Recovery phrase must contain 24 words',
+        } as EngineResponseMap[R['type']];
+      }
+      case 'TX_BUILD_AND_SIGN':
+        throw new Error('Transaction signing requires the Mill extension WASM engine');
       case 'SETTINGS_UPDATE': {
         const metadata = { ...snapshot.metadata, ...req.payload };
         const profile =
@@ -396,7 +553,7 @@ const previewFallbackClient = (() => {
         return structuredClone(snapshot.node) as EngineResponseMap[R['type']];
       case 'VAULT_RESET':
         storedPassword = null;
-        storedWords = [];
+        walletWords.clear();
         snapshot = {
           ...snapshot,
           vaultState: 'uninitialized',

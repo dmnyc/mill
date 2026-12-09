@@ -122,7 +122,7 @@ for (const file of uiFiles) {
   }
 }
 
-// 6. Enforce strict UI/engine boundary: sidepanel must not import engine-core or keystore directly.
+// 6. Enforce strict UI/engine boundary: sidepanel must not import engine-core, keystore, or crypto/WASM directly.
 const sidepanelFiles = walkFiles(path.join(srcDir, 'sidepanel'), (f) => /\.(ts|tsx)$/.test(f));
 for (const file of sidepanelFiles) {
   const rel = path.relative(rootDir, file);
@@ -132,6 +132,9 @@ for (const file of sidepanelFiles) {
   }
   if (/from\s+['"][^'"]*keystore\//.test(content)) {
     fail(`Sidepanel UI must not import keystore internals directly (${rel})`);
+  }
+  if (/from\s+['"][^'"]*(crypto|wasm)\//.test(content)) {
+    fail(`Sidepanel UI must not import crypto/WASM internals directly (${rel})`);
   }
 }
 

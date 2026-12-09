@@ -18,6 +18,8 @@
     "typecheck": "tsc --noEmit",
     "test": "node scripts/check-prebuild.mjs && vitest run",
     "test:watch": "vitest",
+    "wasm:build": "node scripts/build-wasm.mjs",
+    "wasm:test": "cargo test --release --manifest-path crates/scruple-wasm/Cargo.toml",
     "icons:generate": "node scripts/generate-icons.mjs"
   },
   "dependencies": {

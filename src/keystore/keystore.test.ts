@@ -37,7 +37,20 @@ function makeSamplePayload(): VaultPayloadV1 {
         network: 'mainnet',
         derivationScheme: 'scruple-hd-v1',
         recoveryWords: Array.from({ length: 24 }, (_, i) => `word${i + 1}`),
-        primaryAddress: 'xsl1qtest0000000000000000000000000000000000',
+        masterSeedHex: 'aa'.repeat(64),
+        nextReceiveIndex: 2,
+        nextChangeIndex: 1,
+        addresses: [
+          {
+            index: 0,
+            kind: 'receive',
+            addressHashHex: 'bb'.repeat(32),
+            pubkeyHex: 'cc'.repeat(83),
+            address: 'xsl1ptest0000000000000000000000000000000000',
+            createdAt: 1_700_000_000_000,
+          },
+        ],
+        primaryAddress: 'xsl1ptest0000000000000000000000000000000000',
         balanceGrains: '125000000',
       },
     ],
@@ -136,6 +149,7 @@ describe('mill-keystore-v1 schema migrations and storage separation', () => {
         {
           id: 'legacy-1',
           name: 'Legacy Wallet',
+          network: 'regtest',
           recoveryWords: ['grain', 'mill'],
           primaryAddress: 'xsl1qlegacy',
         },
@@ -143,6 +157,9 @@ describe('mill-keystore-v1 schema migrations and storage separation', () => {
     });
     expect(migratedPayload.schemaVersion).toBe(1);
     expect(migratedPayload.wallets[0]?.derivationScheme).toBe('scruple-hd-v1');
+    expect(migratedPayload.wallets[0]?.network).toBe('devnet');
+    expect(migratedPayload.wallets[0]?.nextReceiveIndex).toBe(2);
+    expect(migratedPayload.wallets[0]?.nextChangeIndex).toBe(1);
     expect(migratedPayload.wallets[0]?.balanceGrains).toBe('0');
 
     expect(() => migrateEncryptedVault({ format: KEYSTORE_FORMAT, version: 99 })).toThrow(
@@ -157,10 +174,12 @@ describe('mill-keystore-v1 schema migrations and storage separation', () => {
     const meta = migratePublicMetadata({
       theme: 'light',
       unit: 'grains',
+      network: 'regtest',
       autoLockMinutes: 99999, // invalid -> fallback to default 15
     });
     expect(meta.theme).toBe('light');
     expect(meta.unit).toBe('grains');
+    expect(meta.network).toBe('devnet');
     expect(meta.autoLockMinutes).toBe(15);
     expect(meta.nodeProfiles.length).toBeGreaterThan(0);
     expect(meta.poolProfiles.length).toBeGreaterThan(0);
@@ -181,10 +200,12 @@ describe('mill-keystore-v1 schema migrations and storage separation', () => {
     expect(localDump[STORAGE_KEY_SESSION]).toBeUndefined();
     expect(sessionDump[STORAGE_KEY_SESSION]).toBeDefined();
 
-    // Recovery words must never leak into public metadata.
+    // Recovery words and master seed must never leak into public metadata.
     const serializedMeta = JSON.stringify(localDump[STORAGE_KEY_METADATA]);
     expect(serializedMeta).not.toContain('word1');
     expect(serializedMeta).not.toContain('recoveryWords');
+    expect(serializedMeta).not.toContain('masterSeedHex');
+    expect(serializedMeta).not.toContain('aa'.repeat(64));
 
     await store.clearSession();
     expect(await store.loadSession()).toBeNull();

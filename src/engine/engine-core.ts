@@ -1,9 +1,20 @@
 import { createMinerFeature } from '@mill/miner-feature';
+import {
+  buildAndSignScrupleTx,
+  deriveScrupleAddress,
+  formatScrupleBech32m,
+  generateBip39Words,
+  isValidBip39Mnemonic,
+  mnemonicToMasterSeedHex,
+  validateScrupleAddress,
+} from '../crypto/scruple-wasm';
 import { KeystoreCryptoError, PBKDF2_ITERATIONS, randomBytes } from '../keystore/crypto';
 import {
   KEYSTORE_SCHEMA_VERSION,
   toWalletSummary,
+  type DerivedAddressRecord,
   type PublicMetadata,
+  type ScrupleNetwork,
   type VaultPayloadV1,
   type WalletSecretRecord,
 } from '../keystore/migrations';
@@ -11,60 +22,16 @@ import { KeystoreStore } from '../keystore/store';
 import { getExtensionTarget, type StorageAreaLike } from '../lib/ext';
 import type { MinerFeatureController } from './miner-feature.full';
 import type {
+  AddressValidationResult,
   EngineEvent,
   EngineRequest,
   EngineResponseMap,
   EngineStatusSnapshot,
   NodeStatusSnapshot,
   SettingsPatch,
+  SignedTxResult,
   VaultState,
 } from './protocol';
-
-/**
- * Clean-room placeholder recovery word lexicon for Phase 0 vault scaffold.
- * Phase 1 replaces this with deterministic `scruple-hd-v1` + `scruple-wasm` SQIsign derivation.
- */
-const PHASE0_WORDLIST = [
-  'amber', 'anvil', 'barley', 'basalt', 'birch', 'boulder', 'bramble', 'brass',
-  'brook', 'cairn', 'cedar', 'chaff', 'chalk', 'cinder', 'clay', 'clover',
-  'cobble', 'copper', 'crest', 'crumb', 'dusk', 'earth', 'elder', 'ember',
-  'fallow', 'fennel', 'fern', 'field', 'flint', 'flour', 'forge', 'furrow',
-  'garnet', 'glade', 'grain', 'granite', 'gravel', 'grist', 'grove', 'harvest',
-  'hazel', 'hearth', 'heather', 'hill', 'hollow', 'husk', 'iron', 'jasper',
-  'juniper', 'kernel', 'kiln', 'larch', 'ledge', 'lichen', 'limestone', 'loam',
-  'lumber', 'malt', 'meadow', 'mill', 'mortar', 'moss', 'mulch', 'oak',
-  'ochre', 'olive', 'orchard', 'ore', 'parchment', 'pasture', 'pebble', 'peat',
-  'pine', 'plough', 'pollen', 'quarry', 'quartz', 'reed', 'ridge', 'river',
-  'root', 'rye', 'sage', 'sand', 'scruple', 'seed', 'shale', 'sheaf',
-  'silt', 'slate', 'soil', 'sorrel', 'spelt', 'spruce', 'stalk', 'stone',
-  'straw', 'stubble', 'sump', 'tallow', 'thatch', 'thistle', 'thresh', 'timber',
-  'tinder', 'topsoil', 'trail', 'trough', 'umber', 'vale', 'veldt', 'walnut',
-  'water', 'weir', 'wheat', 'wheel', 'willow', 'wind', 'wood', 'yarrow',
-] as const;
-
-const BECH32_CHARSET = 'qpzry9x8gf2tvdw0s3jn54khce6mua7l';
-
-function generatePhase0Words(count = 24): string[] {
-  const bytes = randomBytes(count * 2);
-  const words: string[] = [];
-  for (let i = 0; i < count; i += 1) {
-    const hi = bytes[i * 2] ?? 0;
-    const lo = bytes[i * 2 + 1] ?? 0;
-    const idx = ((hi << 8) | lo) % PHASE0_WORDLIST.length;
-    words.push(PHASE0_WORDLIST[idx]!);
-  }
-  return words;
-}
-
-function generatePhase0PreviewAddress(network: 'mainnet' | 'testnet' | 'regtest'): string {
-  const hrp = network === 'mainnet' ? 'xsl1q' : network === 'testnet' ? 'txsl1q' : 'rxsl1q';
-  const bytes = randomBytes(38);
-  let body = '';
-  for (let i = 0; i < bytes.length; i += 1) {
-    body += BECH32_CHARSET[(bytes[i] ?? 0) % BECH32_CHARSET.length]!;
-  }
-  return `${hrp}${body}`;
-}
 
 function generateWalletId(): string {
   const bytes = randomBytes(8);
@@ -213,6 +180,118 @@ export class MillEngine {
     await this.store.touchSession(ts);
   }
 
+  private async createWalletRecord(
+    name: string,
+    network: ScrupleNetwork,
+    ts: number,
+    suppliedWords?: string[],
+  ): Promise<{ record: WalletSecretRecord; words: string[] }> {
+    let words: string[];
+    if (suppliedWords && suppliedWords.length > 0) {
+      words = suppliedWords.map((w) => w.trim().toLowerCase()).filter(Boolean);
+      if (words.length !== 24) {
+        throw new Error('Recovery phrase must contain exactly 24 BIP-39 words');
+      }
+      const valid = await isValidBip39Mnemonic(words);
+      if (!valid) {
+        throw new Error('Invalid 24-word BIP-39 recovery phrase (check spelling and checksum)');
+      }
+    } else {
+      words = await generateBip39Words();
+    }
+
+    const masterSeedHex = await mnemonicToMasterSeedHex(words);
+    const derived0 = await deriveScrupleAddress(masterSeedHex, 0, network);
+
+    const addrRecord: DerivedAddressRecord = {
+      index: 0,
+      kind: 'receive',
+      addressHashHex: derived0.addrHashHex,
+      pubkeyHex: derived0.pubkeyHex,
+      address: derived0.address,
+      createdAt: ts,
+    };
+
+    const record: WalletSecretRecord = {
+      id: generateWalletId(),
+      name: name.trim() || 'Primary Harvest',
+      createdAt: ts,
+      network,
+      derivationScheme: 'scruple-hd-v1',
+      recoveryWords: words,
+      masterSeedHex,
+      nextReceiveIndex: 2,
+      nextChangeIndex: 1,
+      addresses: [addrRecord],
+      primaryAddress: derived0.address,
+      balanceGrains: '0',
+    };
+
+    return { record, words };
+  }
+
+  private async ensureMasterSeedHex(wallet: WalletSecretRecord): Promise<string> {
+    if (wallet.masterSeedHex && /^[0-9a-f]{128}$/i.test(wallet.masterSeedHex)) {
+      return wallet.masterSeedHex;
+    }
+    const seedHex = await mnemonicToMasterSeedHex(wallet.recoveryWords);
+    wallet.masterSeedHex = seedHex;
+    return seedHex;
+  }
+
+  private async reencodeAddressList(
+    addresses: DerivedAddressRecord[],
+    network: ScrupleNetwork,
+  ): Promise<DerivedAddressRecord[]> {
+    return Promise.all(
+      addresses.map(async (rec) => {
+        if (!rec.addressHashHex || !/^[0-9a-f]{64}$/i.test(rec.addressHashHex)) {
+          return rec;
+        }
+        const address = await formatScrupleBech32m(network, 1, rec.addressHashHex);
+        return { ...rec, address };
+      }),
+    );
+  }
+
+  private async reencodeWalletsForNetwork(network: ScrupleNetwork, ts: number): Promise<void> {
+    if (!this.metadata) return;
+
+    if (this.unlockedPayload && this.sessionKey) {
+      for (const wallet of this.unlockedPayload.wallets) {
+        wallet.network = network;
+        wallet.addresses = await this.reencodeAddressList(wallet.addresses, network);
+        if (wallet.addresses[0]) {
+          wallet.primaryAddress = wallet.addresses[0].address;
+        }
+      }
+      this.metadata = await this.store.persistUnlockedPayload(
+        this.unlockedPayload,
+        this.sessionKey,
+        ts,
+      );
+      return;
+    }
+
+    const updatedSummaries = await Promise.all(
+      this.metadata.wallets.map(async (wallet) => {
+        const addresses = await this.reencodeAddressList(wallet.addresses, network);
+        return {
+          ...wallet,
+          network,
+          addresses,
+          primaryAddress: addresses[0]?.address ?? wallet.primaryAddress,
+        };
+      }),
+    );
+
+    this.metadata = await this.store.savePublicMetadata({
+      ...this.metadata,
+      network,
+      wallets: updatedSummaries,
+    });
+  }
+
   async handle<R extends EngineRequest>(
     request: R,
   ): Promise<EngineResponseMap[R['type']]> {
@@ -253,27 +332,14 @@ export class MillEngine {
           );
         }
 
-        const words =
-          recoveryWords && recoveryWords.length > 0
-            ? recoveryWords.map((w) => w.trim().toLowerCase()).filter(Boolean)
-            : generatePhase0Words(24);
-
-        if (words.length !== 24) {
-          throw new Error('Recovery phrase must contain exactly 24 words');
-        }
-
         const ts = this.now();
         const network = this.metadata!.network;
-        const wallet: WalletSecretRecord = {
-          id: generateWalletId(),
-          name: walletName?.trim() || 'Primary Harvest',
-          createdAt: ts,
+        const { record: wallet, words } = await this.createWalletRecord(
+          walletName?.trim() || 'Primary Harvest',
           network,
-          derivationScheme: 'scruple-hd-v1',
-          recoveryWords: words,
-          primaryAddress: generatePhase0PreviewAddress(network),
-          balanceGrains: '0',
-        };
+          ts,
+          recoveryWords,
+        );
 
         const payload: VaultPayloadV1 = {
           schemaVersion: KEYSTORE_SCHEMA_VERSION,
@@ -351,6 +417,90 @@ export class MillEngine {
         return status as EngineResponseMap[R['type']];
       }
 
+      case 'WALLET_ADD': {
+        if (this.getVaultState() !== 'unlocked' || !this.unlockedPayload || !this.sessionKey) {
+          throw new Error('Vault must be unlocked to add a wallet');
+        }
+        await this.touchActivity();
+        const ts = this.now();
+        const network = this.metadata!.network;
+        const defaultName = `Wallet ${this.unlockedPayload.wallets.length + 1}`;
+        const { record, words } = await this.createWalletRecord(
+          request.payload.walletName?.trim() || defaultName,
+          network,
+          ts,
+          request.payload.recoveryWords,
+        );
+
+        this.unlockedPayload.wallets.push(record);
+        const persistedMeta = await this.store.persistUnlockedPayload(
+          this.unlockedPayload,
+          this.sessionKey,
+          ts,
+        );
+        this.metadata = await this.store.savePublicMetadata({
+          ...persistedMeta,
+          activeWalletId: record.id,
+        });
+
+        const status = this.getStatusSnapshot();
+        this.emit({ type: 'STATE_CHANGED', snapshot: status });
+        return {
+          status,
+          wallet: toWalletSummary(record),
+          recoveryWords: words,
+        } as EngineResponseMap[R['type']];
+      }
+
+      case 'WALLET_NEXT_ADDRESS': {
+        if (this.getVaultState() !== 'unlocked' || !this.unlockedPayload || !this.sessionKey) {
+          throw new Error('Vault must be unlocked to derive a new address');
+        }
+        await this.touchActivity();
+        const ts = this.now();
+        const targetId = request.payload?.walletId ?? this.metadata!.activeWalletId;
+        const wallet =
+          this.unlockedPayload.wallets.find((w) => w.id === targetId) ??
+          this.unlockedPayload.wallets[0];
+        if (!wallet) {
+          throw new Error('No wallet available in vault');
+        }
+
+        const kind = request.payload?.kind ?? 'receive';
+        const index = kind === 'change' ? wallet.nextChangeIndex : wallet.nextReceiveIndex;
+        const masterSeedHex = await this.ensureMasterSeedHex(wallet);
+        const derived = await deriveScrupleAddress(masterSeedHex, index, this.metadata!.network);
+
+        const record: DerivedAddressRecord = {
+          index,
+          kind,
+          addressHashHex: derived.addrHashHex,
+          pubkeyHex: derived.pubkeyHex,
+          address: derived.address,
+          createdAt: ts,
+        };
+
+        wallet.addresses.push(record);
+        if (kind === 'change') {
+          wallet.nextChangeIndex = index + 2;
+        } else {
+          wallet.nextReceiveIndex = index + 2;
+          if (!wallet.primaryAddress) {
+            wallet.primaryAddress = record.address;
+          }
+        }
+
+        this.metadata = await this.store.persistUnlockedPayload(
+          this.unlockedPayload,
+          this.sessionKey,
+          ts,
+        );
+
+        const status = this.getStatusSnapshot();
+        this.emit({ type: 'STATE_CHANGED', snapshot: status });
+        return { status, address: record } as EngineResponseMap[R['type']];
+      }
+
       case 'WALLET_EXPORT_WORDS': {
         if (this.getVaultState() !== 'unlocked' || !this.unlockedPayload) {
           throw new Error('Vault must be unlocked to view recovery words');
@@ -369,13 +519,167 @@ export class MillEngine {
         } as EngineResponseMap[R['type']];
       }
 
+      case 'ADDRESS_VALIDATE': {
+        const res = await validateScrupleAddress(
+          request.payload.address,
+          request.payload.expectedNetwork,
+        );
+        const mapped: AddressValidationResult = {
+          valid: res.valid,
+          canonical: res.canonicalAddress ?? undefined,
+          network: res.network ?? undefined,
+          version: res.version ?? undefined,
+          kind: res.version === 2 ? 'multisig' : res.valid ? 'single_sig' : undefined,
+          addressHashHex: res.addrHashHex ?? undefined,
+          error: res.error ?? undefined,
+        };
+        return mapped as EngineResponseMap[R['type']];
+      }
+
+      case 'MNEMONIC_VALIDATE': {
+        const words = request.payload.words.map((w) => w.trim().toLowerCase()).filter(Boolean);
+        if (words.length !== 24) {
+          return {
+            valid: false,
+            wordCount: words.length,
+            error: `Expected 24 BIP-39 words (received ${words.length})`,
+          } as EngineResponseMap[R['type']];
+        }
+        const valid = await isValidBip39Mnemonic(words);
+        return {
+          valid,
+          wordCount: words.length,
+          error: valid ? undefined : 'Invalid BIP-39 word or checksum',
+        } as EngineResponseMap[R['type']];
+      }
+
+      case 'TX_BUILD_AND_SIGN': {
+        if (this.getVaultState() !== 'unlocked' || !this.unlockedPayload || !this.sessionKey) {
+          throw new Error('Vault must be unlocked to sign transactions');
+        }
+        await this.touchActivity();
+        const ts = this.now();
+        const targetId = request.payload.walletId ?? this.metadata!.activeWalletId;
+        const wallet =
+          this.unlockedPayload.wallets.find((w) => w.id === targetId) ??
+          this.unlockedPayload.wallets[0];
+        if (!wallet) {
+          throw new Error('No wallet available in vault');
+        }
+
+        const network = this.metadata!.network;
+        const masterSeedHex = await this.ensureMasterSeedHex(wallet);
+
+        // Fill in missing addrHashHex for inputs from cached addresses or on-demand HD derivation.
+        const resolvedInputs = await Promise.all(
+          request.payload.inputs.map(async (inp) => {
+            if (inp.addrHashHex && /^[0-9a-f]{64}$/i.test(inp.addrHashHex)) {
+              return {
+                height: inp.height,
+                txIndex: inp.txIndex,
+                outIndex: inp.outIndex,
+                txidHex: inp.txidHex,
+                amountGrains: inp.amountGrains,
+                addrHashHex: inp.addrHashHex.toLowerCase(),
+                hdIndex: inp.hdIndex,
+                isCoinbase: inp.isCoinbase ?? false,
+              };
+            }
+            const cached = wallet.addresses.find((a) => a.index === inp.hdIndex);
+            const addrHashHex = cached?.addressHashHex
+              ? cached.addressHashHex
+              : (await deriveScrupleAddress(masterSeedHex, inp.hdIndex, network)).addrHashHex;
+            return {
+              height: inp.height,
+              txIndex: inp.txIndex,
+              outIndex: inp.outIndex,
+              txidHex: inp.txidHex,
+              amountGrains: inp.amountGrains,
+              addrHashHex,
+              hdIndex: inp.hdIndex,
+              isCoinbase: inp.isCoinbase ?? false,
+            };
+          }),
+        );
+
+        const changeIndex = request.payload.changeAddressIndex ?? wallet.nextChangeIndex;
+        const existingChange = wallet.addresses.find((a) => a.index === changeIndex);
+        const changeDerived = existingChange
+          ? null
+          : await deriveScrupleAddress(masterSeedHex, changeIndex, network);
+        const changeAddress = existingChange?.address ?? changeDerived!.address;
+
+        const built = await buildAndSignScrupleTx({
+          network,
+          masterSeedHex,
+          inputs: resolvedInputs,
+          outputs: request.payload.outputs,
+          changeAddress,
+          feeRateGrainsPerByte: request.payload.feeRateGrainsPerByte,
+          explicitFeeGrains: request.payload.explicitFeeGrains,
+        });
+
+        const hasChange = BigInt(built.changeGrains) > 0n;
+        if (hasChange && changeDerived) {
+          wallet.addresses.push({
+            index: changeIndex,
+            kind: changeIndex % 2 === 1 ? 'change' : 'receive',
+            addressHashHex: changeDerived.addrHashHex,
+            pubkeyHex: changeDerived.pubkeyHex,
+            address: changeDerived.address,
+            createdAt: ts,
+          });
+          if (changeIndex % 2 === 1 && changeIndex >= wallet.nextChangeIndex) {
+            wallet.nextChangeIndex = changeIndex + 2;
+          }
+          this.metadata = await this.store.persistUnlockedPayload(
+            this.unlockedPayload,
+            this.sessionKey,
+            ts,
+          );
+          this.emit({ type: 'STATE_CHANGED', snapshot: this.getStatusSnapshot() });
+        }
+
+        const result: SignedTxResult = {
+          rawTxHex: built.rawTxHex,
+          txid: built.txid,
+          wtxid: built.wtxid,
+          sighash: built.sighash,
+          sizeBytes: built.sizeBytes,
+          feeGrains: built.feeGrains,
+          changeGrains: built.changeGrains,
+          inputsCount: built.inputsCount,
+          outputsCount: built.outputsCount,
+          changeAddress: hasChange ? changeAddress : null,
+          changeAddressIndex: hasChange ? changeIndex : null,
+        };
+        return result as EngineResponseMap[R['type']];
+      }
+
       case 'SETTINGS_UPDATE': {
         await this.touchActivity();
-        const patch: SettingsPatch = request.payload;
+        const ts = this.now();
+        const prevNetwork = this.metadata!.network;
+        const patch: SettingsPatch = { ...request.payload };
+
+        // Auto-select a matching node profile when switching networks without explicit activeNodeId.
+        if (patch.network && !patch.activeNodeId) {
+          const profiles = patch.nodeProfiles ?? this.metadata!.nodeProfiles;
+          const matchingNode = profiles.find((n) => n.network === patch.network);
+          if (matchingNode) {
+            patch.activeNodeId = matchingNode.id;
+          }
+        }
+
         this.metadata = await this.store.savePublicMetadata({
           ...this.metadata!,
           ...patch,
         });
+
+        if (patch.network && patch.network !== prevNetwork) {
+          await this.reencodeWalletsForNetwork(patch.network, ts);
+        }
+
         if (patch.activeNodeId || patch.nodeProfiles || patch.network) {
           this.nodeState = this.buildDefaultNodeStatus(this.metadata);
         }

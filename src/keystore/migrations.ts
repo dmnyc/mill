@@ -10,7 +10,7 @@ import {
 export { KEYSTORE_SCHEMA_VERSION };
 
 export type ThemeMode = 'dark' | 'light';
-export type ScrupleNetwork = 'mainnet' | 'testnet' | 'regtest';
+export type ScrupleNetwork = 'mainnet' | 'testnet' | 'devnet';
 
 export interface NodeProfile {
   id: string;
@@ -26,16 +26,32 @@ export interface PoolProfile {
   workerName: string;
 }
 
+export interface DerivedAddressRecord {
+  index: number;
+  kind: 'receive' | 'change';
+  addressHashHex: string;
+  pubkeyHex: string;
+  address: string;
+  createdAt: number;
+}
+
 export interface WalletSecretRecord {
   id: string;
   name: string;
   createdAt: number;
   network: ScrupleNetwork;
-  /** Phase 0 placeholder derivation descriptor; Phase 1 populates scruple-hd-v1 SQIsign material. */
   derivationScheme: 'scruple-hd-v1';
-  /** 24-word recovery phrase stored only inside the encrypted vault payload. */
+  /** 24-word BIP-39 English recovery phrase stored only inside the encrypted vault payload. */
   recoveryWords: string[];
-  /** Primary receiving address (Phase 1 generates live Bech32m xsl1 address via scruple-wasm). */
+  /** 64-byte (128 hex char) BIP-39 master seed stored only inside the encrypted vault payload. */
+  masterSeedHex: string;
+  /** Next unused even receive index (0, 2, 4, ...). */
+  nextReceiveIndex: number;
+  /** Next unused odd change index (1, 3, 5, ...). */
+  nextChangeIndex: number;
+  /** Derived public SQIsign L1 addresses for this wallet. */
+  addresses: DerivedAddressRecord[];
+  /** Primary receiving address (index 0, Bech32m-encoded for active network). */
   primaryAddress: string;
   /** Cached spendable balance in exact integer grains (stringified bigint). */
   balanceGrains: string;
@@ -48,6 +64,9 @@ export interface WalletSummary {
   network: ScrupleNetwork;
   derivationScheme: 'scruple-hd-v1';
   primaryAddress: string;
+  addresses: DerivedAddressRecord[];
+  nextReceiveIndex: number;
+  nextChangeIndex: number;
   balanceGrains: string;
 }
 
@@ -85,6 +104,12 @@ export const DEFAULT_NODE_PROFILES: NodeProfile[] = [
     url: 'http://127.0.0.1:28332',
     network: 'testnet',
   },
+  {
+    id: 'local-devnet',
+    label: 'Local Devnet Node',
+    url: 'http://127.0.0.1:38332',
+    network: 'devnet',
+  },
 ];
 
 export const DEFAULT_POOL_PROFILES: PoolProfile[] = __MILL_MINING__
@@ -118,6 +143,38 @@ export function createDefaultPublicMetadata(): PublicMetadata {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function normalizeNetwork(raw: unknown): ScrupleNetwork {
+  if (raw === 'testnet') return 'testnet';
+  if (raw === 'devnet' || raw === 'regtest') return 'devnet';
+  return 'mainnet';
+}
+
+function normalizeDerivedAddresses(raw: unknown, fallbackCreatedAt: number): DerivedAddressRecord[] {
+  if (!Array.isArray(raw)) return [];
+  const out: DerivedAddressRecord[] = [];
+  for (const item of raw) {
+    if (!isRecord(item)) continue;
+    const index =
+      typeof item.index === 'number' && Number.isInteger(item.index) && item.index >= 0
+        ? item.index
+        : null;
+    if (index === null) continue;
+    const address = typeof item.address === 'string' ? item.address : '';
+    const addressHashHex = typeof item.addressHashHex === 'string' ? item.addressHashHex : '';
+    const pubkeyHex = typeof item.pubkeyHex === 'string' ? item.pubkeyHex : '';
+    if (!address) continue;
+    out.push({
+      index,
+      kind: item.kind === 'change' || index % 2 === 1 ? 'change' : 'receive',
+      addressHashHex,
+      pubkeyHex,
+      address,
+      createdAt: typeof item.createdAt === 'number' ? item.createdAt : fallbackCreatedAt,
+    });
+  }
+  return out;
 }
 
 /**
@@ -201,13 +258,43 @@ export function migrateVaultPayload(raw: unknown): VaultPayloadV1 {
     const name =
       typeof entry.name === 'string' && entry.name.trim() ? entry.name : `Wallet ${idx + 1}`;
     const createdAt = typeof entry.createdAt === 'number' ? entry.createdAt : Date.now();
-    const network: ScrupleNetwork =
-      entry.network === 'testnet' || entry.network === 'regtest' ? entry.network : 'mainnet';
+    const network = normalizeNetwork(entry.network);
     const recoveryWords = Array.isArray(entry.recoveryWords)
       ? entry.recoveryWords.filter((w): w is string => typeof w === 'string')
       : [];
+    const masterSeedHex =
+      typeof entry.masterSeedHex === 'string' && /^[0-9a-f]{128}$/i.test(entry.masterSeedHex)
+        ? entry.masterSeedHex.toLowerCase()
+        : '';
+    const addresses = normalizeDerivedAddresses(entry.addresses, createdAt);
     const primaryAddress =
-      typeof entry.primaryAddress === 'string' ? entry.primaryAddress : '';
+      typeof entry.primaryAddress === 'string' && entry.primaryAddress
+        ? entry.primaryAddress
+        : addresses[0]?.address ?? '';
+
+    const highestReceive = addresses
+      .filter((a) => a.kind === 'receive')
+      .reduce((max, a) => Math.max(max, a.index), -2);
+    const highestChange = addresses
+      .filter((a) => a.kind === 'change')
+      .reduce((max, a) => Math.max(max, a.index), -1);
+
+    const nextReceiveIndex =
+      typeof entry.nextReceiveIndex === 'number' &&
+      Number.isInteger(entry.nextReceiveIndex) &&
+      entry.nextReceiveIndex >= 0 &&
+      entry.nextReceiveIndex % 2 === 0
+        ? Math.max(entry.nextReceiveIndex, highestReceive + 2)
+        : Math.max(2, highestReceive + 2);
+
+    const nextChangeIndex =
+      typeof entry.nextChangeIndex === 'number' &&
+      Number.isInteger(entry.nextChangeIndex) &&
+      entry.nextChangeIndex >= 1 &&
+      entry.nextChangeIndex % 2 === 1
+        ? Math.max(entry.nextChangeIndex, highestChange + 2)
+        : Math.max(1, highestChange + 2);
+
     const balanceGrains =
       typeof entry.balanceGrains === 'string' && /^\d+$/.test(entry.balanceGrains)
         ? entry.balanceGrains
@@ -220,6 +307,10 @@ export function migrateVaultPayload(raw: unknown): VaultPayloadV1 {
       network,
       derivationScheme: 'scruple-hd-v1',
       recoveryWords,
+      masterSeedHex,
+      nextReceiveIndex,
+      nextChangeIndex,
+      addresses,
       primaryAddress,
       balanceGrains,
     };
@@ -240,8 +331,7 @@ export function migratePublicMetadata(raw: unknown): PublicMetadata {
 
   const theme: ThemeMode = raw.theme === 'light' ? 'light' : 'dark';
   const unit: DisplayUnit = raw.unit === 'grains' ? 'grains' : 'xsl';
-  const network: ScrupleNetwork =
-    raw.network === 'testnet' || raw.network === 'regtest' ? raw.network : 'mainnet';
+  const network = normalizeNetwork(raw.network);
   const hideBalances = typeof raw.hideBalances === 'boolean' ? raw.hideBalances : defaults.hideBalances;
   const ambientScene = typeof raw.ambientScene === 'boolean' ? raw.ambientScene : defaults.ambientScene;
   const autoLockMinutes =
@@ -255,18 +345,48 @@ export function migratePublicMetadata(raw: unknown): PublicMetadata {
   const wallets: WalletSummary[] = Array.isArray(raw.wallets)
     ? raw.wallets
         .filter(isRecord)
-        .map((w, idx) => ({
-          id: typeof w.id === 'string' ? w.id : `wallet-${idx + 1}`,
-          name: typeof w.name === 'string' ? w.name : `Wallet ${idx + 1}`,
-          createdAt: typeof w.createdAt === 'number' ? w.createdAt : Date.now(),
-          network: w.network === 'testnet' || w.network === 'regtest' ? w.network : 'mainnet',
-          derivationScheme: 'scruple-hd-v1' as const,
-          primaryAddress: typeof w.primaryAddress === 'string' ? w.primaryAddress : '',
-          balanceGrains:
-            typeof w.balanceGrains === 'string' && /^\d+$/.test(w.balanceGrains)
-              ? w.balanceGrains
-              : '0',
-        }))
+        .map((w, idx) => {
+          const createdAt = typeof w.createdAt === 'number' ? w.createdAt : Date.now();
+          const addresses = normalizeDerivedAddresses(w.addresses, createdAt);
+          const primaryAddress =
+            typeof w.primaryAddress === 'string' && w.primaryAddress
+              ? w.primaryAddress
+              : addresses[0]?.address ?? '';
+          const highestReceive = addresses
+            .filter((a) => a.kind === 'receive')
+            .reduce((max, a) => Math.max(max, a.index), -2);
+          const highestChange = addresses
+            .filter((a) => a.kind === 'change')
+            .reduce((max, a) => Math.max(max, a.index), -1);
+
+          return {
+            id: typeof w.id === 'string' ? w.id : `wallet-${idx + 1}`,
+            name: typeof w.name === 'string' ? w.name : `Wallet ${idx + 1}`,
+            createdAt,
+            network: normalizeNetwork(w.network),
+            derivationScheme: 'scruple-hd-v1' as const,
+            primaryAddress,
+            addresses,
+            nextReceiveIndex:
+              typeof w.nextReceiveIndex === 'number' &&
+              Number.isInteger(w.nextReceiveIndex) &&
+              w.nextReceiveIndex >= 0 &&
+              w.nextReceiveIndex % 2 === 0
+                ? Math.max(w.nextReceiveIndex, highestReceive + 2)
+                : Math.max(2, highestReceive + 2),
+            nextChangeIndex:
+              typeof w.nextChangeIndex === 'number' &&
+              Number.isInteger(w.nextChangeIndex) &&
+              w.nextChangeIndex >= 1 &&
+              w.nextChangeIndex % 2 === 1
+                ? Math.max(w.nextChangeIndex, highestChange + 2)
+                : Math.max(1, highestChange + 2),
+            balanceGrains:
+              typeof w.balanceGrains === 'string' && /^\d+$/.test(w.balanceGrains)
+                ? w.balanceGrains
+                : '0',
+          };
+        })
     : [];
 
   const activeWalletId =
@@ -276,7 +396,10 @@ export function migratePublicMetadata(raw: unknown): PublicMetadata {
 
   const nodeProfiles =
     Array.isArray(raw.nodeProfiles) && raw.nodeProfiles.length > 0
-      ? (raw.nodeProfiles as NodeProfile[])
+      ? (raw.nodeProfiles as NodeProfile[]).map((n) => ({
+          ...n,
+          network: normalizeNetwork(n.network),
+        }))
       : defaults.nodeProfiles;
   const activeNodeId =
     typeof raw.activeNodeId === 'string' && nodeProfiles.some((n) => n.id === raw.activeNodeId)
@@ -317,6 +440,9 @@ export function toWalletSummary(record: WalletSecretRecord): WalletSummary {
     network: record.network,
     derivationScheme: record.derivationScheme,
     primaryAddress: record.primaryAddress,
+    addresses: record.addresses.map((a) => ({ ...a })),
+    nextReceiveIndex: record.nextReceiveIndex,
+    nextChangeIndex: record.nextChangeIndex,
     balanceGrains: record.balanceGrains,
   };
 }

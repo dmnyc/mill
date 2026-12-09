@@ -1,5 +1,6 @@
 import type { DisplayUnit } from '../lib/amount';
 import type {
+  DerivedAddressRecord,
   NodeProfile,
   PoolProfile,
   PublicMetadata,
@@ -9,6 +10,7 @@ import type {
 } from '../keystore/migrations';
 
 export type {
+  DerivedAddressRecord,
   DisplayUnit,
   NodeProfile,
   PoolProfile,
@@ -65,6 +67,55 @@ export interface SettingsPatch {
   poolProfiles?: PoolProfile[];
 }
 
+export interface AddressValidationResult {
+  valid: boolean;
+  canonical?: string;
+  network?: ScrupleNetwork;
+  version?: number;
+  kind?: 'single_sig' | 'multisig';
+  addressHashHex?: string;
+  error?: string;
+}
+
+export interface TxInputSpec {
+  height: number;
+  txIndex: number;
+  outIndex: number;
+  txidHex: string;
+  amountGrains: string;
+  addrHashHex?: string;
+  hdIndex: number;
+  isCoinbase?: boolean;
+}
+
+export interface TxOutputSpec {
+  address: string;
+  amountGrains: string;
+}
+
+export interface BuildAndSignTxPayload {
+  walletId?: string;
+  inputs: TxInputSpec[];
+  outputs: TxOutputSpec[];
+  feeRateGrainsPerByte?: number;
+  explicitFeeGrains?: string;
+  changeAddressIndex?: number;
+}
+
+export interface SignedTxResult {
+  rawTxHex: string;
+  txid: string;
+  wtxid: string;
+  sighash: string;
+  sizeBytes: number;
+  feeGrains: string;
+  changeGrains: string;
+  inputsCount: number;
+  outputsCount: number;
+  changeAddress: string | null;
+  changeAddressIndex: number | null;
+}
+
 export interface EngineStatusSnapshot {
   flavor: 'store' | 'full';
   vaultState: VaultState;
@@ -99,7 +150,38 @@ export type EngineRequest =
   | { type: 'VAULT_AUTO_LOCK_CHECK'; payload?: { now?: number } }
   | { type: 'WALLET_LIST' }
   | { type: 'WALLET_SELECT'; payload: { walletId: string } }
+  | {
+      type: 'WALLET_ADD';
+      payload: {
+        walletName?: string;
+        recoveryWords?: string[];
+      };
+    }
+  | {
+      type: 'WALLET_NEXT_ADDRESS';
+      payload?: {
+        walletId?: string;
+        kind?: 'receive' | 'change';
+      };
+    }
   | { type: 'WALLET_EXPORT_WORDS'; payload?: { walletId?: string } }
+  | {
+      type: 'ADDRESS_VALIDATE';
+      payload: {
+        address: string;
+        expectedNetwork?: ScrupleNetwork;
+      };
+    }
+  | {
+      type: 'MNEMONIC_VALIDATE';
+      payload: {
+        words: string[];
+      };
+    }
+  | {
+      type: 'TX_BUILD_AND_SIGN';
+      payload: BuildAndSignTxPayload;
+    }
   | { type: 'SETTINGS_UPDATE'; payload: SettingsPatch }
   | { type: 'MINER_STATUS' }
   | { type: 'MINER_CONFIGURE'; payload: { mode?: MinerMode; threads?: number } }
@@ -123,10 +205,26 @@ export interface EngineResponseMap {
     activeWalletId: string | null;
   };
   WALLET_SELECT: EngineStatusSnapshot;
+  WALLET_ADD: {
+    status: EngineStatusSnapshot;
+    wallet: WalletSummary;
+    recoveryWords: string[];
+  };
+  WALLET_NEXT_ADDRESS: {
+    status: EngineStatusSnapshot;
+    address: DerivedAddressRecord;
+  };
   WALLET_EXPORT_WORDS: {
     walletId: string;
     words: string[];
   };
+  ADDRESS_VALIDATE: AddressValidationResult;
+  MNEMONIC_VALIDATE: {
+    valid: boolean;
+    wordCount: number;
+    error?: string;
+  };
+  TX_BUILD_AND_SIGN: SignedTxResult;
   SETTINGS_UPDATE: EngineStatusSnapshot;
   MINER_STATUS: MinerStatusSnapshot;
   MINER_CONFIGURE: MinerStatusSnapshot;
