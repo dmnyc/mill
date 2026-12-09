@@ -625,21 +625,21 @@ export function NostrTab({
                 / NIP-49 key (paste or scan QR).
               </p>
             </div>
-            <div className="grid grid-cols-2 gap-2 pt-0.5">
-              <Button variant="primary" size="sm" fullWidth onClick={() => setCreateOpen(true)}>
-                <Plus className="h-3.5 w-3.5 shrink-0" />
+            <div className="flex flex-col gap-2 pt-1">
+              <Button variant="primary" size="md" fullWidth onClick={() => setCreateOpen(true)}>
+                <Plus className="h-4 w-4 shrink-0" />
                 <span>Create Identity</span>
               </Button>
               <Button
                 variant="secondary"
-                size="sm"
+                size="md"
                 fullWidth
                 onClick={() => {
                   setImportError(null);
                   setImportOpen(true);
                 }}
               >
-                <Download className="h-3.5 w-3.5 shrink-0" />
+                <Download className="h-4 w-4 shrink-0" />
                 <span>Import Key</span>
               </Button>
             </div>

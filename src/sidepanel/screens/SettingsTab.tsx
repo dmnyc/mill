@@ -646,37 +646,31 @@ export function SettingsTab({
                   own Scruple full node to send XSL.
                 </p>
               </div>
-              <div
-                className={
-                  metadata.nodeProfiles.some((p) => p.id === 'local-mainnet')
-                    ? 'grid grid-cols-2 gap-2'
-                    : 'grid grid-cols-1'
-                }
-              >
+              <div className="flex flex-col gap-2">
                 <a
                   href="https://github.com/scruple-money/scruple"
                   target="_blank"
                   rel="noreferrer"
-                  className="inline-flex h-8 w-full items-center justify-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold whitespace-nowrap transition-opacity hover:opacity-90"
+                  className="inline-flex h-9 w-full items-center justify-center gap-2 rounded-xl border px-3.5 text-[13px] font-semibold whitespace-nowrap transition-opacity hover:opacity-90"
                   style={{
                     backgroundColor: 'var(--accent)',
                     borderColor: 'var(--accent)',
                     color: 'var(--accent-fg)',
                   }}
                 >
-                  <span>Download Node</span>
-                  <ExternalLink className="h-3 w-3 shrink-0" />
+                  <span>Download Full Node</span>
+                  <ExternalLink className="h-3.5 w-3.5 shrink-0" />
                 </a>
                 {metadata.nodeProfiles.some((p) => p.id === 'local-mainnet') ? (
                   <Button
                     type="button"
                     variant="secondary"
-                    size="sm"
+                    size="md"
                     fullWidth
                     onClick={() => void onUpdateSettings({ activeNodeId: 'local-mainnet' })}
                   >
-                    <Server className="h-3 w-3 shrink-0" />
-                    <span>Use Local Node</span>
+                    <Server className="h-3.5 w-3.5 shrink-0" />
+                    <span>Switch to Local Node</span>
                   </Button>
                 ) : null}
               </div>
@@ -857,26 +851,28 @@ export function SettingsTab({
           </div>
         </div>
 
-        <div className="grid grid-cols-2 gap-2 pt-1">
-          <Button variant="secondary" size="sm" onClick={() => void handleOpenWords()}>
-            <KeyRound className="h-3.5 w-3.5" />
+        <div className="flex flex-col gap-2 pt-1">
+          <Button variant="secondary" size="md" fullWidth onClick={() => void handleOpenWords()}>
+            <KeyRound className="h-3.5 w-3.5 shrink-0" />
             <span>Recovery Words</span>
           </Button>
           <Button
             variant="secondary"
-            size="sm"
+            size="md"
+            fullWidth
             onClick={() => {
               setPdfVaultPass('');
               setPdfError(null);
               setPdfModalOpen(true);
             }}
           >
-            <FileDown className="h-3.5 w-3.5" />
+            <FileDown className="h-3.5 w-3.5 shrink-0" />
             <span>Scruple PDF</span>
           </Button>
           <Button
             variant="secondary"
-            size="sm"
+            size="md"
+            fullWidth
             onClick={() => {
               setArchiveMode('export');
               setArchivePass('');
@@ -885,12 +881,13 @@ export function SettingsTab({
               setArchiveModalOpen(true);
             }}
           >
-            <Archive className="h-3.5 w-3.5" />
+            <Archive className="h-3.5 w-3.5 shrink-0" />
             <span>Vault Archive</span>
           </Button>
           <Button
             variant="secondary"
-            size="sm"
+            size="md"
+            fullWidth
             onClick={() => {
               setCurrentPw('');
               setNewPw('');
@@ -899,7 +896,7 @@ export function SettingsTab({
               setPwModalOpen(true);
             }}
           >
-            <ShieldCheck className="h-3.5 w-3.5" />
+            <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
             <span>Change Password</span>
           </Button>
         </div>

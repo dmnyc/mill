@@ -777,25 +777,25 @@ export function WalletTab({
               Run your own Scruple full node to send XSL and keep queries private.
             </p>
           </div>
-          <div className={onOpenSettings ? 'grid grid-cols-2 gap-2' : 'grid grid-cols-1'}>
+          <div className="flex flex-col gap-2">
             <a
               href="https://github.com/scruple-money/scruple"
               target="_blank"
               rel="noreferrer"
-              className="inline-flex h-8 w-full items-center justify-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold whitespace-nowrap transition-opacity hover:opacity-90"
+              className="inline-flex h-9 w-full items-center justify-center gap-2 rounded-xl border px-3.5 text-[13px] font-semibold whitespace-nowrap transition-opacity hover:opacity-90"
               style={{
                 backgroundColor: 'var(--accent)',
                 borderColor: 'var(--accent)',
                 color: 'var(--accent-fg)',
               }}
             >
-              <span>Download Node</span>
-              <ExternalLink className="h-3 w-3 shrink-0" />
+              <span>Download Full Node</span>
+              <ExternalLink className="h-3.5 w-3.5 shrink-0" />
             </a>
             {onOpenSettings ? (
-              <Button variant="secondary" size="sm" fullWidth onClick={onOpenSettings}>
+              <Button variant="secondary" size="md" fullWidth onClick={onOpenSettings}>
                 <Settings className="h-3.5 w-3.5 shrink-0" />
-                <span>Connect Node</span>
+                <span>Connect Local Node</span>
               </Button>
             ) : null}
           </div>
