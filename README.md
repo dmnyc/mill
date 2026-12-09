@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="./docs/readme-banner.png" alt="Mill — Post-quantum browser wallet for Scruple (℈ XSL)" width="100%" />
+</p>
+
 # Mill — Scruple Browser Wallet
 
 **Mill** is an independent, open-source browser extension wallet for **[Scruple (`XSL` / `℈`)](https://github.com/scruple-money/scruple)**, built for Manifest V3 on Chrome (116+) and Firefox (128+).
