@@ -149,9 +149,9 @@ export const Textarea = forwardRef<HTMLTextAreaElement, TextareaProps>(function 
 });
 
 export interface FieldProps {
-  label: string;
+  label: ReactNode;
   htmlFor?: string;
-  hint?: string;
+  hint?: ReactNode;
   error?: string | null;
   trailing?: ReactNode;
   children: ReactNode;
@@ -163,18 +163,18 @@ export function Field({ label, htmlFor, hint, error, trailing, children }: Field
       <div className="flex items-center justify-between gap-2">
         <label
           htmlFor={htmlFor}
-          className="text-xs font-semibold tracking-tight"
+          className="min-w-0 text-xs font-semibold leading-snug tracking-tight"
           style={{ color: 'var(--text-secondary)' }}
         >
           {label}
         </label>
-        {trailing}
+        {trailing ? <div className="shrink-0">{trailing}</div> : null}
       </div>
       {children}
       {error ? (
         <ErrorText>{error}</ErrorText>
       ) : hint ? (
-        <p className="text-xs leading-relaxed text-pretty" style={{ color: 'var(--text-subtle)' }}>
+        <p className="text-[11px] leading-relaxed text-pretty" style={{ color: 'var(--text-subtle)' }}>
           {hint}
         </p>
       ) : null}
@@ -468,11 +468,15 @@ export function CopyButton({
   label = 'Copy',
   onCopied,
   compact = false,
+  size = 'sm',
+  fullWidth = false,
 }: {
   value: string;
   label?: string;
   onCopied?: () => void;
   compact?: boolean;
+  size?: ButtonSize;
+  fullWidth?: boolean;
 }) {
   const [copied, setCopied] = useState(false);
 
@@ -496,7 +500,7 @@ export function CopyButton({
   }
 
   return (
-    <Button variant="secondary" size="sm" onClick={() => void handleCopy()}>
+    <Button variant="secondary" size={size} fullWidth={fullWidth} onClick={() => void handleCopy()}>
       {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
       <span>{copied ? 'Copied' : label}</span>
     </Button>
@@ -506,11 +510,13 @@ export function CopyButton({
 export function Modal({
   open,
   title,
+  subtitle,
   onClose,
   children,
 }: {
   open: boolean;
   title: string;
+  subtitle?: string;
   onClose: () => void;
   children: ReactNode;
 }) {
@@ -527,7 +533,7 @@ export function Modal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 backdrop-blur-[2px]"
       style={{ backgroundColor: 'var(--surface-overlay)' }}
       role="dialog"
       aria-modal="true"
@@ -535,14 +541,27 @@ export function Modal({
       onClick={onClose}
     >
       <div
-        className="mill-panel w-full max-w-[360px] p-4 space-y-3"
+        className="mill-panel w-full max-w-[360px] max-h-[calc(100vh-2rem)] overflow-y-auto p-5 space-y-4"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center justify-between gap-2">
-          <h2 className="text-sm font-semibold" style={{ color: 'var(--text-strong)' }}>
-            {title}
-          </h2>
-          <IconButton label="Close dialog" onClick={onClose}>
+        <div
+          className="flex items-start justify-between gap-3 pb-3 border-b"
+          style={{ borderColor: 'var(--border-default)' }}
+        >
+          <div className="min-w-0 space-y-0.5">
+            <h2
+              className="text-sm font-semibold leading-snug tracking-tight"
+              style={{ color: 'var(--text-strong)' }}
+            >
+              {title}
+            </h2>
+            {subtitle ? (
+              <p className="text-[11px] leading-relaxed text-pretty" style={{ color: 'var(--text-subtle)' }}>
+                {subtitle}
+              </p>
+            ) : null}
+          </div>
+          <IconButton label="Close dialog" onClick={onClose} className="shrink-0">
             <X className="h-3.5 w-3.5" />
           </IconButton>
         </div>
