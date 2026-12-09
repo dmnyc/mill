@@ -489,39 +489,32 @@ export function SettingsTab({
 
       {/* Node & Network */}
       <Card className="space-y-3">
-        <div className="flex items-center justify-between">
-          <h2
-            className="text-[11px] font-semibold uppercase tracking-wider"
-            style={{ color: 'var(--text-secondary)' }}
-          >
-            Scruple Node &amp; Network
-          </h2>
-          <Server className="h-3.5 w-3.5" style={{ color: 'var(--text-subtle)' }} />
-        </div>
-
-        <div
-          className="rounded-xl border px-3 py-2 text-[11px] leading-relaxed text-pretty"
-          style={{
-            backgroundColor: 'var(--accent-soft)',
-            borderColor: 'var(--accent-border)',
-            color: 'var(--text-secondary)',
-          }}
-        >
-          <span className="font-semibold" style={{ color: 'var(--text-strong)' }}>
-            Run your own local node (recommended):
-          </span>{' '}
-          Connecting to a local{' '}
-          <a
-            href="https://github.com/scruple-money/scruple"
-            target="_blank"
-            rel="noreferrer"
-            className="font-medium underline"
-            style={{ color: 'var(--accent-strong)' }}
-          >
-            Scruple node
-          </a>{' '}
-          reduces shared RPC load and keeps your address queries private. You can still change the
-          RPC URL below to any custom endpoint.
+        <div className="space-y-1">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5">
+              <Server className="h-3.5 w-3.5" style={{ color: 'var(--text-subtle)' }} />
+              <h2
+                className="text-[11px] font-semibold uppercase tracking-wider"
+                style={{ color: 'var(--text-secondary)' }}
+              >
+                Scruple Node &amp; Network
+              </h2>
+            </div>
+            <a
+              href="https://github.com/scruple-money/scruple"
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex items-center gap-1 text-[11px] font-medium whitespace-nowrap hover:underline"
+              style={{ color: 'var(--accent-strong)' }}
+            >
+              <span>Get node</span>
+              <ExternalLink className="h-2.5 w-2.5 shrink-0" />
+            </a>
+          </div>
+          <p className="text-[11px] leading-relaxed text-pretty" style={{ color: 'var(--text-subtle)' }}>
+            Run your own Scruple full node for private queries, sending XSL, and lower shared RPC
+            load.
+          </p>
         </div>
 
         <div
@@ -554,57 +547,66 @@ export function SettingsTab({
           {metadata.nodeProfiles.map((profile) => {
             const selected = profile.id === metadata.activeNodeId;
             const isReadOnlyProfile = profile.mode === 'explorer-readonly';
+            const displayLabel = isReadOnlyProfile
+              ? profile.label.replace(/\s*\(read-only\)\s*$/i, '')
+              : profile.label;
             return (
               <button
                 key={profile.id}
                 type="button"
                 onClick={() => void onUpdateSettings({ activeNodeId: profile.id })}
-                className="flex w-full items-center justify-between gap-2 rounded-xl border px-3 py-2 text-left cursor-pointer transition-colors"
+                className="w-full rounded-xl border px-3 py-2.5 text-left space-y-1 cursor-pointer transition-colors"
                 style={{
                   backgroundColor: selected ? 'var(--accent-soft)' : 'var(--surface-soft)',
                   borderColor: selected ? 'var(--accent-border)' : 'var(--border-default)',
                 }}
               >
-                <div className="min-w-0">
-                  <div className="flex items-center gap-1.5">
-                    <p className="truncate text-xs font-medium" style={{ color: 'var(--text-strong)' }}>
-                      {profile.label}
-                    </p>
+                <div className="flex items-center justify-between gap-2">
+                  <p
+                    className="min-w-0 truncate text-xs font-semibold"
+                    style={{ color: 'var(--text-strong)' }}
+                  >
+                    {displayLabel}
+                  </p>
+                  <div className="flex items-center gap-1.5 shrink-0">
                     {isReadOnlyProfile ? (
                       <span
-                        className="shrink-0 rounded px-1 py-0.5 font-mono text-[9px] uppercase"
+                        className="rounded-md px-1.5 py-0.5 font-mono text-[9px] font-semibold uppercase leading-none"
                         style={{
                           backgroundColor: 'var(--warning-soft)',
                           color: 'var(--warning-text)',
                         }}
                       >
-                        read-only
+                        Read-only
                       </span>
                     ) : profile.rpcToken ? (
                       <span
-                        className="shrink-0 rounded px-1 py-0.5 font-mono text-[9px]"
+                        className="rounded-md px-1.5 py-0.5 font-mono text-[9px] font-semibold uppercase leading-none"
                         style={{
                           backgroundColor: 'var(--success-soft)',
                           color: 'var(--success-text)',
                         }}
                       >
-                        auth
+                        Auth
                       </span>
                     ) : null}
+                    <span
+                      className="rounded-md px-1.5 py-0.5 font-mono text-[9px] font-medium uppercase leading-none"
+                      style={{
+                        backgroundColor: 'var(--surface-card)',
+                        color: 'var(--text-secondary)',
+                      }}
+                    >
+                      {profile.network}
+                    </span>
                   </div>
-                  <p className="truncate font-mono text-[10px]" style={{ color: 'var(--text-subtle)' }}>
-                    {profile.url}
-                  </p>
                 </div>
-                <span
-                  className="shrink-0 rounded px-1.5 py-0.5 font-mono text-[10px] uppercase"
-                  style={{
-                    backgroundColor: 'var(--surface-card)',
-                    color: 'var(--text-secondary)',
-                  }}
+                <p
+                  className="truncate font-mono text-[10px]"
+                  style={{ color: 'var(--text-subtle)' }}
                 >
-                  {profile.network}
-                </span>
+                  {profile.url}
+                </p>
               </button>
             );
           })}
@@ -612,7 +614,7 @@ export function SettingsTab({
 
         {/* Active Node Endpoint & RPC Auth Editor */}
         <div
-          className="space-y-2.5 rounded-xl border p-3"
+          className="space-y-3 rounded-xl border p-3.5"
           style={{
             backgroundColor: 'var(--surface-soft)',
             borderColor: 'var(--border-default)',
@@ -620,42 +622,49 @@ export function SettingsTab({
         >
           {activeProfile.mode === 'explorer-readonly' ? (
             <div
-              className="space-y-2 rounded-xl border p-2.5 text-[11px] leading-relaxed"
+              className="space-y-2.5 rounded-xl border p-3"
               style={{
                 backgroundColor: 'var(--warning-soft)',
-                borderColor: 'var(--warning-text)',
-                color: 'var(--text-secondary)',
+                borderColor: 'var(--accent-border)',
               }}
             >
-              <div className="flex items-start gap-2">
-                <Eye
-                  className="mt-0.5 h-3.5 w-3.5 shrink-0"
-                  style={{ color: 'var(--warning-text)' }}
-                />
-                <div className="min-w-0 space-y-0.5">
-                  <p className="font-semibold" style={{ color: 'var(--text-strong)' }}>
-                    Read-only bootstrap mode
-                  </p>
-                  <p className="text-pretty">
-                    Scruple Explorer can only view balances, UTXOs, and history — it cannot
-                    broadcast transactions. Download and run your own Scruple full node to send XSL
-                    and keep your queries private.
+              <div className="space-y-1">
+                <div className="flex items-center gap-1.5">
+                  <Eye
+                    className="h-3.5 w-3.5 shrink-0"
+                    style={{ color: 'var(--warning-text)' }}
+                  />
+                  <p className="text-xs font-semibold" style={{ color: 'var(--text-strong)' }}>
+                    Read-only bootstrap
                   </p>
                 </div>
+                <p
+                  className="text-[11px] leading-relaxed text-pretty"
+                  style={{ color: 'var(--text-secondary)' }}
+                >
+                  Views balances, UTXOs, and history only — cannot broadcast transactions. Run your
+                  own Scruple full node to send XSL.
+                </p>
               </div>
-              <div className="flex flex-wrap items-center gap-2">
+              <div
+                className={
+                  metadata.nodeProfiles.some((p) => p.id === 'local-mainnet')
+                    ? 'grid grid-cols-2 gap-2'
+                    : 'grid grid-cols-1'
+                }
+              >
                 <a
                   href="https://github.com/scruple-money/scruple"
                   target="_blank"
                   rel="noreferrer"
-                  className="inline-flex h-7 items-center gap-1 rounded-lg border px-2.5 text-[11px] font-medium transition-opacity hover:opacity-90"
+                  className="inline-flex h-8 w-full items-center justify-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold whitespace-nowrap transition-opacity hover:opacity-90"
                   style={{
                     backgroundColor: 'var(--accent)',
                     borderColor: 'var(--accent)',
                     color: 'var(--accent-fg)',
                   }}
                 >
-                  <span>Download Full Node</span>
+                  <span>Download Node</span>
                   <ExternalLink className="h-3 w-3 shrink-0" />
                 </a>
                 {metadata.nodeProfiles.some((p) => p.id === 'local-mainnet') ? (
@@ -663,10 +672,11 @@ export function SettingsTab({
                     type="button"
                     variant="secondary"
                     size="sm"
+                    fullWidth
                     onClick={() => void onUpdateSettings({ activeNodeId: 'local-mainnet' })}
                   >
-                    <Server className="h-3 w-3" />
-                    <span>Use Local Full Node</span>
+                    <Server className="h-3 w-3 shrink-0" />
+                    <span>Use Local Node</span>
                   </Button>
                 ) : null}
               </div>
@@ -705,10 +715,10 @@ export function SettingsTab({
                     type="button"
                     onClick={() => cookieFileRef.current?.click()}
                     disabled={syncBusy}
-                    className="inline-flex items-center gap-1 text-[11px] font-medium cursor-pointer hover:underline"
+                    className="inline-flex items-center gap-1 text-[11px] font-medium whitespace-nowrap cursor-pointer hover:underline"
                     style={{ color: 'var(--accent-strong)' }}
                   >
-                    <FileKey2 className="h-3 w-3" />
+                    <FileKey2 className="h-3 w-3 shrink-0" />
                     <span>Load .cookie</span>
                   </button>
                 }
@@ -759,7 +769,10 @@ export function SettingsTab({
             </>
           ) : null}
 
-          <div className="flex items-center justify-between gap-2 pt-0.5">
+          <div
+            className="flex items-center justify-between gap-2 pt-2 border-t"
+            style={{ borderColor: 'var(--border-default)' }}
+          >
             {node.state === 'connected' ? (
               <span
                 className="inline-flex min-w-0 items-center gap-1.5 truncate font-mono text-[11px]"
@@ -772,7 +785,7 @@ export function SettingsTab({
                 )}
                 <span className="truncate">
                   #{node.blockHeight?.toLocaleString() ?? 0}
-                  {node.readOnly ? ' · read-only' : ` · ${node.peerCount ?? 0} peers`}
+                  {node.readOnly ? ' · Synced' : ` · ${node.peerCount ?? 0} peers`}
                 </span>
               </span>
             ) : (
@@ -789,7 +802,7 @@ export function SettingsTab({
               >
                 {node.errorMessage ??
                   (activeProfile.mode === 'explorer-readonly'
-                    ? 'Sync read-only balances & history via Explorer'
+                    ? 'Sync read-only balances & history'
                     : 'Enter your node .cookie token and sync')}
               </span>
             )}
@@ -797,9 +810,10 @@ export function SettingsTab({
               variant="primary"
               size="sm"
               loading={syncBusy}
+              className="shrink-0"
               onClick={() => void handleSaveAndSyncNode()}
             >
-              <RefreshCw className="h-3 w-3" />
+              <RefreshCw className="h-3 w-3 shrink-0" />
               <span>
                 {activeProfile.mode === 'explorer-readonly' ? 'Sync Explorer' : 'Save & Sync'}
               </span>

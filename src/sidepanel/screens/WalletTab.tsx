@@ -757,44 +757,43 @@ export function WalletTab({
           className="space-y-2.5"
           style={{
             backgroundColor: 'var(--warning-soft)',
-            borderColor: 'var(--warning-text)',
+            borderColor: 'var(--accent-border)',
           }}
         >
-          <div className="flex items-start gap-2">
-            <Eye
-              className="mt-0.5 h-4 w-4 shrink-0"
-              style={{ color: 'var(--warning-text)' }}
-            />
-            <div className="min-w-0 space-y-0.5">
+          <div className="space-y-1">
+            <div className="flex items-center gap-1.5">
+              <Eye className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--warning-text)' }} />
               <p className="text-xs font-semibold" style={{ color: 'var(--text-strong)' }}>
                 Read-only Explorer bootstrap
               </p>
-              <p className="text-[11px] leading-relaxed text-pretty" style={{ color: 'var(--text-secondary)' }}>
-                Connected to <code className="font-mono">explorer.scruple.money</code> to{' '}
-                <strong style={{ color: 'var(--text-strong)' }}>view balances and history only</strong>.
-                To send XSL, keep queries private, and reduce shared RPC load, download and run your
-                own Scruple full node.
-              </p>
             </div>
+            <p
+              className="text-[11px] leading-relaxed text-pretty"
+              style={{ color: 'var(--text-secondary)' }}
+            >
+              Connected to <code className="font-mono">explorer.scruple.money</code> to{' '}
+              <strong style={{ color: 'var(--text-strong)' }}>view balances and history only</strong>.
+              Run your own Scruple full node to send XSL and keep queries private.
+            </p>
           </div>
-          <div className="grid grid-cols-2 gap-2">
+          <div className={onOpenSettings ? 'grid grid-cols-2 gap-2' : 'grid grid-cols-1'}>
             <a
               href="https://github.com/scruple-money/scruple"
               target="_blank"
               rel="noreferrer"
-              className="inline-flex h-8 items-center justify-center gap-1.5 rounded-xl border px-2.5 text-xs font-medium transition-opacity hover:opacity-90"
+              className="inline-flex h-8 w-full items-center justify-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold whitespace-nowrap transition-opacity hover:opacity-90"
               style={{
                 backgroundColor: 'var(--accent)',
                 borderColor: 'var(--accent)',
                 color: 'var(--accent-fg)',
               }}
             >
-              <span>Download Full Node</span>
+              <span>Download Node</span>
               <ExternalLink className="h-3 w-3 shrink-0" />
             </a>
             {onOpenSettings ? (
-              <Button variant="secondary" size="sm" onClick={onOpenSettings}>
-                <Settings className="h-3.5 w-3.5" />
+              <Button variant="secondary" size="sm" fullWidth onClick={onOpenSettings}>
+                <Settings className="h-3.5 w-3.5 shrink-0" />
                 <span>Connect Node</span>
               </Button>
             ) : null}

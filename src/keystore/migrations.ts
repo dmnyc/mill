@@ -174,7 +174,7 @@ export const DEFAULT_NODE_PROFILES: NodeProfile[] = [
   },
   {
     id: EXPLORER_BOOTSTRAP_NODE_ID,
-    label: 'Scruple Explorer (Read-Only)',
+    label: 'Scruple Explorer',
     url: EXPLORER_BOOTSTRAP_URL,
     network: 'mainnet',
     mode: 'explorer-readonly',
@@ -747,9 +747,14 @@ export function migratePublicMetadata(raw: unknown): PublicMetadata {
             n.mode === 'explorer-readonly' || id === EXPLORER_BOOTSTRAP_NODE_ID
               ? 'explorer-readonly'
               : 'rpc';
+          const rawLabel = typeof n.label === 'string' && n.label ? n.label : 'Scruple Node';
+          const label =
+            mode === 'explorer-readonly' && rawLabel === 'Scruple Explorer (Read-Only)'
+              ? 'Scruple Explorer'
+              : rawLabel;
           return {
             id,
-            label: typeof n.label === 'string' && n.label ? n.label : 'Scruple Node',
+            label,
             url:
               typeof n.url === 'string' && n.url
                 ? n.url
@@ -771,7 +776,7 @@ export function migratePublicMetadata(raw: unknown): PublicMetadata {
         ...rawNodeProfiles,
         {
           id: EXPLORER_BOOTSTRAP_NODE_ID,
-          label: 'Scruple Explorer (Read-Only)',
+          label: 'Scruple Explorer',
           url: EXPLORER_BOOTSTRAP_URL,
           network: 'mainnet' as const,
           mode: 'explorer-readonly' as const,

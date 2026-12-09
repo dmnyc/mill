@@ -34,6 +34,10 @@ export function ConnectionBar({ node, miner, onOpenSettings }: ConnectionBarProp
             ? 'Wrong net'
             : 'Offline';
 
+  const displayLabel = node.readOnly
+    ? node.label.replace(/\s*\(read-only\)\s*$/i, '')
+    : node.label;
+
   return (
     <footer
       className="relative z-20 flex items-center justify-between gap-2 border-t px-3.5 py-2 text-xs"
@@ -48,16 +52,16 @@ export function ConnectionBar({ node, miner, onOpenSettings }: ConnectionBarProp
         className="flex min-w-0 items-center gap-2 text-left cursor-pointer hover:opacity-90"
         title={
           node.readOnly
-            ? `${node.label} (${node.url}) — Read-only bootstrap (balances & history only)`
-            : `${node.label} (${node.url})`
+            ? `${displayLabel} (${node.url}) — Read-only bootstrap (balances & history only)`
+            : `${displayLabel} (${node.url})`
         }
       >
-        <StatusDot tone={tone} pulse={node.state === 'connecting'} label={node.label} />
+        <StatusDot tone={tone} pulse={node.state === 'connecting'} label={displayLabel} />
         <span
           className="truncate font-medium"
           style={{ color: 'var(--text-secondary)' }}
         >
-          {node.label}
+          {displayLabel}
         </span>
         {node.readOnly ? (
           <span
