@@ -4,8 +4,10 @@ import {
   ArrowRight,
   ArrowUpRight,
   CheckCircle2,
+  ChevronDown,
   ExternalLink,
   Eye,
+  EyeOff,
   KeyRound,
   Plus,
   RefreshCw,
@@ -147,7 +149,9 @@ export function WalletTab({
   onOpenSettings,
 }: WalletTabProps) {
   const { pushToast } = useToast();
+  const [addressesOpen, setAddressesOpen] = useState(false);
   const [receiveOpen, setReceiveOpen] = useState(false);
+  const [revealReceiveInModal, setRevealReceiveInModal] = useState(false);
   const [selectedReceiveIdx, setSelectedReceiveIdx] = useState<number>(0);
   const [derivingAddress, setDerivingAddress] = useState(false);
   const [manualSyncing, setManualSyncing] = useState(false);
@@ -884,7 +888,14 @@ export function WalletTab({
         </div>
 
         <div className="grid grid-cols-[1fr_auto_1fr] gap-2">
-          <Button variant="primary" size="lg" onClick={() => setReceiveOpen(true)}>
+          <Button
+            variant="primary"
+            size="lg"
+            onClick={() => {
+              setRevealReceiveInModal(false);
+              setReceiveOpen(true);
+            }}
+          >
             <ArrowDownLeft className="h-4 w-4 shrink-0" />
             <span>Receive</span>
           </Button>
@@ -915,67 +926,104 @@ export function WalletTab({
         </div>
       </Card>
 
-      {/* Primary Post-Quantum Address Card */}
-      <Card className="space-y-2.5">
-        <div className="flex items-center justify-between gap-2">
-          <span
-            className="text-[11px] font-semibold uppercase tracking-wide whitespace-nowrap"
-            style={{ color: 'var(--text-secondary)' }}
-          >
-            Receive Address #{activeReceiveRecord?.index ?? 0}
-          </span>
-          <span
-            className="shrink-0 rounded-md px-1.5 py-0.5 font-mono text-[10px] leading-none whitespace-nowrap"
-            style={{
-              backgroundColor: 'var(--accent-soft)',
-              color: 'var(--accent-strong)',
-            }}
-            title="SQIsign Level 1 · scruple-hd-v1"
-          >
-            SQIsign L1
-          </span>
-        </div>
-
-        <div
-          className="flex items-center justify-between gap-2 rounded-xl border px-3 py-2"
-          style={{
-            backgroundColor: 'var(--surface-soft)',
-            borderColor: 'var(--border-default)',
-          }}
+      {/* Collapsible Receive Addresses Bar (collapsed by default) */}
+      <Card className={addressesOpen ? 'space-y-2.5 py-3' : 'py-2.5'}>
+        <button
+          type="button"
+          onClick={() => setAddressesOpen((v) => !v)}
+          aria-expanded={addressesOpen}
+          className="flex w-full items-center justify-between gap-2 text-left cursor-pointer"
         >
-          <code
-            className="truncate text-[11px] font-mono"
-            style={{ color: 'var(--text-strong)' }}
-          >
-            {activeReceiveRecord?.address || primaryAddress || 'No address derived'}
-          </code>
-          {activeReceiveRecord?.address || primaryAddress ? (
-            <CopyButton
-              value={activeReceiveRecord?.address || primaryAddress}
-              label="Copy address"
-              compact
-              onCopied={() => pushToast('Bech32m address copied', 'success')}
+          <div className="flex min-w-0 items-center gap-2">
+            <span
+              className="text-[11px] font-semibold uppercase tracking-wide whitespace-nowrap"
+              style={{ color: 'var(--text-secondary)' }}
+            >
+              Receive Addresses
+            </span>
+            <span
+              className="shrink-0 rounded-md px-1.5 py-0.5 font-mono text-[10px] leading-none whitespace-nowrap"
+              style={{
+                backgroundColor: 'var(--surface-soft)',
+                color: 'var(--text-subtle)',
+              }}
+            >
+              {receiveAddresses.length}
+            </span>
+          </div>
+
+          <div className="flex shrink-0 items-center gap-1.5">
+            <span
+              className="rounded-md px-1.5 py-0.5 font-mono text-[10px] leading-none whitespace-nowrap"
+              style={{
+                backgroundColor: 'var(--accent-soft)',
+                color: 'var(--accent-strong)',
+              }}
+              title="SQIsign Level 1 · scruple-hd-v1"
+            >
+              SQIsign L1
+            </span>
+            <ChevronDown
+              className={`h-3.5 w-3.5 shrink-0 transition-transform duration-150 ${addressesOpen ? 'rotate-180' : ''}`}
+              style={{ color: 'var(--text-subtle)' }}
             />
-          ) : null}
-        </div>
+          </div>
+        </button>
 
-        <div
-          className="flex items-center justify-between text-[11px]"
-          style={{ color: 'var(--text-subtle)' }}
-        >
-          <span>
-            {receiveAddresses.length}{' '}
-            {receiveAddresses.length === 1 ? 'derived address' : 'derived addresses'}
-          </span>
-          <button
-            type="button"
-            onClick={() => setReceiveOpen(true)}
-            className="font-medium underline-offset-2 hover:underline cursor-pointer"
-            style={{ color: 'var(--accent-strong)' }}
-          >
-            Manage addresses
-          </button>
-        </div>
+        {addressesOpen ? (
+          <div className="space-y-2.5 pt-0.5">
+            <div
+              className="flex items-center justify-between gap-2 rounded-xl border px-3 py-2"
+              style={{
+                backgroundColor: 'var(--surface-soft)',
+                borderColor: 'var(--border-default)',
+              }}
+            >
+              <div className="min-w-0 flex-1">
+                <HiddenValue
+                  hidden={metadata.hideBalances}
+                  size="sm"
+                  grains={5}
+                  label="Hidden address"
+                  className="block max-w-full"
+                >
+                  <code
+                    className="block truncate text-[11px] font-mono"
+                    style={{ color: 'var(--text-strong)' }}
+                  >
+                    {activeReceiveRecord?.address || primaryAddress || 'No address derived'}
+                  </code>
+                </HiddenValue>
+              </div>
+              {activeReceiveRecord?.address || primaryAddress ? (
+                <CopyButton
+                  value={activeReceiveRecord?.address || primaryAddress}
+                  label="Copy address"
+                  compact
+                  onCopied={() => pushToast('Bech32m address copied', 'success')}
+                />
+              ) : null}
+            </div>
+
+            <div
+              className="flex items-center justify-between text-[11px]"
+              style={{ color: 'var(--text-subtle)' }}
+            >
+              <span>Active #{activeReceiveRecord?.index ?? 0}</span>
+              <button
+                type="button"
+                onClick={() => {
+                  setRevealReceiveInModal(false);
+                  setReceiveOpen(true);
+                }}
+                className="font-medium underline-offset-2 hover:underline cursor-pointer"
+                style={{ color: 'var(--accent-strong)' }}
+              >
+                Manage addresses
+              </button>
+            </div>
+          </div>
+        ) : null}
       </Card>
 
       {/* Recent Activity Card */}
@@ -1105,106 +1153,171 @@ export function WalletTab({
       <Modal
         open={receiveOpen}
         title="Receive Scruple (℈ XSL)"
-        onClose={() => setReceiveOpen(false)}
+        onClose={() => {
+          setReceiveOpen(false);
+          setRevealReceiveInModal(false);
+        }}
       >
-        <div className="space-y-3">
-          <div className="flex flex-col items-center gap-2.5">
-            <div
-              className="rounded-xl border p-3"
-              style={{
-                backgroundColor: 'var(--surface-card)',
-                borderColor: 'var(--border-default)',
-              }}
-            >
-              <QRCodeSVG
-                value={activeReceiveRecord?.address || primaryAddress || 'scruple:'}
-                size={164}
-                bgColor={qrColors.bg}
-                fgColor={qrColors.fg}
-                level="M"
-              />
-            </div>
-
-            <code
-              className="w-full break-all rounded-xl border p-2.5 text-center font-mono text-[11px]"
-              style={{
-                backgroundColor: 'var(--surface-soft)',
-                borderColor: 'var(--border-default)',
-                color: 'var(--text-strong)',
-              }}
-            >
-              {activeReceiveRecord?.address || primaryAddress}
-            </code>
-
-            <div className="flex w-full items-center justify-between gap-2">
-              <CopyButton
-                value={activeReceiveRecord?.address || primaryAddress}
-                label="Copy Bech32m"
-                onCopied={() => pushToast('Address copied to clipboard', 'success')}
-              />
-              <Button
-                variant="secondary"
-                size="sm"
-                loading={derivingAddress}
-                onClick={() => void handleDeriveNextReceive()}
-              >
-                <Sparkles className="h-3.5 w-3.5" />
-                <span>New Address</span>
-              </Button>
-            </div>
-          </div>
-
-          {derivingAddress ? (
-            <div className="flex justify-center">
-              <LoadingPill label="Deriving SQIsign L1 key…" />
-            </div>
-          ) : null}
-
-          <div className="space-y-1.5">
-            <p
-              className="text-[11px] font-medium uppercase tracking-wide"
-              style={{ color: 'var(--text-secondary)' }}
-            >
-              Derived Receive Addresses (Even HD Indices)
-            </p>
-            <div className="max-h-36 space-y-1 overflow-y-auto pr-0.5">
-              {receiveAddresses.map((rec) => {
-                const selected = rec.index === activeReceiveRecord?.index;
-                return (
-                  <button
-                    key={rec.index}
-                    type="button"
-                    onClick={() => setSelectedReceiveIdx(rec.index)}
-                    className="flex w-full items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-left transition-colors cursor-pointer"
-                    style={{
-                      backgroundColor: selected ? 'var(--accent-soft)' : 'var(--surface-soft)',
-                      borderColor: selected ? 'var(--accent-border)' : 'var(--border-default)',
-                    }}
-                  >
-                    <span
-                      className="shrink-0 font-mono text-[10px] font-semibold"
-                      style={{ color: selected ? 'var(--accent-strong)' : 'var(--text-subtle)' }}
+        {(() => {
+          const maskReceiveAddress = metadata.hideBalances && !revealReceiveInModal;
+          return (
+            <div className="space-y-3">
+              <div className="flex flex-col items-center gap-2.5">
+                <div
+                  className="rounded-xl border p-3"
+                  style={{
+                    backgroundColor: 'var(--surface-card)',
+                    borderColor: 'var(--border-default)',
+                  }}
+                >
+                  {maskReceiveAddress ? (
+                    <div
+                      className="flex h-[164px] w-[164px] flex-col items-center justify-center gap-2 rounded-lg border border-dashed px-3 text-center"
+                      style={{
+                        backgroundColor: 'var(--surface-soft)',
+                        borderColor: 'var(--border-default)',
+                      }}
                     >
-                      #{rec.index}
-                    </span>
+                      <EyeOff className="h-5 w-5" style={{ color: 'var(--accent-strong)' }} />
+                      <p className="text-[11px] font-medium" style={{ color: 'var(--text-secondary)' }}>
+                        Address hidden
+                      </p>
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        onClick={() => setRevealReceiveInModal(true)}
+                      >
+                        <Eye className="h-3.5 w-3.5" />
+                        <span>Reveal</span>
+                      </Button>
+                    </div>
+                  ) : (
+                    <QRCodeSVG
+                      value={activeReceiveRecord?.address || primaryAddress || 'scruple:'}
+                      size={164}
+                      bgColor={qrColors.bg}
+                      fgColor={qrColors.fg}
+                      level="M"
+                    />
+                  )}
+                </div>
+
+                {metadata.hideBalances && revealReceiveInModal ? (
+                  <button
+                    type="button"
+                    onClick={() => setRevealReceiveInModal(false)}
+                    className="inline-flex items-center gap-1 text-[11px] font-medium underline-offset-2 hover:underline cursor-pointer"
+                    style={{ color: 'var(--text-subtle)' }}
+                  >
+                    <EyeOff className="h-3 w-3" />
+                    <span>Hide address again</span>
+                  </button>
+                ) : null}
+
+                <div
+                  className="flex w-full items-center justify-center rounded-xl border p-2.5 text-center"
+                  style={{
+                    backgroundColor: 'var(--surface-soft)',
+                    borderColor: 'var(--border-default)',
+                  }}
+                >
+                  <HiddenValue
+                    hidden={maskReceiveAddress}
+                    size="sm"
+                    grains={6}
+                    label="Hidden address"
+                    className="max-w-full"
+                  >
                     <code
-                      className="min-w-0 flex-1 truncate font-mono text-[10px]"
+                      className="block break-all font-mono text-[11px]"
                       style={{ color: 'var(--text-strong)' }}
                     >
-                      {rec.address}
+                      {activeReceiveRecord?.address || primaryAddress}
                     </code>
-                    {selected ? (
-                      <CheckCircle2
-                        className="h-3.5 w-3.5 shrink-0"
-                        style={{ color: 'var(--accent-strong)' }}
-                      />
-                    ) : null}
-                  </button>
-                );
-              })}
+                  </HiddenValue>
+                </div>
+
+                <div className="flex w-full items-center justify-between gap-2">
+                  <CopyButton
+                    value={activeReceiveRecord?.address || primaryAddress}
+                    label="Copy Bech32m"
+                    onCopied={() => pushToast('Address copied to clipboard', 'success')}
+                  />
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    loading={derivingAddress}
+                    onClick={() => void handleDeriveNextReceive()}
+                  >
+                    <Sparkles className="h-3.5 w-3.5" />
+                    <span>New Address</span>
+                  </Button>
+                </div>
+              </div>
+
+              {derivingAddress ? (
+                <div className="flex justify-center">
+                  <LoadingPill label="Deriving SQIsign L1 key…" />
+                </div>
+              ) : null}
+
+              <div className="space-y-1.5">
+                <p
+                  className="text-[11px] font-medium uppercase tracking-wide"
+                  style={{ color: 'var(--text-secondary)' }}
+                >
+                  Derived Receive Addresses (Even HD Indices)
+                </p>
+                <div className="max-h-36 space-y-1 overflow-y-auto pr-0.5">
+                  {receiveAddresses.map((rec) => {
+                    const selected = rec.index === activeReceiveRecord?.index;
+                    return (
+                      <button
+                        key={rec.index}
+                        type="button"
+                        onClick={() => setSelectedReceiveIdx(rec.index)}
+                        className="flex w-full items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-left transition-colors cursor-pointer"
+                        style={{
+                          backgroundColor: selected ? 'var(--accent-soft)' : 'var(--surface-soft)',
+                          borderColor: selected ? 'var(--accent-border)' : 'var(--border-default)',
+                        }}
+                      >
+                        <span
+                          className="shrink-0 font-mono text-[10px] font-semibold"
+                          style={{ color: selected ? 'var(--accent-strong)' : 'var(--text-subtle)' }}
+                        >
+                          #{rec.index}
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <HiddenValue
+                            hidden={maskReceiveAddress}
+                            size="sm"
+                            grains={4}
+                            label="Hidden address"
+                            className="block max-w-full"
+                          >
+                            <code
+                              className="block truncate font-mono text-[10px]"
+                              style={{ color: 'var(--text-strong)' }}
+                            >
+                              {rec.address}
+                            </code>
+                          </HiddenValue>
+                        </div>
+                        {selected ? (
+                          <CheckCircle2
+                            className="h-3.5 w-3.5 shrink-0"
+                            style={{ color: 'var(--accent-strong)' }}
+                          />
+                        ) : null}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
             </div>
-          </div>
-        </div>
+          );
+        })()}
       </Modal>
 
       {/* Live Send & Broadcast Modal */}

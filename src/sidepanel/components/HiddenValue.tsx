@@ -8,11 +8,12 @@ export interface HiddenValueProps {
   children: ReactNode;
   grains?: number;
   size?: 'sm' | 'md' | 'lg';
+  label?: string;
   className?: string;
 }
 
 /**
- * Privacy mask component that obscures sensitive balances using compact single
+ * Privacy mask component that obscures sensitive balances and addresses using compact
  * Mill grain glyphs scattered at varied angles when privacy mode is enabled.
  */
 export function HiddenValue({
@@ -20,6 +21,7 @@ export function HiddenValue({
   children,
   grains = 4,
   size = 'md',
+  label = 'Hidden balance',
   className = '',
 }: HiddenValueProps) {
   if (!hidden) {
@@ -36,8 +38,8 @@ export function HiddenValue({
         .filter(Boolean)
         .join(' ')}
       style={{ color: 'var(--accent)' }}
-      aria-label="Hidden balance"
-      title="Hidden balance (toggle eye icon to reveal)"
+      aria-label={label}
+      title={`${label} (toggle eye icon to reveal)`}
     >
       {Array.from({ length: grains }, (_, idx) => {
         const angle = GRAIN_ANGLES[(idx + angleOffset) % GRAIN_ANGLES.length];

@@ -460,13 +460,13 @@ export function SettingsTab({
               Privacy Mask
             </p>
             <p className="text-[11px]" style={{ color: 'var(--text-subtle)' }}>
-              Hide balances behind grain glyphs
+              Hide balances and receive addresses
             </p>
           </div>
           <Switch
             checked={metadata.hideBalances}
             onChange={(checked) => void onUpdateSettings({ hideBalances: checked })}
-            ariaLabel="Toggle balance privacy mask"
+            ariaLabel="Toggle balance and address privacy mask"
           />
         </div>
 

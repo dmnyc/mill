@@ -1,4 +1,4 @@
-import { Coins, Eye, Lock, Moon, Radio, Settings, Sun, Wallet } from 'lucide-react';
+import { Coins, Eye, EyeOff, Lock, Moon, Radio, Settings, Sun, Wallet } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
 import type { EngineStatusSnapshot, SettingsPatch, ThemeMode } from '../src/engine/protocol';
 import { ConnectionBar } from '../src/sidepanel/components/ConnectionBar';
@@ -261,6 +261,7 @@ function SidePanelFrame({
   activeTab,
   status,
   theme,
+  onTogglePrivacy,
   children,
 }: {
   title: string;
@@ -269,6 +270,7 @@ function SidePanelFrame({
   activeTab?: MainTabId;
   status: EngineStatusSnapshot;
   theme: ThemeMode;
+  onTogglePrivacy?: () => void;
   children: ReactNode;
 }) {
   const tabs: Array<{ id: MainTabId; label: string; Icon: typeof Wallet }> = [
@@ -322,8 +324,20 @@ function SidePanelFrame({
                 </span>
               </div>
               <div className="flex items-center gap-1.5">
-                <IconButton label="Hide balances">
-                  <Eye className="h-3.5 w-3.5" />
+                <IconButton
+                  label={
+                    status.metadata.hideBalances
+                      ? 'Show balances and addresses'
+                      : 'Hide balances and addresses'
+                  }
+                  active={status.metadata.hideBalances}
+                  onClick={onTogglePrivacy}
+                >
+                  {status.metadata.hideBalances ? (
+                    <EyeOff className="h-3.5 w-3.5" />
+                  ) : (
+                    <Eye className="h-3.5 w-3.5" />
+                  )}
                 </IconButton>
                 <IconButton label="Toggle theme">
                   {theme === 'dark' ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
@@ -407,8 +421,13 @@ function isBareFromUrl(): boolean {
   return new URLSearchParams(window.location.search).get('bare') === '1';
 }
 
+function initialPrivacyFromUrl(): boolean {
+  return new URLSearchParams(window.location.search).get('privacy') === '1';
+}
+
 export function DesignBoard() {
   const [theme, setTheme] = useState<ThemeMode>(initialThemeFromUrl);
+  const [hideBalances, setHideBalances] = useState<boolean>(initialPrivacyFromUrl);
   const [width, setWidth] = useState<number>(360);
   const [screen, setScreen] = useState<ScreenKey>(initialScreenFromUrl);
   const bare = isBareFromUrl();
@@ -431,12 +450,12 @@ export function DesignBoard() {
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
-    setWalletStatus((s) => ({ ...s, metadata: { ...s.metadata, theme } }));
-    setNostrEmptyStatus((s) => ({ ...s, metadata: { ...s.metadata, theme } }));
-    setNostrActiveStatus((s) => ({ ...s, metadata: { ...s.metadata, theme } }));
-    setSettingsExplorerStatus((s) => ({ ...s, metadata: { ...s.metadata, theme } }));
-    setSettingsLocalStatus((s) => ({ ...s, metadata: { ...s.metadata, theme } }));
-  }, [theme]);
+    setWalletStatus((s) => ({ ...s, metadata: { ...s.metadata, theme, hideBalances } }));
+    setNostrEmptyStatus((s) => ({ ...s, metadata: { ...s.metadata, theme, hideBalances } }));
+    setNostrActiveStatus((s) => ({ ...s, metadata: { ...s.metadata, theme, hideBalances } }));
+    setSettingsExplorerStatus((s) => ({ ...s, metadata: { ...s.metadata, theme, hideBalances } }));
+    setSettingsLocalStatus((s) => ({ ...s, metadata: { ...s.metadata, theme, hideBalances } }));
+  }, [theme, hideBalances]);
 
   useEffect(() => {
     if (screen !== 'board') return;
@@ -563,6 +582,20 @@ export function DesignBoard() {
 
             <button
               type="button"
+              onClick={() => setHideBalances((v) => !v)}
+              className="inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-semibold cursor-pointer"
+              style={{
+                backgroundColor: hideBalances ? 'var(--accent-soft)' : 'var(--surface-soft)',
+                borderColor: hideBalances ? 'var(--accent-border)' : 'var(--border-default)',
+                color: hideBalances ? 'var(--accent-strong)' : 'var(--text-strong)',
+              }}
+            >
+              {hideBalances ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+              <span>{hideBalances ? 'Privacy On' : 'Privacy'}</span>
+            </button>
+
+            <button
+              type="button"
               onClick={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
               className="inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-semibold cursor-pointer"
               style={{
@@ -627,6 +660,7 @@ export function DesignBoard() {
               activeTab="wallet"
               status={walletStatus}
               theme={theme}
+              onTogglePrivacy={() => setHideBalances((v) => !v)}
             >
               <WalletTab
                 status={walletStatus}
@@ -644,6 +678,7 @@ export function DesignBoard() {
               activeTab="coins"
               status={walletStatus}
               theme={theme}
+              onTogglePrivacy={() => setHideBalances((v) => !v)}
             >
               <CoinsTab
                 status={walletStatus}

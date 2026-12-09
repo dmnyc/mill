@@ -178,7 +178,11 @@ function MillSidePanelShell() {
 
             <div className="flex items-center gap-1.5">
               <IconButton
-                label={status.metadata.hideBalances ? 'Show balances' : 'Hide balances'}
+                label={
+                  status.metadata.hideBalances
+                    ? 'Show balances and addresses'
+                    : 'Hide balances and addresses'
+                }
                 active={status.metadata.hideBalances}
                 onClick={() =>
                   void handleUpdateSettings({ hideBalances: !status.metadata.hideBalances })
