@@ -159,12 +159,12 @@ export interface FieldProps {
 
 export function Field({ label, htmlFor, hint, error, trailing, children }: FieldProps) {
   return (
-    <div className="space-y-1.5">
-      <div className="flex items-center justify-between gap-2">
+    <div>
+      <div className="mb-2.5 flex items-center justify-between gap-2">
         <label
           htmlFor={htmlFor}
-          className="min-w-0 text-xs font-semibold leading-snug tracking-tight"
-          style={{ color: 'var(--text-secondary)' }}
+          className="min-w-0 text-[10.5px] font-semibold uppercase leading-none tracking-[0.08em]"
+          style={{ color: 'var(--text-subtle)' }}
         >
           {label}
         </label>
@@ -172,9 +172,11 @@ export function Field({ label, htmlFor, hint, error, trailing, children }: Field
       </div>
       {children}
       {error ? (
-        <ErrorText>{error}</ErrorText>
+        <div className="mt-2">
+          <ErrorText>{error}</ErrorText>
+        </div>
       ) : hint ? (
-        <p className="text-[11px] leading-relaxed text-pretty" style={{ color: 'var(--text-subtle)' }}>
+        <p className="mt-2 text-[11px] leading-relaxed text-pretty" style={{ color: 'var(--text-subtle)' }}>
           {hint}
         </p>
       ) : null}
