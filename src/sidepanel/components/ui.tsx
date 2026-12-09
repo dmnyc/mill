@@ -392,8 +392,8 @@ export function WelcomeShell({
   return (
     <div className="relative z-10 flex min-h-full flex-col justify-between px-5 py-6">
       <div className="my-auto space-y-5">
-        <div className="flex flex-col items-center text-center space-y-2.5">
-          <MillLogo className="h-9 w-auto" accentStalk />
+        <div className="flex flex-col items-center text-center space-y-3">
+          <MillLogo className="h-16 w-auto" accentStalk />
           <p
             className="text-sm leading-relaxed text-balance max-w-[320px]"
             style={{ color: 'var(--text-secondary)' }}
