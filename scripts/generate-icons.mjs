@@ -11,21 +11,26 @@ const symbolPath = path.join(iconsDir, 'mill-symbol.svg');
 const SIZES = [16, 32, 48, 128];
 
 const symbolSvg = fs.readFileSync(symbolPath, 'utf8');
-const innerGroupMatch = symbolSvg.match(/<g fill="currentColor">([\s\S]*?)<\/g>/);
-if (!innerGroupMatch) {
-  throw new Error('Could not extract grain stalk paths from public/icons/mill-symbol.svg');
+const pathMatches = [...symbolSvg.matchAll(/<path\b[^>]*\/>/g)].map((m) => m[0]);
+if (pathMatches.length < 2) {
+  throw new Error('Could not extract top three grain shapes from public/icons/mill-symbol.svg');
 }
-const grainPaths = innerGroupMatch[1].trim();
+
+// The square extension icon uses only the top three grain shapes (top kernel + upper pair),
+// omitting the lower tiers and vertical stalk so the mark stays bold and legible at 16px–128px.
+// Bounds in mill-symbol.svg coordinate space: x ∈ [8, 56] (w=48, cx=32), y ∈ [6, 65] (h=59, cy=35.5).
+const topThreeGrainPaths = `${pathMatches[0]}\n    ${pathMatches[1]}`;
 
 function buildBadgeSvg(size) {
-  // Slightly fuller badge framing at small sizes for crisp browser toolbar legibility.
+  // Slightly fuller framing at 16px/32px for crisp browser toolbar legibility.
   const inset = size <= 32 ? 2 : 4;
   const rectSize = 128 - inset * 2;
   const radius = size <= 32 ? 26 : 28;
   const strokeWidth = size <= 16 ? 0 : 2.5;
-  const scale = size <= 32 ? 0.69 : 0.65;
+  const scale = size <= 32 ? 1.56 : 1.44;
+  // Optical vertical centering (slightly above geometric midpoint to balance pointed apex).
   const tx = (64 - 32 * scale).toFixed(3);
-  const ty = (64 - 83.5 * scale).toFixed(3);
+  const ty = (64 - 36.2 * scale).toFixed(3);
 
   const borderRect =
     strokeWidth > 0
@@ -36,7 +41,7 @@ function buildBadgeSvg(size) {
   <rect x="${inset}" y="${inset}" width="${rectSize}" height="${rectSize}" rx="${radius}" fill="#12100b" />
   ${borderRect}
   <g transform="translate(${tx}, ${ty}) scale(${scale})" fill="#c4923f">
-    ${grainPaths}
+    ${topThreeGrainPaths}
   </g>
 </svg>`;
 }
