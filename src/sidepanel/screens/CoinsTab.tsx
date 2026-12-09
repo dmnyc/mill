@@ -46,7 +46,7 @@ export function CoinsTab({ status }: CoinsTabProps) {
               Spendable
             </p>
             <div className="mt-1">
-              <HiddenValue hidden={metadata.hideBalances} size="sm" stalks={3}>
+              <HiddenValue hidden={metadata.hideBalances} size="sm" grains={3}>
                 <TelemetryNumber size="sm" value={spendable} />
               </HiddenValue>
             </div>
@@ -63,7 +63,7 @@ export function CoinsTab({ status }: CoinsTabProps) {
               Immature Coinbase
             </p>
             <div className="mt-1">
-              <HiddenValue hidden={metadata.hideBalances} size="sm" stalks={3}>
+              <HiddenValue hidden={metadata.hideBalances} size="sm" grains={3}>
                 <TelemetryNumber size="sm" value={zero} />
               </HiddenValue>
             </div>

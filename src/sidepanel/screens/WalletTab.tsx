@@ -502,7 +502,7 @@ export function WalletTab({ status, onToggleUnit, onStatusChange }: WalletTabPro
               </span>
             </div>
             <div className="mt-1 flex items-baseline gap-1.5">
-              <HiddenValue hidden={metadata.hideBalances} size="lg" stalks={5}>
+              <HiddenValue hidden={metadata.hideBalances} size="lg" grains={5}>
                 <TelemetryNumber
                   size="xl"
                   value={unit === 'xsl' ? `${XSL_GLYPH} ${formattedPrimary}` : formattedPrimary}
@@ -511,7 +511,7 @@ export function WalletTab({ status, onToggleUnit, onStatusChange }: WalletTabPro
               </HiddenValue>
             </div>
             <div className="mt-1 text-[11px]" style={{ color: 'var(--text-subtle)' }}>
-              <HiddenValue hidden={metadata.hideBalances} size="sm" stalks={3}>
+              <HiddenValue hidden={metadata.hideBalances} size="sm" grains={3}>
                 <span className="font-mono">{formattedSecondary}</span>
               </HiddenValue>
             </div>

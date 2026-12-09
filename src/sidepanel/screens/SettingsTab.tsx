@@ -186,7 +186,7 @@ export function SettingsTab({
               Privacy Mask
             </p>
             <p className="text-[11px]" style={{ color: 'var(--text-subtle)' }}>
-              Hide balances behind grain stalk glyphs
+              Hide balances behind grain glyphs
             </p>
           </div>
           <Switch

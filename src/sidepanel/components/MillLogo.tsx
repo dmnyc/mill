@@ -81,3 +81,29 @@ export function MillSymbol({
     </svg>
   );
 }
+
+/**
+ * Single Mill grain kernel glyph (the top kernel of the grain stalk).
+ * Used for compact privacy masks and inline grain indicators.
+ */
+export function MillGrain({
+  className = 'h-3.5 w-auto',
+  ...rest
+}: SVGProps<SVGSVGElement>) {
+  return (
+    <svg
+      xmlns="http://www.w3.org/2000/svg"
+      viewBox="22 4 20 40"
+      fill="none"
+      role="img"
+      aria-label="Mill grain"
+      className={className}
+      {...rest}
+    >
+      <path
+        fill="currentColor"
+        d="M32 6 C43 14.5 43 32.5 32 42 C21 32.5 21 14.5 32 6 Z"
+      />
+    </svg>
+  );
+}
