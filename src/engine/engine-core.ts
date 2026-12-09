@@ -53,6 +53,7 @@ import {
   nip44Encrypt,
   signNostrEvent,
 } from '../nostr/crypto';
+import { decodeBase64Bytes, uploadImageToBlossom } from '../nostr/blossom';
 import { nip49DecryptOffThread, nip49EncryptOffThread } from '../nostr/nip49';
 import { NostrPermissionsStore } from '../nostr/permissions';
 import {
@@ -2193,6 +2194,31 @@ export class MillEngine {
           okRelays: pubRes.okRelays,
           failedRelays: pubRes.failedRelays,
         } as EngineResponseMap[R['type']];
+      }
+
+      case 'NOSTR_BLOSSOM_UPLOAD': {
+        if (this.getVaultState() !== 'unlocked' || !this.unlockedPayload) {
+          throw new Error('Vault must be unlocked to sign a Blossom upload');
+        }
+        if (request.payload.approved !== true) {
+          throw new Error('Explicit user approval is required before uploading to Blossom');
+        }
+        await this.touchActivity();
+        const ts = this.now();
+        const identity = this.resolveNostrIdentity(request.payload.identityId);
+        if (!identity) {
+          throw new Error('No Nostr identity available');
+        }
+        const bytes = decodeBase64Bytes(request.payload.fileBase64);
+        const uploaded = await uploadImageToBlossom({
+          bytes,
+          mimeType: request.payload.mimeType,
+          privkeyHex: identity.privkeyHex,
+          purpose: request.payload.purpose,
+          nowSec: Math.floor(ts / 1000),
+          fetchImpl: this.fetchImpl,
+        });
+        return uploaded as EngineResponseMap[R['type']];
       }
 
       case 'NOSTR_DELETE': {

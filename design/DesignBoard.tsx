@@ -4,7 +4,7 @@ import type { EngineStatusSnapshot, SettingsPatch, ThemeMode } from '../src/engi
 import { ConnectionBar } from '../src/sidepanel/components/ConnectionBar';
 import { MillLogo } from '../src/sidepanel/components/MillLogo';
 import { ToastProvider } from '../src/sidepanel/components/Toast';
-import { IconButton } from '../src/sidepanel/components/ui';
+import { IconButton, ModalPortalContext } from '../src/sidepanel/components/ui';
 import type { MainTabId } from '../src/sidepanel/navigation';
 import { CoinsTab } from '../src/sidepanel/screens/CoinsTab';
 import { NostrTab } from '../src/sidepanel/screens/NostrTab';
@@ -291,6 +291,8 @@ function SidePanelFrame({
     { id: 'settings', label: 'Settings', Icon: Settings },
   ];
 
+  const [frameEl, setFrameEl] = useState<HTMLDivElement | null>(null);
+
   const frameHeight = (() => {
     const raw = Number(new URLSearchParams(window.location.search).get('h'));
     return Number.isFinite(raw) && raw >= 640 && raw <= 2200 ? Math.round(raw) : 760;
@@ -308,8 +310,9 @@ function SidePanelFrame({
       </div>
 
       <div
+        ref={setFrameEl}
         data-theme={theme}
-        className="flex flex-col overflow-hidden rounded-2xl border shadow-2xl"
+        className="relative flex flex-col overflow-hidden rounded-2xl border shadow-2xl"
         style={{
           width,
           height: frameHeight,
@@ -318,84 +321,86 @@ function SidePanelFrame({
           color: 'var(--text-strong)',
         }}
       >
-        {activeTab ? (
-          <>
-            <header
-              className="flex items-center justify-between gap-2 border-b px-3.5 py-2.5"
-              style={{
-                backgroundColor: 'var(--surface-card)',
-                borderColor: 'var(--border-default)',
-              }}
-            >
-              <div className="flex items-center gap-2">
-                <MillLogo className="h-6 w-auto" accentStalk />
-                <span
-                  className="rounded-md px-1.5 py-0.5 font-mono text-[10px] uppercase"
-                  style={{
-                    backgroundColor: 'var(--accent-soft)',
-                    color: 'var(--accent-strong)',
-                  }}
-                >
-                  ℈ XSL
-                </span>
-              </div>
-              <div className="flex items-center gap-1.5">
-                <IconButton
-                  label={
-                    status.metadata.hideBalances
-                      ? 'Show balances and addresses'
-                      : 'Hide balances and addresses'
-                  }
-                  active={status.metadata.hideBalances}
-                  onClick={onTogglePrivacy}
-                >
-                  {status.metadata.hideBalances ? (
-                    <EyeOff className="h-3.5 w-3.5" />
-                  ) : (
-                    <Eye className="h-3.5 w-3.5" />
-                  )}
-                </IconButton>
-                <IconButton label="Toggle theme">
-                  {theme === 'dark' ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
-                </IconButton>
-                <IconButton label="Lock vault">
-                  <Lock className="h-3.5 w-3.5" />
-                </IconButton>
-              </div>
-            </header>
-
-            <nav
-              className="grid grid-cols-4 gap-1 border-b px-2 py-1.5"
-              style={{
-                backgroundColor: 'var(--surface-soft)',
-                borderColor: 'var(--border-default)',
-              }}
-            >
-              {tabs.map(({ id, label, Icon }) => {
-                const active = id === activeTab;
-                return (
-                  <div
-                    key={id}
-                    className="flex items-center justify-center gap-1 rounded-lg py-1.5 text-[11px] font-semibold"
+        <ModalPortalContext.Provider value={frameEl}>
+          {activeTab ? (
+            <>
+              <header
+                className="flex items-center justify-between gap-2 border-b px-3.5 py-2.5"
+                style={{
+                  backgroundColor: 'var(--surface-card)',
+                  borderColor: 'var(--border-default)',
+                }}
+              >
+                <div className="flex items-center gap-2">
+                  <MillLogo className="h-6 w-auto" accentStalk />
+                  <span
+                    className="rounded-md px-1.5 py-0.5 font-mono text-[10px] uppercase"
                     style={{
-                      backgroundColor: active ? 'var(--surface-card)' : 'transparent',
-                      color: active ? 'var(--accent-strong)' : 'var(--text-secondary)',
+                      backgroundColor: 'var(--accent-soft)',
+                      color: 'var(--accent-strong)',
                     }}
                   >
-                    <Icon className="h-3.5 w-3.5" />
-                    <span className="truncate">{label}</span>
-                  </div>
-                );
-              })}
-            </nav>
+                    ℈ XSL
+                  </span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <IconButton
+                    label={
+                      status.metadata.hideBalances
+                        ? 'Show balances and addresses'
+                        : 'Hide balances and addresses'
+                    }
+                    active={status.metadata.hideBalances}
+                    onClick={onTogglePrivacy}
+                  >
+                    {status.metadata.hideBalances ? (
+                      <EyeOff className="h-3.5 w-3.5" />
+                    ) : (
+                      <Eye className="h-3.5 w-3.5" />
+                    )}
+                  </IconButton>
+                  <IconButton label="Toggle theme">
+                    {theme === 'dark' ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
+                  </IconButton>
+                  <IconButton label="Lock vault">
+                    <Lock className="h-3.5 w-3.5" />
+                  </IconButton>
+                </div>
+              </header>
 
-            <main className="flex-1 overflow-y-auto px-3 py-3">{children}</main>
-          </>
-        ) : (
-          <div className="flex-1 overflow-y-auto">{children}</div>
-        )}
+              <nav
+                className="grid grid-cols-4 gap-1 border-b px-2 py-1.5"
+                style={{
+                  backgroundColor: 'var(--surface-soft)',
+                  borderColor: 'var(--border-default)',
+                }}
+              >
+                {tabs.map(({ id, label, Icon }) => {
+                  const active = id === activeTab;
+                  return (
+                    <div
+                      key={id}
+                      className="flex items-center justify-center gap-1 rounded-lg py-1.5 text-[11px] font-semibold"
+                      style={{
+                        backgroundColor: active ? 'var(--surface-card)' : 'transparent',
+                        color: active ? 'var(--accent-strong)' : 'var(--text-secondary)',
+                      }}
+                    >
+                      <Icon className="h-3.5 w-3.5" />
+                      <span className="truncate">{label}</span>
+                    </div>
+                  );
+                })}
+              </nav>
 
-        <ConnectionBar node={status.node} />
+              <main className="flex-1 overflow-y-auto px-3 py-3">{children}</main>
+            </>
+          ) : (
+            <div className="flex-1 overflow-y-auto">{children}</div>
+          )}
+
+          <ConnectionBar node={status.node} />
+        </ModalPortalContext.Provider>
       </div>
     </section>
   );
@@ -787,7 +792,7 @@ export function DesignBoard() {
 
           {screen === 'nostr-edit-profile' ? (
             <SidePanelFrame
-              title="04c · Edit Profile (kind:0)"
+              title="04c · Edit Profile"
               width={width}
               activeTab="nostr"
               status={nostrActiveStatus}

@@ -389,6 +389,16 @@ export type EngineRequest =
         relays?: NostrRelayMap;
       };
     }
+  | {
+      type: 'NOSTR_BLOSSOM_UPLOAD';
+      payload: {
+        identityId?: string;
+        purpose: 'avatar' | 'banner';
+        fileBase64: string;
+        mimeType: string;
+        approved: boolean;
+      };
+    }
   | { type: 'NOSTR_DELETE'; payload: { identityId: string } }
   | { type: 'NOSTR_EXPORT_NSEC'; payload: { identityId?: string; password: string } }
   | { type: 'NOSTR_EXPORT_NIP49'; payload: { identityId?: string; nip49Password: string } }
@@ -536,6 +546,13 @@ export interface EngineResponseMap {
     eventId: string;
     okRelays: string[];
     failedRelays: Array<{ url: string; reason: string }>;
+  };
+  NOSTR_BLOSSOM_UPLOAD: {
+    url: string;
+    sha256: string;
+    size: number;
+    type: string;
+    server: string;
   };
   NOSTR_DELETE: EngineStatusSnapshot;
   NOSTR_EXPORT_NSEC: {

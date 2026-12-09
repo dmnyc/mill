@@ -1,7 +1,10 @@
 import { Check, Copy, X } from 'lucide-react';
 import {
+  createContext,
   forwardRef,
+  useContext,
   useEffect,
+  useRef,
   useState,
   type ButtonHTMLAttributes,
   type CSSProperties,
@@ -10,6 +13,7 @@ import {
   type ReactNode,
   type TextareaHTMLAttributes,
 } from 'react';
+import { createPortal } from 'react-dom';
 import { MillLogo } from './MillLogo';
 
 export type ButtonVariant = 'primary' | 'secondary' | 'ghost' | 'danger';
@@ -561,6 +565,8 @@ export function InlineCopyText({
   );
 }
 
+export const ModalPortalContext = createContext<HTMLElement | null>(null);
+
 export function Modal({
   open,
   title,
@@ -574,8 +580,14 @@ export function Modal({
   onClose: () => void;
   children: ReactNode;
 }) {
+  const portalHost = useContext(ModalPortalContext);
+  const bodyRef = useRef<HTMLDivElement | null>(null);
+
   useEffect(() => {
     if (!open) return;
+    if (bodyRef.current) {
+      bodyRef.current.scrollTop = 0;
+    }
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') onClose();
     };
@@ -585,9 +597,11 @@ export function Modal({
 
   if (!open) return null;
 
-  return (
+  const isScoped = Boolean(portalHost);
+
+  const dialog = (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 backdrop-blur-[2px]"
+      className={`${isScoped ? 'absolute' : 'fixed'} inset-0 z-50 flex items-center justify-center p-3 backdrop-blur-[2px]`}
       style={{ backgroundColor: 'var(--surface-overlay)' }}
       role="dialog"
       aria-modal="true"
@@ -595,11 +609,13 @@ export function Modal({
       onClick={onClose}
     >
       <div
-        className="mill-panel w-full max-w-[360px] max-h-[calc(100vh-2rem)] overflow-y-auto p-5 space-y-4"
+        className={`mill-panel flex w-full max-w-[360px] ${
+          isScoped ? 'max-h-[calc(100%-1.5rem)]' : 'max-h-[calc(100dvh-1.5rem)]'
+        } flex-col overflow-hidden`}
         onClick={(e) => e.stopPropagation()}
       >
         <div
-          className="flex items-start justify-between gap-3 pb-3 border-b"
+          className="shrink-0 flex items-start justify-between gap-3 px-4 py-3.5 border-b"
           style={{ borderColor: 'var(--border-default)' }}
         >
           <div className="min-w-0 space-y-0.5">
@@ -610,7 +626,10 @@ export function Modal({
               {title}
             </h2>
             {subtitle ? (
-              <p className="text-[11px] leading-relaxed text-pretty" style={{ color: 'var(--text-subtle)' }}>
+              <p
+                className="text-[11px] leading-relaxed text-pretty"
+                style={{ color: 'var(--text-subtle)' }}
+              >
                 {subtitle}
               </p>
             ) : null}
@@ -619,8 +638,16 @@ export function Modal({
             <X className="h-3.5 w-3.5" />
           </IconButton>
         </div>
-        {children}
+        <div
+          ref={bodyRef}
+          className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-3.5"
+        >
+          {children}
+        </div>
       </div>
     </div>
   );
+
+  const target = portalHost ?? (typeof document !== 'undefined' ? document.body : null);
+  return target ? createPortal(dialog, target) : dialog;
 }

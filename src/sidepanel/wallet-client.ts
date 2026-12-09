@@ -33,6 +33,7 @@ const LONG_TIMEOUT_TYPES = new Set<EngineRequest['type']>([
   'NOSTR_FETCH_PROFILE',
   'NOSTR_UPDATE_PROFILE',
   'NOSTR_PUBLISH_RELAYS',
+  'NOSTR_BLOSSOM_UPLOAD',
   'NOSTR_EXPORT_NIP49',
   'NOSTR_PAPER_BACKUP_PDF',
   'SCRUPLE_PAPER_BACKUP_PDF',
@@ -313,6 +314,16 @@ class ExtensionWalletClient {
 
   publishNostrRelays(payload?: { identityId?: string; relays?: NostrRelayMap }) {
     return this.request({ type: 'NOSTR_PUBLISH_RELAYS', payload });
+  }
+
+  uploadNostrBlossomImage(payload: {
+    identityId?: string;
+    purpose: 'avatar' | 'banner';
+    fileBase64: string;
+    mimeType: string;
+    approved: boolean;
+  }) {
+    return this.request({ type: 'NOSTR_BLOSSOM_UPLOAD', payload });
   }
 
   deleteNostrIdentity(identityId: string) {
@@ -862,6 +873,23 @@ const previewFallbackClient = (() => {
           eventId: 'preview-nip65',
           okRelays: [],
           failedRelays: [],
+        };
+        return res as unknown as EngineResponseMap[R['type']];
+      }
+      case 'NOSTR_BLOSSOM_UPLOAD': {
+        const ext = req.payload.mimeType.includes('png')
+          ? 'png'
+          : req.payload.mimeType.includes('webp')
+            ? 'webp'
+            : req.payload.mimeType.includes('gif')
+              ? 'gif'
+              : 'jpg';
+        const res: EngineResponseMap['NOSTR_BLOSSOM_UPLOAD'] = {
+          url: `https://blossom.nostr.build/preview-${req.payload.purpose}.${ext}`,
+          sha256: '00'.repeat(32),
+          size: Math.floor((req.payload.fileBase64.length * 3) / 4),
+          type: req.payload.mimeType,
+          server: 'blossom.nostr.build',
         };
         return res as unknown as EngineResponseMap[R['type']];
       }

@@ -2,6 +2,7 @@ import {
   ArrowDown,
   ArrowLeft,
   ArrowUp,
+  Camera,
   Check,
   ChevronDown,
   ChevronRight,
@@ -29,12 +30,21 @@ import {
   ShieldAlert,
   Sparkles,
   Trash2,
+  Upload,
   UserPen,
   X,
   Zap,
 } from 'lucide-react';
 import { QRCodeSVG } from 'qrcode.react';
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ChangeEvent,
+  type FormEvent,
+} from 'react';
 import type {
   EngineResponseMap,
   EngineStatusSnapshot,
@@ -160,6 +170,129 @@ const TRUST_LEVEL_LABELS: Record<NostrTrustLevel, string> = {
   blocked: 'Blocked',
 };
 
+const BLOSSOM_ALLOWED_MIME_TYPES = new Set([
+  'image/jpeg',
+  'image/png',
+  'image/webp',
+  'image/gif',
+]);
+const BLOSSOM_MAX_BYTES = 10 * 1024 * 1024;
+
+interface PendingBlossomUpload {
+  purpose: 'avatar' | 'banner';
+  fileName: string;
+  fileBase64: string;
+  mimeType: string;
+  sizeBytes: number;
+  previewDataUrl: string;
+  strippedExif: boolean;
+}
+
+function bytesToBase64(bytes: Uint8Array): string {
+  const chunkSize = 0x8000;
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+  }
+  return btoa(binary);
+}
+
+function formatByteSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function loadImageElement(src: string): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = () => reject(new Error('Unable to decode selected image file.'));
+    img.src = src;
+  });
+}
+
+function canvasToBlob(canvas: HTMLCanvasElement, mime: string, quality: number): Promise<Blob | null> {
+  return new Promise((resolve) => {
+    canvas.toBlob((blob) => resolve(blob), mime, quality);
+  });
+}
+
+async function prepareImageForBlossom(
+  file: File,
+  purpose: 'avatar' | 'banner',
+): Promise<PendingBlossomUpload> {
+  const rawMime = file.type.toLowerCase();
+  if (!BLOSSOM_ALLOWED_MIME_TYPES.has(rawMime)) {
+    throw new Error('Choose a JPEG, PNG, WebP, or GIF image.');
+  }
+
+  // Keep GIFs raw to preserve animation frames
+  if (rawMime === 'image/gif') {
+    if (file.size > BLOSSOM_MAX_BYTES) {
+      throw new Error('GIF exceeds the 10 MB upload limit.');
+    }
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    const fileBase64 = bytesToBase64(bytes);
+    return {
+      purpose,
+      fileName: file.name || `${purpose}.gif`,
+      fileBase64,
+      mimeType: 'image/gif',
+      sizeBytes: bytes.byteLength,
+      previewDataUrl: `data:image/gif;base64,${fileBase64}`,
+      strippedExif: false,
+    };
+  }
+
+  // Re-encode static images through canvas to strip EXIF/GPS metadata (required by nostr.build)
+  const objectUrl = URL.createObjectURL(file);
+  try {
+    const img = await loadImageElement(objectUrl);
+    const maxW = purpose === 'avatar' ? 512 : 1500;
+    const maxH = purpose === 'avatar' ? 512 : 600;
+    const scale = Math.min(1, maxW / (img.naturalWidth || maxW), maxH / (img.naturalHeight || maxH));
+    const width = Math.max(1, Math.round((img.naturalWidth || maxW) * scale));
+    const height = Math.max(1, Math.round((img.naturalHeight || maxH) * scale));
+
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+      throw new Error('Canvas 2D context is unavailable.');
+    }
+    ctx.drawImage(img, 0, 0, width, height);
+
+    const preferredMime = rawMime === 'image/png' ? 'image/png' : 'image/webp';
+    let blob = await canvasToBlob(canvas, preferredMime, 0.88);
+    if (!blob || !BLOSSOM_ALLOWED_MIME_TYPES.has(blob.type)) {
+      blob = await canvasToBlob(canvas, 'image/jpeg', 0.88);
+    }
+    if (!blob) {
+      throw new Error('Failed to encode image for upload.');
+    }
+    if (blob.size > BLOSSOM_MAX_BYTES) {
+      throw new Error('Prepared image exceeds the 10 MB upload limit.');
+    }
+
+    const bytes = new Uint8Array(await blob.arrayBuffer());
+    const mimeType = BLOSSOM_ALLOWED_MIME_TYPES.has(blob.type) ? blob.type : 'image/jpeg';
+    const fileBase64 = bytesToBase64(bytes);
+    return {
+      purpose,
+      fileName: file.name || `${purpose}.${mimeType.split('/')[1] || 'jpg'}`,
+      fileBase64,
+      mimeType,
+      sizeBytes: bytes.byteLength,
+      previewDataUrl: `data:${mimeType};base64,${fileBase64}`,
+      strippedExif: true,
+    };
+  } finally {
+    URL.revokeObjectURL(objectUrl);
+  }
+}
+
 function IdentityAvatar({
   picture,
   label,
@@ -205,6 +338,31 @@ function IdentityAvatar({
       ) : (
         <span>{initial}</span>
       )}
+    </div>
+  );
+}
+
+function ProfileBannerImage({ banner, alt }: { banner?: string; alt: string }) {
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    setFailed(false);
+  }, [banner]);
+
+  if (!banner || !banner.startsWith('https://') || failed) return null;
+
+  return (
+    <div
+      className="-mx-4 -mt-4 mb-2.5 h-20 overflow-hidden rounded-t-[13px] border-b"
+      style={{ borderColor: 'var(--border-default)', backgroundColor: 'var(--surface-soft)' }}
+    >
+      <img
+        src={banner}
+        alt={alt}
+        className="h-full w-full object-cover"
+        referrerPolicy="no-referrer"
+        onError={() => setFailed(true)}
+      />
     </div>
   );
 }
@@ -465,19 +623,31 @@ export function NostrTab({
   );
   const previewReqIdRef = useRef(0);
 
-  // Kind 0 Profile editor modal
+  // Profile editor modal
   const [editProfileOpen, setEditProfileOpen] = useState(initialEditProfileOpen);
   const [profileDisplayName, setProfileDisplayName] = useState('');
   const [profileName, setProfileName] = useState('');
   const [profileAbout, setProfileAbout] = useState('');
   const [profilePicture, setProfilePicture] = useState('');
+  const [profileBanner, setProfileBanner] = useState('');
   const [profileNip05, setProfileNip05] = useState('');
   const [profileLud16, setProfileLud16] = useState('');
   const [profileWebsite, setProfileWebsite] = useState('');
   const [profilePublish, setProfilePublish] = useState(true);
   const [profileError, setProfileError] = useState<string | null>(null);
+  const [moreProfileOpen, setMoreProfileOpen] = useState(false);
+  const [pendingBlossomUpload, setPendingBlossomUpload] = useState<PendingBlossomUpload | null>(
+    null,
+  );
+  const [preparingBlossom, setPreparingBlossom] = useState(false);
+  const [uploadingBlossom, setUploadingBlossom] = useState(false);
+  const [blossomError, setBlossomError] = useState<string | null>(null);
+  const [editBannerFailed, setEditBannerFailed] = useState(false);
+  const [editAvatarFailed, setEditAvatarFailed] = useState(false);
+  const bannerInputRef = useRef<HTMLInputElement | null>(null);
+  const avatarInputRef = useRef<HTMLInputElement | null>(null);
 
-  // Rename local label modal (inside Key & Backups subview)
+  // Rename local label modal (inside Manage Key subview)
   const [renameOpen, setRenameOpen] = useState(false);
   const [renameValue, setRenameValue] = useState('');
 
@@ -540,6 +710,14 @@ export function NostrTab({
     }
   }, [activeNostrIdentity]);
 
+  useEffect(() => {
+    setEditBannerFailed(false);
+  }, [profileBanner]);
+
+  useEffect(() => {
+    setEditAvatarFailed(false);
+  }, [profilePicture]);
+
   // Populate profile editor fields whenever it opens
   const openProfileEditor = useCallback(() => {
     if (!activeNostrIdentity) return;
@@ -548,11 +726,15 @@ export function NostrTab({
     setProfileName(p?.name ?? '');
     setProfileAbout(p?.about ?? '');
     setProfilePicture(p?.picture ?? '');
+    setProfileBanner(p?.banner ?? '');
     setProfileNip05(p?.nip05 ?? '');
     setProfileLud16(p?.lud16 ?? '');
     setProfileWebsite(p?.website ?? '');
     setProfilePublish(true);
     setProfileError(null);
+    setMoreProfileOpen(false);
+    setPendingBlossomUpload(null);
+    setBlossomError(null);
     setEditProfileOpen(true);
   }, [activeNostrIdentity]);
 
@@ -788,17 +970,77 @@ export function NostrTab({
     }
   }
 
+  async function handlePickProfileImage(
+    purpose: 'avatar' | 'banner',
+    e: ChangeEvent<HTMLInputElement>,
+  ) {
+    const file = e.target.files?.[0];
+    // Reset input value so selecting the same file again still triggers onChange
+    e.target.value = '';
+    if (!file) return;
+
+    setPreparingBlossom(true);
+    setBlossomError(null);
+    setProfileError(null);
+    try {
+      const prepared = await prepareImageForBlossom(file, purpose);
+      setPendingBlossomUpload(prepared);
+    } catch (err) {
+      setPendingBlossomUpload(null);
+      setBlossomError(err instanceof Error ? err.message : 'Unable to prepare selected image.');
+    } finally {
+      setPreparingBlossom(false);
+    }
+  }
+
+  async function handleApproveBlossomUpload() {
+    if (!activeNostrIdentity || !pendingBlossomUpload) return;
+    setUploadingBlossom(true);
+    setBlossomError(null);
+    try {
+      const res = await walletClient.uploadNostrBlossomImage({
+        identityId: activeNostrIdentity.id,
+        purpose: pendingBlossomUpload.purpose,
+        fileBase64: pendingBlossomUpload.fileBase64,
+        mimeType: pendingBlossomUpload.mimeType,
+        approved: true,
+      });
+      if (pendingBlossomUpload.purpose === 'avatar') {
+        setProfilePicture(res.url);
+      } else {
+        setProfileBanner(res.url);
+      }
+      const label = pendingBlossomUpload.purpose === 'avatar' ? 'Profile photo' : 'Banner';
+      setPendingBlossomUpload(null);
+      pushToast(`${label} uploaded to nostr.build`, 'success');
+    } catch (err) {
+      setBlossomError(
+        err instanceof Error ? err.message : 'Upload to blossom.nostr.build failed.',
+      );
+    } finally {
+      setUploadingBlossom(false);
+    }
+  }
+
   async function handleSaveProfile(e: FormEvent) {
     e.preventDefault();
     if (!activeNostrIdentity) return;
 
     const picTrim = profilePicture.trim();
     if (picTrim && !picTrim.startsWith('https://')) {
+      setMoreProfileOpen(true);
       setProfileError('Avatar URL must start with https://');
+      return;
+    }
+    const bannerTrim = profileBanner.trim();
+    if (bannerTrim && !bannerTrim.startsWith('https://')) {
+      setMoreProfileOpen(true);
+      setProfileError('Banner URL must start with https://');
       return;
     }
     const webTrim = profileWebsite.trim();
     if (webTrim && !webTrim.startsWith('https://')) {
+      setMoreProfileOpen(true);
       setProfileError('Website URL must start with https://');
       return;
     }
@@ -811,6 +1053,7 @@ export function NostrTab({
         name: profileName.trim() || undefined,
         about: profileAbout.trim() || undefined,
         picture: picTrim || undefined,
+        banner: bannerTrim || undefined,
         nip05: profileNip05.trim() || undefined,
         lud16: profileLud16.trim() || undefined,
         website: webTrim || undefined,
@@ -822,6 +1065,8 @@ export function NostrTab({
         syncLabel: true,
       });
       onStatusChange(res.status);
+      setPendingBlossomUpload(null);
+      setBlossomError(null);
       setEditProfileOpen(false);
       if (!profilePublish) {
         pushToast('Profile saved locally in Mill', 'success');
@@ -2155,7 +2400,11 @@ export function NostrTab({
       {/* Active Identity Profile Card */}
       {activeNostrIdentity && (
         <>
-          <Card className="space-y-3">
+          <Card className="space-y-3 overflow-hidden">
+            <ProfileBannerImage
+              banner={activeProfile?.banner}
+              alt={`${activeDisplayTitle} banner`}
+            />
             <div className="flex items-start justify-between gap-2.5">
               <div className="flex min-w-0 items-start gap-2.5">
                 <IdentityAvatar
@@ -2198,7 +2447,7 @@ export function NostrTab({
 
               <div className="flex items-center gap-1.5 shrink-0">
                 <IconButton
-                  label="Refresh kind:0 profile from relays"
+                  label="Refresh profile from relays"
                   disabled={refreshingProfile}
                   onClick={() => void handleRefreshProfile()}
                 >
@@ -2224,8 +2473,8 @@ export function NostrTab({
                 className="text-[11px] leading-relaxed text-pretty"
                 style={{ color: 'var(--text-subtle)' }}
               >
-                No <code className="font-mono">kind:0</code> profile set yet. Edit your profile to
-                publish a name, bio, and avatar to your relays.
+                No profile details set yet. Edit your profile to publish a name, bio, and photo to
+                your relays.
               </p>
             )}
 
@@ -2292,7 +2541,7 @@ export function NostrTab({
             <div className="flex flex-col gap-2">
               <Button variant="secondary" size="md" fullWidth onClick={openProfileEditor}>
                 <UserPen className="h-3.5 w-3.5 shrink-0" />
-                <span>Edit Profile (kind:0)</span>
+                <span>Edit Profile</span>
               </Button>
               <button
                 type="button"
@@ -3178,30 +3427,267 @@ export function NostrTab({
         </div>
       </Modal>
 
-      {/* Kind 0 Profile Editor Modal */}
+      {/* Profile Editor Modal */}
       <Modal
         open={editProfileOpen}
-        onClose={() => setEditProfileOpen(false)}
-        title="Edit Nostr Profile (kind:0)"
-        subtitle="Update your Nostr identity details and publish a signed kind:0 event to your write relays."
+        onClose={() => {
+          if (uploadingBlossom) return;
+          setPendingBlossomUpload(null);
+          setBlossomError(null);
+          setEditProfileOpen(false);
+        }}
+        title="Edit Profile"
+        subtitle="Update your public Nostr profile and publish it to your relays."
       >
-        <form onSubmit={(e) => void handleSaveProfile(e)} className="space-y-3.5">
-          <div className="flex items-center gap-3">
-            <IdentityAvatar
-              picture={profilePicture.trim() || undefined}
-              label={profileDisplayName || profileName || activeDisplayTitle}
-              size="lg"
-            />
-            <div className="min-w-0 flex-1 space-y-0.5">
-              <p className="truncate text-xs font-semibold" style={{ color: 'var(--text-strong)' }}>
-                {profileDisplayName.trim() || profileName.trim() || activeDisplayTitle}
-              </p>
-              <p className="truncate font-mono text-[10px]" style={{ color: 'var(--text-subtle)' }}>
-                {activeNostrIdentity ? shortenKey(activeNostrIdentity.npub, 12, 8) : ''}
-              </p>
-            </div>
-          </div>
+        <form onSubmit={(e) => void handleSaveProfile(e)} className="space-y-3">
+          {/* Hidden file inputs for click-to-upload banner & profile photo */}
+          <input
+            ref={bannerInputRef}
+            type="file"
+            accept="image/jpeg,image/png,image/webp,image/gif"
+            className="hidden"
+            onChange={(e) => void handlePickProfileImage('banner', e)}
+          />
+          <input
+            ref={avatarInputRef}
+            type="file"
+            accept="image/jpeg,image/png,image/webp,image/gif"
+            className="hidden"
+            onChange={(e) => void handlePickProfileImage('avatar', e)}
+          />
 
+          {/* Click-to-upload Banner + Overlapping Avatar Header */}
+          {(() => {
+            const bannerPreviewSrc =
+              pendingBlossomUpload?.purpose === 'banner'
+                ? pendingBlossomUpload.previewDataUrl
+                : profileBanner.trim().startsWith('https://') && !editBannerFailed
+                  ? profileBanner.trim()
+                  : null;
+            const avatarPreviewSrc =
+              pendingBlossomUpload?.purpose === 'avatar'
+                ? pendingBlossomUpload.previewDataUrl
+                : profilePicture.trim().startsWith('https://') && !editAvatarFailed
+                  ? profilePicture.trim()
+                  : null;
+            const previewTitle =
+              profileDisplayName.trim() || profileName.trim() || activeDisplayTitle;
+            const initial = (previewTitle.trim().charAt(0) || 'N').toUpperCase();
+
+            return (
+              <div className="space-y-1.5">
+                <div className="relative">
+                  <button
+                    type="button"
+                    disabled={preparingBlossom || uploadingBlossom}
+                    onClick={() => bannerInputRef.current?.click()}
+                    aria-label="Upload banner image"
+                    className="group relative flex h-20 w-full items-center justify-center overflow-hidden rounded-xl border transition-colors cursor-pointer disabled:opacity-60"
+                    style={{
+                      backgroundColor: 'var(--surface-soft)',
+                      borderColor:
+                        pendingBlossomUpload?.purpose === 'banner'
+                          ? 'var(--accent-border)'
+                          : 'var(--border-default)',
+                    }}
+                  >
+                    {bannerPreviewSrc ? (
+                      <img
+                        src={bannerPreviewSrc}
+                        alt="Profile banner preview"
+                        className="h-full w-full object-cover"
+                        referrerPolicy="no-referrer"
+                        onError={() => setEditBannerFailed(true)}
+                      />
+                    ) : (
+                      <div className="flex flex-col items-center gap-1 px-3 text-center">
+                        <Camera
+                          className="h-4 w-4"
+                          style={{ color: 'var(--text-subtle)' }}
+                        />
+                        <span
+                          className="text-[11px] font-medium"
+                          style={{ color: 'var(--text-subtle)' }}
+                        >
+                          Add banner image
+                        </span>
+                      </div>
+                    )}
+                    <span
+                      className="absolute right-2 top-2 inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10px] font-semibold transition-opacity group-hover:opacity-100"
+                      style={{
+                        backgroundColor: 'var(--surface-card)',
+                        borderColor: 'var(--border-default)',
+                        color: 'var(--text-strong)',
+                      }}
+                    >
+                      <Camera className="h-3 w-3 shrink-0" />
+                      <span>{bannerPreviewSrc ? 'Change' : 'Upload'}</span>
+                    </span>
+                  </button>
+
+                  {/* Overlapping clickable profile photo */}
+                  <div className="relative z-10 flex items-end gap-2.5 px-2.5 -mt-7">
+                    <button
+                      type="button"
+                      disabled={preparingBlossom || uploadingBlossom}
+                      onClick={() => avatarInputRef.current?.click()}
+                      aria-label="Upload profile picture"
+                      className="group relative flex h-14 w-14 shrink-0 items-center justify-center rounded-full border-2 font-semibold text-base cursor-pointer disabled:opacity-60"
+                      style={{
+                        backgroundColor: 'var(--accent-soft)',
+                        borderColor:
+                          pendingBlossomUpload?.purpose === 'avatar'
+                            ? 'var(--accent)'
+                            : 'var(--surface-card)',
+                        color: 'var(--accent-strong)',
+                      }}
+                    >
+                      <span className="flex h-full w-full items-center justify-center overflow-hidden rounded-full">
+                        {avatarPreviewSrc ? (
+                          <img
+                            src={avatarPreviewSrc}
+                            alt="Profile picture preview"
+                            className="h-full w-full object-cover"
+                            referrerPolicy="no-referrer"
+                            onError={() => setEditAvatarFailed(true)}
+                          />
+                        ) : (
+                          <span>{initial}</span>
+                        )}
+                      </span>
+                      <span
+                        className="absolute -bottom-0.5 -right-0.5 flex h-5 w-5 items-center justify-center rounded-full border"
+                        style={{
+                          backgroundColor: 'var(--surface-card)',
+                          borderColor: 'var(--border-hover)',
+                          color: 'var(--text-strong)',
+                        }}
+                      >
+                        <Camera className="h-2.5 w-2.5" />
+                      </span>
+                    </button>
+
+                    <div className="min-w-0 flex-1 pb-0.5 pt-7">
+                      <p
+                        className="truncate text-xs font-semibold leading-snug"
+                        style={{ color: 'var(--text-strong)' }}
+                      >
+                        {previewTitle}
+                      </p>
+                      <p
+                        className="text-[10px] leading-snug"
+                        style={{ color: 'var(--text-subtle)' }}
+                      >
+                        Click banner or photo to upload via nostr.build
+                      </p>
+                    </div>
+                  </div>
+                </div>
+
+                {preparingBlossom ? (
+                  <div
+                    className="flex items-center gap-2 rounded-xl border px-3 py-2 text-[11px]"
+                    style={{
+                      backgroundColor: 'var(--surface-soft)',
+                      borderColor: 'var(--border-default)',
+                      color: 'var(--text-secondary)',
+                    }}
+                  >
+                    <Spinner size="sm" />
+                    <span>Preparing image and stripping metadata&hellip;</span>
+                  </div>
+                ) : null}
+
+                {/* Explicit Blossom Upload Approval Card */}
+                {pendingBlossomUpload ? (
+                  <div
+                    className="rounded-xl border p-3 space-y-2.5"
+                    style={{
+                      backgroundColor: 'var(--accent-soft)',
+                      borderColor: 'var(--accent-border)',
+                    }}
+                  >
+                    <div className="flex items-center gap-2.5">
+                      <img
+                        src={pendingBlossomUpload.previewDataUrl}
+                        alt="Pending upload preview"
+                        className={`shrink-0 border object-cover ${
+                          pendingBlossomUpload.purpose === 'avatar'
+                            ? 'h-10 w-10 rounded-full'
+                            : 'h-10 w-16 rounded-lg'
+                        }`}
+                        style={{ borderColor: 'var(--border-default)' }}
+                      />
+                      <div className="min-w-0 flex-1 space-y-0.5">
+                        <div className="flex items-center gap-1.5">
+                          <Upload
+                            className="h-3 w-3 shrink-0"
+                            style={{ color: 'var(--accent-strong)' }}
+                          />
+                          <p
+                            className="truncate text-xs font-semibold"
+                            style={{ color: 'var(--text-strong)' }}
+                          >
+                            Approve{' '}
+                            {pendingBlossomUpload.purpose === 'avatar' ? 'photo' : 'banner'} upload
+                          </p>
+                        </div>
+                        <p
+                          className="truncate font-mono text-[10px]"
+                          style={{ color: 'var(--text-secondary)' }}
+                        >
+                          {formatByteSize(pendingBlossomUpload.sizeBytes)} &middot;{' '}
+                          {pendingBlossomUpload.mimeType.replace('image/', '').toUpperCase()}
+                          {pendingBlossomUpload.strippedExif ? ' \u00b7 EXIF stripped' : ''}
+                        </p>
+                      </div>
+                    </div>
+
+                    <p
+                      className="text-[11px] leading-relaxed text-pretty"
+                      style={{ color: 'var(--text-secondary)' }}
+                    >
+                      Mill will sign a one-time Blossom upload authorization with your active Nostr
+                      key and publish this image publicly to{' '}
+                      <code className="font-mono">blossom.nostr.build</code>.
+                    </p>
+
+                    {blossomError ? <ErrorText>{blossomError}</ErrorText> : null}
+
+                    <div className="flex gap-2">
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        fullWidth
+                        disabled={uploadingBlossom}
+                        onClick={() => {
+                          setPendingBlossomUpload(null);
+                          setBlossomError(null);
+                        }}
+                      >
+                        Cancel
+                      </Button>
+                      <Button
+                        variant="primary"
+                        size="sm"
+                        fullWidth
+                        loading={uploadingBlossom}
+                        onClick={() => void handleApproveBlossomUpload()}
+                      >
+                        <Upload className="h-3.5 w-3.5 shrink-0" />
+                        <span>Approve &amp; Upload</span>
+                      </Button>
+                    </div>
+                  </div>
+                ) : blossomError ? (
+                  <ErrorText>{blossomError}</ErrorText>
+                ) : null}
+              </div>
+            );
+          })()}
+
+          {/* Primary Profile Fields */}
           <Field label="Display Name" htmlFor="mill-nostr-prof-display">
             <Input
               id="mill-nostr-prof-display"
@@ -3209,6 +3695,7 @@ export function NostrTab({
               onChange={(e) => setProfileDisplayName(e.target.value)}
               placeholder="e.g. Satoshi Nakamoto"
               maxLength={80}
+              className="h-9 text-xs"
             />
           </Field>
 
@@ -3219,67 +3706,152 @@ export function NostrTab({
               onChange={(e) => setProfileName(e.target.value)}
               placeholder="e.g. satoshi"
               maxLength={80}
+              className="h-9 text-xs"
             />
           </Field>
 
           <Field label="Bio" htmlFor="mill-nostr-prof-about">
             <Textarea
               id="mill-nostr-prof-about"
-              rows={3}
+              rows={2}
               value={profileAbout}
               onChange={(e) => setProfileAbout(e.target.value)}
               placeholder="Tell people what you are working on"
               maxLength={600}
+              className="text-xs"
             />
           </Field>
 
-          <Field
-            label="Avatar URL"
-            htmlFor="mill-nostr-prof-picture"
-            hint="HTTPS image URL hosted on Blossom or another public host."
-          >
-            <Input
-              id="mill-nostr-prof-picture"
-              value={profilePicture}
-              onChange={(e) => {
-                setProfilePicture(e.target.value);
-                if (profileError) setProfileError(null);
-              }}
-              placeholder="https://example.com/avatar.jpg"
-            />
-          </Field>
+          {/* Folded Secondary Options: NIP-05, Lightning, Website, Image URLs */}
+          {(() => {
+            const populatedCount = [
+              profileNip05,
+              profileLud16,
+              profileWebsite,
+              profilePicture,
+              profileBanner,
+            ].filter((v) => v.trim().length > 0).length;
 
-          <Field label="NIP-05 Verification" htmlFor="mill-nostr-prof-nip05">
-            <Input
-              id="mill-nostr-prof-nip05"
-              value={profileNip05}
-              onChange={(e) => setProfileNip05(e.target.value)}
-              placeholder="you@domain.com"
-            />
-          </Field>
+            return (
+              <div
+                className="rounded-xl border"
+                style={{
+                  backgroundColor: 'var(--surface-soft)',
+                  borderColor: 'var(--border-default)',
+                }}
+              >
+                <button
+                  type="button"
+                  onClick={() => setMoreProfileOpen((v) => !v)}
+                  aria-expanded={moreProfileOpen}
+                  className="flex w-full items-center justify-between gap-2 px-3 py-2.5 text-left cursor-pointer"
+                >
+                  <div className="min-w-0">
+                    <p
+                      className="text-xs font-semibold leading-snug"
+                      style={{ color: 'var(--text-strong)' }}
+                    >
+                      More Details
+                    </p>
+                    <p
+                      className="text-[10px] leading-snug"
+                      style={{ color: 'var(--text-subtle)' }}
+                    >
+                      NIP-05, Lightning address, website, and image URLs
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {populatedCount > 0 ? (
+                      <span
+                        className="rounded-md border px-1.5 py-0.5 font-mono text-[10px] leading-none"
+                        style={{
+                          backgroundColor: 'var(--surface-card)',
+                          borderColor: 'var(--border-default)',
+                          color: 'var(--text-secondary)',
+                        }}
+                      >
+                        {populatedCount} set
+                      </span>
+                    ) : null}
+                    <ChevronDown
+                      className={`h-3.5 w-3.5 transition-transform duration-150 ${
+                        moreProfileOpen ? 'rotate-180' : ''
+                      }`}
+                      style={{ color: 'var(--text-subtle)' }}
+                    />
+                  </div>
+                </button>
 
-          <Field label="Lightning Address" htmlFor="mill-nostr-prof-lud16">
-            <Input
-              id="mill-nostr-prof-lud16"
-              value={profileLud16}
-              onChange={(e) => setProfileLud16(e.target.value)}
-              placeholder="you@getalby.com"
-            />
-          </Field>
+                {moreProfileOpen ? (
+                  <div
+                    className="space-y-3 border-t px-3 py-3"
+                    style={{ borderColor: 'var(--border-default)' }}
+                  >
+                    <Field label="NIP-05 Verification" htmlFor="mill-nostr-prof-nip05">
+                      <Input
+                        id="mill-nostr-prof-nip05"
+                        value={profileNip05}
+                        onChange={(e) => setProfileNip05(e.target.value)}
+                        placeholder="you@domain.com"
+                        className="h-9 text-xs"
+                      />
+                    </Field>
 
-          <Field label="Website" htmlFor="mill-nostr-prof-website">
-            <Input
-              id="mill-nostr-prof-website"
-              value={profileWebsite}
-              onChange={(e) => {
-                setProfileWebsite(e.target.value);
-                if (profileError) setProfileError(null);
-              }}
-              placeholder="https://yoursite.com"
-            />
-          </Field>
+                    <Field label="Lightning Address" htmlFor="mill-nostr-prof-lud16">
+                      <Input
+                        id="mill-nostr-prof-lud16"
+                        value={profileLud16}
+                        onChange={(e) => setProfileLud16(e.target.value)}
+                        placeholder="you@getalby.com"
+                        className="h-9 text-xs"
+                      />
+                    </Field>
 
-          <label className="flex items-start gap-2.5 pt-1 cursor-pointer">
+                    <Field label="Website" htmlFor="mill-nostr-prof-website">
+                      <Input
+                        id="mill-nostr-prof-website"
+                        value={profileWebsite}
+                        onChange={(e) => {
+                          setProfileWebsite(e.target.value);
+                          if (profileError) setProfileError(null);
+                        }}
+                        placeholder="https://yoursite.com"
+                        className="h-9 text-xs"
+                      />
+                    </Field>
+
+                    <Field label="Avatar URL" htmlFor="mill-nostr-prof-picture">
+                      <Input
+                        id="mill-nostr-prof-picture"
+                        value={profilePicture}
+                        onChange={(e) => {
+                          setProfilePicture(e.target.value);
+                          if (profileError) setProfileError(null);
+                        }}
+                        placeholder="https://blossom.nostr.build/..."
+                        className="h-9 font-mono text-xs"
+                      />
+                    </Field>
+
+                    <Field label="Banner URL" htmlFor="mill-nostr-prof-banner">
+                      <Input
+                        id="mill-nostr-prof-banner"
+                        value={profileBanner}
+                        onChange={(e) => {
+                          setProfileBanner(e.target.value);
+                          if (profileError) setProfileError(null);
+                        }}
+                        placeholder="https://blossom.nostr.build/..."
+                        className="h-9 font-mono text-xs"
+                      />
+                    </Field>
+                  </div>
+                ) : null}
+              </div>
+            );
+          })()}
+
+          <label className="flex items-start gap-2.5 pt-0.5 cursor-pointer">
             <input
               type="checkbox"
               checked={profilePublish}
@@ -3290,15 +3862,21 @@ export function NostrTab({
               className="text-[11px] leading-relaxed text-pretty"
               style={{ color: 'var(--text-secondary)' }}
             >
-              Sign and publish <code className="font-mono">kind:0</code> to my write relays and
-              profile indexers
+              Publish profile update to my write relays and indexers
             </span>
           </label>
 
           {profileError && <ErrorText>{profileError}</ErrorText>}
 
           <div className="flex flex-col gap-2 pt-1">
-            <Button type="submit" variant="primary" size="md" fullWidth loading={busy}>
+            <Button
+              type="submit"
+              variant="primary"
+              size="md"
+              fullWidth
+              loading={busy}
+              disabled={uploadingBlossom}
+            >
               <Sparkles className="h-3.5 w-3.5 shrink-0" />
               <span>{profilePublish ? 'Save & Publish Profile' : 'Save Profile Locally'}</span>
             </Button>
@@ -3306,7 +3884,12 @@ export function NostrTab({
               variant="secondary"
               size="md"
               fullWidth
-              onClick={() => setEditProfileOpen(false)}
+              disabled={uploadingBlossom}
+              onClick={() => {
+                setPendingBlossomUpload(null);
+                setBlossomError(null);
+                setEditProfileOpen(false);
+              }}
             >
               Cancel
             </Button>
