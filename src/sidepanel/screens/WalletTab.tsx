@@ -8,7 +8,6 @@ import {
   Eye,
   KeyRound,
   Plus,
-  QrCode,
   RefreshCw,
   ScanLine,
   Send,
@@ -884,32 +883,34 @@ export function WalletTab({
           </div>
         </div>
 
-        <div className="grid grid-cols-3 gap-2">
-          <Button variant="primary" size="md" onClick={() => setReceiveOpen(true)}>
-            <QrCode className="h-3.5 w-3.5" />
+        <div className="grid grid-cols-[1fr_auto_1fr] gap-2">
+          <Button variant="primary" size="lg" onClick={() => setReceiveOpen(true)}>
+            <ArrowDownLeft className="h-4 w-4 shrink-0" />
             <span>Receive</span>
           </Button>
           <Button
             variant="secondary"
-            size="md"
+            size="lg"
+            className="w-11 !px-0"
+            aria-label="Scan QR code"
+            title="Scan QR code"
+            onClick={() => {
+              void openScannerTab();
+            }}
+          >
+            <ScanLine className="h-[18px] w-[18px] shrink-0" />
+          </Button>
+          <Button
+            variant="secondary"
+            size="lg"
             onClick={() => {
               setSendReceipt(null);
               setSendError(null);
               setSendOpen(true);
             }}
           >
-            <ArrowUpRight className="h-3.5 w-3.5" />
+            <ArrowUpRight className="h-4 w-4 shrink-0" />
             <span>Send</span>
-          </Button>
-          <Button
-            variant="secondary"
-            size="md"
-            onClick={() => {
-              void openScannerTab();
-            }}
-          >
-            <ScanLine className="h-3.5 w-3.5" />
-            <span>Scan</span>
           </Button>
         </div>
       </Card>
