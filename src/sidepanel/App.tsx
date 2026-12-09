@@ -6,6 +6,7 @@ import {
   EyeOff,
   Lock,
   Moon,
+  Radio,
   Settings,
   Sun,
   Wallet,
@@ -19,6 +20,7 @@ import { ToastProvider, useToast } from './components/Toast';
 import { IconButton, Spinner } from './components/ui';
 import { getMainTabs, type MainTabId } from './navigation';
 import { CoinsTab } from './screens/CoinsTab';
+import { NostrTab } from './screens/NostrTab';
 import { OnboardingScreen } from './screens/Onboarding';
 import { SettingsTab } from './screens/SettingsTab';
 import { UnlockScreen } from './screens/Unlock';
@@ -33,6 +35,8 @@ function renderTabIcon(id: MainTabId) {
       return __MILL_MINING__ ? <Cpu className="h-3.5 w-3.5" /> : null;
     case 'coins':
       return <Coins className="h-3.5 w-3.5" />;
+    case 'nostr':
+      return <Radio className="h-3.5 w-3.5" />;
     case 'settings':
       return <Settings className="h-3.5 w-3.5" />;
   }
@@ -206,12 +210,12 @@ function MillSidePanelShell() {
             </div>
           </header>
 
-          {/* Flavor-Aware Tab Navigation (3 tabs in store, 4 tabs in full) */}
+          {/* Flavor-Aware Tab Navigation (4 tabs in store, 5 tabs in full) */}
           <nav
             aria-label="Mill sections"
             className={[
-              'relative z-20 grid gap-1 border-b px-2.5 py-1.5',
-              __MILL_MINING__ ? 'grid-cols-4' : 'grid-cols-3',
+              'relative z-20 grid gap-1 border-b px-2 py-1.5',
+              __MILL_MINING__ ? 'grid-cols-5' : 'grid-cols-4',
             ].join(' ')}
             style={{
               backgroundColor: 'var(--surface-soft)',
@@ -225,7 +229,7 @@ function MillSidePanelShell() {
                   key={id}
                   type="button"
                   onClick={() => setActiveTab(id)}
-                  className="flex items-center justify-center gap-1.5 rounded-lg py-1.5 text-[11px] font-semibold transition-colors cursor-pointer"
+                  className="flex items-center justify-center gap-1 rounded-lg py-1.5 text-[11px] font-semibold transition-colors cursor-pointer"
                   style={{
                     backgroundColor: active ? 'var(--surface-card)' : 'transparent',
                     color: active ? 'var(--accent-strong)' : 'var(--text-secondary)',
@@ -256,6 +260,8 @@ function MillSidePanelShell() {
                 onStatusChange={setStatus}
                 onOpenSettings={() => setActiveTab('settings')}
               />
+            ) : activeTab === 'nostr' ? (
+              <NostrTab status={status} onStatusChange={setStatus} />
             ) : (
               <SettingsTab
                 status={status}

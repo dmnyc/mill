@@ -1,5 +1,13 @@
 import { createMinerFeature } from '@mill/miner-feature';
 import {
+  buildNostrPaperBackupPdf,
+  buildScruplePaperBackupPdf,
+} from '../backup/paper-backup';
+import {
+  decryptVaultArchive,
+  encryptVaultArchive,
+} from '../backup/vault-archive';
+import {
   buildAndSignScrupleTx,
   deriveScrupleAddress,
   formatScrupleBech32m,
@@ -8,19 +16,48 @@ import {
   mnemonicToMasterSeedHex,
   validateScrupleAddress,
 } from '../crypto/scruple-wasm';
-import { KeystoreCryptoError, PBKDF2_ITERATIONS, randomBytes } from '../keystore/crypto';
 import {
+  bytesToBase64,
+  KeystoreCryptoError,
+  PBKDF2_ITERATIONS,
+  randomBytes,
+} from '../keystore/crypto';
+import {
+  DEFAULT_NOSTR_RELAYS,
   KEYSTORE_SCHEMA_VERSION,
+  normalizeNostrRelays,
+  toNostrIdentitySummary,
   toWalletSummary,
   type DerivedAddressRecord,
   type NodeProfile,
+  type NostrIdentitySecretRecord,
   type PublicMetadata,
   type ScrupleNetwork,
-  type VaultPayloadV1,
+  type VaultPayloadV2,
   type WalletSecretRecord,
 } from '../keystore/migrations';
 import { KeystoreStore } from '../keystore/store';
 import { getExtensionTarget, type StorageAreaLike } from '../lib/ext';
+import {
+  clearNostrCryptoCaches,
+  decodeNostrSecret,
+  encodeNpub,
+  encodeNsec,
+  generateNostrKeypair,
+  getPublicKeyHex,
+  nip04Decrypt,
+  nip04Encrypt,
+  nip44Decrypt,
+  nip44Encrypt,
+  signNostrEvent,
+} from '../nostr/crypto';
+import { nip49DecryptOffThread, nip49EncryptOffThread } from '../nostr/nip49';
+import { NostrPermissionsStore } from '../nostr/permissions';
+import {
+  evaluateNostrPolicy,
+  normalizeOriginHost,
+  summarizeNostrEvent,
+} from '../nostr/policy';
 import {
   rpcGetAddressHistory,
   rpcGetInfo,
@@ -42,6 +79,7 @@ import type {
   SendTxResult,
   SettingsPatch,
   SignedTxResult,
+  VaultRestoreArchiveResult,
   VaultState,
   WalletSyncSnapshot,
   WalletUtxoRecord,
@@ -57,6 +95,20 @@ function generateWalletId(): string {
   return `xsl-w-${Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')}`;
 }
 
+function generateNostrId(): string {
+  const bytes = randomBytes(8);
+  return `nostr-${Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')}`;
+}
+
+function slugFilenamePart(label: string, fallback: string): string {
+  const clean = label
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 32);
+  return clean || fallback;
+}
+
 function getVersionString(): string {
   return typeof __MILL_VERSION__ !== 'undefined' ? __MILL_VERSION__ : '0.1.0';
 }
@@ -66,6 +118,8 @@ export interface MillEngineOptions {
   sessionArea?: StorageAreaLike;
   /** Allow tests to supply a lower-but-valid iteration count (>=100,000) or default 600,000. */
   kdfIterations?: number;
+  /** Override NIP-49 scrypt log_n in tests (defaults to spec 16). */
+  nip49LogN?: number;
   /** Override compile-time flavor in tests (`false` simulates `store`, `true` simulates `full`). */
   miningEnabled?: boolean;
   now?: () => number;
@@ -77,7 +131,9 @@ export type EngineEventListener = (event: EngineEvent) => void;
 
 export class MillEngine {
   private readonly store: KeystoreStore;
+  private readonly nostrPermissions: NostrPermissionsStore;
   private readonly kdfIterations: number;
+  private readonly nip49LogN?: number;
   private readonly now: () => number;
   private readonly miningEnabled: boolean;
   private readonly minerFeature: MinerFeatureController | null;
@@ -88,7 +144,7 @@ export class MillEngine {
 
   private initialized = false;
   private vaultExists = false;
-  private unlockedPayload: VaultPayloadV1 | null = null;
+  private unlockedPayload: VaultPayloadV2 | null = null;
   private sessionKey: CryptoKey | null = null;
   private unlockedAt: number | null = null;
   private lastActivityAt: number | null = null;
@@ -100,7 +156,12 @@ export class MillEngine {
       localArea: options?.localArea,
       sessionArea: options?.sessionArea,
     });
+    this.nostrPermissions = new NostrPermissionsStore({
+      localArea: options?.localArea,
+      sessionArea: options?.sessionArea,
+    });
     this.kdfIterations = options?.kdfIterations ?? PBKDF2_ITERATIONS;
+    this.nip49LogN = options?.nip49LogN;
     this.now = options?.now ?? (() => Date.now());
     this.fetchImpl = options?.fetchImpl;
     const compileTimeMining = typeof __MILL_MINING__ !== 'undefined' ? __MILL_MINING__ : false;
@@ -194,7 +255,7 @@ export class MillEngine {
     }
     const wallets =
       this.unlockedPayload !== null
-        ? this.unlockedPayload.wallets.map(toWalletSummary)
+        ? this.unlockedPayload.scrupleWallets.map(toWalletSummary)
         : this.metadata.wallets;
     const activeWallet =
       wallets.find((w) => w.id === this.metadata!.activeWalletId) ?? wallets[0] ?? null;
@@ -203,12 +264,23 @@ export class MillEngine {
         ? this.walletSyncById.get(activeWallet.id) ?? null
         : null;
 
+    const nostrIdentities =
+      this.unlockedPayload !== null
+        ? this.unlockedPayload.nostrIdentities.map(toNostrIdentitySummary)
+        : this.metadata.nostrIdentities;
+    const activeNostrIdentity =
+      nostrIdentities.find((n) => n.id === this.metadata!.activeNostrId) ??
+      nostrIdentities[0] ??
+      null;
+
     const base: EngineStatusSnapshot = {
       flavor: __MILL_MINING__ && this.miningEnabled ? 'full' : 'store',
       vaultState: this.getVaultState(),
       activeWallet,
       activeWalletSync,
       wallets,
+      activeNostrIdentity,
+      nostrIdentities,
       metadata: this.metadata,
       node: this.nodeState ?? this.buildDefaultNodeStatus(this.metadata),
       version: getVersionString(),
@@ -222,6 +294,20 @@ export class MillEngine {
     }
 
     return base;
+  }
+
+  private resolveNostrIdentity(identityIdOrPubkey?: string): NostrIdentitySecretRecord | null {
+    if (!this.unlockedPayload) return null;
+    const list = this.unlockedPayload.nostrIdentities;
+    if (list.length === 0) return null;
+    if (identityIdOrPubkey) {
+      const lower = identityIdOrPubkey.toLowerCase();
+      return (
+        list.find((n) => n.id === identityIdOrPubkey || n.pubkey.toLowerCase() === lower) ?? null
+      );
+    }
+    const activeId = this.metadata?.activeNostrId;
+    return list.find((n) => n.id === activeId) ?? list[0] ?? null;
   }
 
   private async touchActivity(): Promise<void> {
@@ -385,8 +471,8 @@ export class MillEngine {
 
     const targetId = walletId ?? this.metadata!.activeWalletId;
     const wallet =
-      this.unlockedPayload.wallets.find((w) => w.id === targetId) ??
-      this.unlockedPayload.wallets[0];
+      this.unlockedPayload.scrupleWallets.find((w) => w.id === targetId) ??
+      this.unlockedPayload.scrupleWallets[0];
     if (!wallet) {
       await this.probeNodeInternal();
       return this.getStatusSnapshot();
@@ -713,7 +799,7 @@ export class MillEngine {
     if (!this.metadata) return;
 
     if (this.unlockedPayload && this.sessionKey) {
-      for (const wallet of this.unlockedPayload.wallets) {
+      for (const wallet of this.unlockedPayload.scrupleWallets) {
         wallet.network = network;
         wallet.addresses = await this.reencodeAddressList(wallet.addresses, network);
         if (wallet.addresses[0]) {
@@ -796,9 +882,10 @@ export class MillEngine {
           recoveryWords,
         );
 
-        const payload: VaultPayloadV1 = {
+        const payload: VaultPayloadV2 = {
           schemaVersion: KEYSTORE_SCHEMA_VERSION,
-          wallets: [wallet],
+          scrupleWallets: [wallet],
+          nostrIdentities: [],
         };
 
         const created = await this.store.createVault(password, payload, {
@@ -848,6 +935,204 @@ export class MillEngine {
         } as EngineResponseMap[R['type']];
       }
 
+      case 'VAULT_CHANGE_PASSWORD': {
+        if (this.getVaultState() !== 'unlocked' || !this.unlockedPayload || !this.sessionKey) {
+          throw new Error('Vault must be unlocked to change password');
+        }
+        await this.touchActivity();
+        const ts = this.now();
+        const { currentPassword, newPassword } = request.payload;
+        if (!newPassword || newPassword.length < 8) {
+          throw new KeystoreCryptoError(
+            'WEAK_PARAMETERS',
+            'New vault password must be at least 8 characters long',
+          );
+        }
+        await this.store.changePassword(currentPassword, newPassword, {
+          iterations: this.kdfIterations,
+          now: ts,
+        });
+        const status = this.getStatusSnapshot();
+        this.emit({ type: 'STATE_CHANGED', snapshot: status });
+        return status as EngineResponseMap[R['type']];
+      }
+
+      case 'VAULT_EXPORT_ARCHIVE': {
+        if (this.getVaultState() !== 'unlocked' || !this.unlockedPayload) {
+          throw new Error('Vault must be unlocked to export an encrypted archive');
+        }
+        await this.touchActivity();
+        const ts = this.now();
+        const { exportPassword, includeScruple, includeNostr } = request.payload;
+        const scrupleWallets = includeScruple
+          ? this.unlockedPayload.scrupleWallets.map((w) => ({
+              name: w.name,
+              network: w.network,
+              recoveryWords: [...w.recoveryWords],
+              createdAt: w.createdAt,
+            }))
+          : [];
+        const nostrIdentities = includeNostr
+          ? this.unlockedPayload.nostrIdentities.map((n) => ({
+              name: n.name,
+              privkeyHex: n.privkeyHex,
+              relays: structuredClone(n.relays),
+              createdAt: n.createdAt,
+            }))
+          : [];
+
+        const archive = await encryptVaultArchive(
+          { scrupleWallets, nostrIdentities },
+          exportPassword,
+          { iterations: this.kdfIterations, now: ts },
+        );
+        const dateTag = new Date(ts).toISOString().slice(0, 10);
+        return {
+          filename: `mill-vault-backup-${dateTag}.mill-vault.json`,
+          json: JSON.stringify(archive, null, 2),
+          counts: archive.counts,
+        } as EngineResponseMap[R['type']];
+      }
+
+      case 'VAULT_RESTORE_ARCHIVE': {
+        if (this.getVaultState() !== 'unlocked' || !this.unlockedPayload || !this.sessionKey) {
+          throw new Error('Vault must be unlocked to restore an encrypted archive');
+        }
+        await this.touchActivity();
+        const ts = this.now();
+        const backup = await decryptVaultArchive(
+          request.payload.archiveJson,
+          request.payload.exportPassword,
+        );
+
+        const existingSeedSet = new Set<string>();
+        const existingPrimaryAddrSet = new Set<string>();
+        for (const existing of this.unlockedPayload.scrupleWallets) {
+          const seedHex = await this.ensureMasterSeedHex(existing);
+          existingSeedSet.add(seedHex.toLowerCase());
+          if (existing.primaryAddress) {
+            existingPrimaryAddrSet.add(existing.primaryAddress.toLowerCase());
+          }
+        }
+
+        const existingNostrPubs = new Set(
+          this.unlockedPayload.nostrIdentities.map((n) => n.pubkey.toLowerCase()),
+        );
+
+        let importedScruple = 0;
+        let skippedScruple = 0;
+        for (const entry of backup.scrupleWallets) {
+          const words = entry.recoveryWords.map((w) => w.trim().toLowerCase()).filter(Boolean);
+          if (words.length !== 24 || !(await isValidBip39Mnemonic(words))) {
+            skippedScruple += 1;
+            continue;
+          }
+          const seedHex = (await mnemonicToMasterSeedHex(words)).toLowerCase();
+          if (existingSeedSet.has(seedHex)) {
+            skippedScruple += 1;
+            continue;
+          }
+          const { record } = await this.createWalletRecord(
+            entry.name || `Restored Wallet ${this.unlockedPayload.scrupleWallets.length + 1}`,
+            this.metadata!.network,
+            entry.createdAt ?? ts,
+            words,
+          );
+          if (existingPrimaryAddrSet.has(record.primaryAddress.toLowerCase())) {
+            skippedScruple += 1;
+            continue;
+          }
+          existingSeedSet.add(seedHex);
+          existingPrimaryAddrSet.add(record.primaryAddress.toLowerCase());
+          this.unlockedPayload.scrupleWallets.push(record);
+          importedScruple += 1;
+        }
+
+        let importedNostr = 0;
+        let skippedNostr = 0;
+        for (const entry of backup.nostrIdentities) {
+          try {
+            const decoded = decodeNostrSecret(entry.privkeyHex);
+            const privkeyHex = decoded.privkeyHex.toLowerCase();
+            const pubkey = decoded.pubkey.toLowerCase();
+            if (existingNostrPubs.has(pubkey)) {
+              skippedNostr += 1;
+              continue;
+            }
+            const record: NostrIdentitySecretRecord = {
+              id: generateNostrId(),
+              name:
+                entry.name?.trim() ||
+                `Nostr Identity ${this.unlockedPayload.nostrIdentities.length + 1}`,
+              pubkey,
+              npub: decoded.npub,
+              privkeyHex,
+              relays: normalizeNostrRelays(entry.relays),
+              createdAt: entry.createdAt ?? ts,
+              backedUpAt: ts,
+              order: this.unlockedPayload.nostrIdentities.length,
+            };
+            existingNostrPubs.add(pubkey);
+            this.unlockedPayload.nostrIdentities.push(record);
+            importedNostr += 1;
+          } catch {
+            skippedNostr += 1;
+          }
+        }
+
+        if (importedScruple > 0 || importedNostr > 0) {
+          this.metadata = await this.store.persistUnlockedPayload(
+            this.unlockedPayload,
+            this.sessionKey,
+            ts,
+          );
+        }
+
+        const status = this.getStatusSnapshot();
+        this.emit({ type: 'STATE_CHANGED', snapshot: status });
+        const result: VaultRestoreArchiveResult = {
+          status,
+          importedScruple,
+          skippedScruple,
+          importedNostr,
+          skippedNostr,
+        };
+        return result as EngineResponseMap[R['type']];
+      }
+
+      case 'SCRUPLE_PAPER_BACKUP_PDF': {
+        if (this.getVaultState() !== 'unlocked' || !this.unlockedPayload) {
+          throw new Error('Vault must be unlocked to generate a Scruple paper backup');
+        }
+        await this.touchActivity();
+        const ok = await this.store.verifyPassword(request.payload.password);
+        if (!ok) {
+          throw new KeystoreCryptoError(
+            'INVALID_PASSWORD_OR_TAMPERED',
+            'Incorrect vault password',
+          );
+        }
+        const targetId = request.payload.walletId ?? this.metadata!.activeWalletId;
+        const wallet =
+          this.unlockedPayload.scrupleWallets.find((w) => w.id === targetId) ??
+          this.unlockedPayload.scrupleWallets[0];
+        if (!wallet) {
+          throw new Error('No Scruple wallet available in vault');
+        }
+        const pdfBytes = buildScruplePaperBackupPdf({
+          walletName: wallet.name,
+          network: wallet.network,
+          primaryAddress: wallet.primaryAddress,
+          recoveryWords: wallet.recoveryWords,
+          createdAt: this.now(),
+        });
+        const slug = slugFilenamePart(wallet.name, 'scruple-wallet');
+        return {
+          filename: `mill-scruple-backup-${slug}.pdf`,
+          pdfBase64: bytesToBase64(pdfBytes),
+        } as EngineResponseMap[R['type']];
+      }
+
       case 'WALLET_LIST': {
         await this.touchActivity();
         const status = this.getStatusSnapshot();
@@ -879,7 +1164,7 @@ export class MillEngine {
         await this.touchActivity();
         const ts = this.now();
         const network = this.metadata!.network;
-        const defaultName = `Wallet ${this.unlockedPayload.wallets.length + 1}`;
+        const defaultName = `Wallet ${this.unlockedPayload.scrupleWallets.length + 1}`;
         const { record, words } = await this.createWalletRecord(
           request.payload.walletName?.trim() || defaultName,
           network,
@@ -887,7 +1172,7 @@ export class MillEngine {
           request.payload.recoveryWords,
         );
 
-        this.unlockedPayload.wallets.push(record);
+        this.unlockedPayload.scrupleWallets.push(record);
         const persistedMeta = await this.store.persistUnlockedPayload(
           this.unlockedPayload,
           this.sessionKey,
@@ -915,8 +1200,8 @@ export class MillEngine {
         const ts = this.now();
         const targetId = request.payload?.walletId ?? this.metadata!.activeWalletId;
         const wallet =
-          this.unlockedPayload.wallets.find((w) => w.id === targetId) ??
-          this.unlockedPayload.wallets[0];
+          this.unlockedPayload.scrupleWallets.find((w) => w.id === targetId) ??
+          this.unlockedPayload.scrupleWallets[0];
         if (!wallet) {
           throw new Error('No wallet available in vault');
         }
@@ -963,8 +1248,8 @@ export class MillEngine {
         await this.touchActivity();
         const targetId = request.payload?.walletId ?? this.metadata!.activeWalletId;
         const wallet =
-          this.unlockedPayload.wallets.find((w) => w.id === targetId) ??
-          this.unlockedPayload.wallets[0];
+          this.unlockedPayload.scrupleWallets.find((w) => w.id === targetId) ??
+          this.unlockedPayload.scrupleWallets[0];
         if (!wallet) {
           throw new Error('No wallet available in vault');
         }
@@ -982,8 +1267,8 @@ export class MillEngine {
         const ts = this.now();
         const targetId = request.payload?.walletId ?? this.metadata!.activeWalletId;
         const wallet =
-          this.unlockedPayload.wallets.find((w) => w.id === targetId) ??
-          this.unlockedPayload.wallets[0];
+          this.unlockedPayload.scrupleWallets.find((w) => w.id === targetId) ??
+          this.unlockedPayload.scrupleWallets[0];
         if (!wallet) {
           throw new Error('No wallet available in vault');
         }
@@ -1040,8 +1325,8 @@ export class MillEngine {
         const ts = this.now();
         const targetId = request.payload.walletId ?? this.metadata!.activeWalletId;
         const wallet =
-          this.unlockedPayload.wallets.find((w) => w.id === targetId) ??
-          this.unlockedPayload.wallets[0];
+          this.unlockedPayload.scrupleWallets.find((w) => w.id === targetId) ??
+          this.unlockedPayload.scrupleWallets[0];
         if (!wallet) {
           throw new Error('No wallet available in vault');
         }
@@ -1153,8 +1438,8 @@ export class MillEngine {
         const network = this.metadata!.network;
         const targetId = request.payload.walletId ?? this.metadata!.activeWalletId;
         const wallet =
-          this.unlockedPayload.wallets.find((w) => w.id === targetId) ??
-          this.unlockedPayload.wallets[0];
+          this.unlockedPayload.scrupleWallets.find((w) => w.id === targetId) ??
+          this.unlockedPayload.scrupleWallets[0];
         if (!wallet) {
           throw new Error('No wallet available in vault');
         }
@@ -1297,6 +1582,576 @@ export class MillEngine {
         return sendResult as EngineResponseMap[R['type']];
       }
 
+      case 'NOSTR_CREATE': {
+        if (this.getVaultState() !== 'unlocked' || !this.unlockedPayload || !this.sessionKey) {
+          throw new Error('Vault must be unlocked to create a Nostr identity');
+        }
+        await this.touchActivity();
+        const ts = this.now();
+        const kp = generateNostrKeypair();
+        const defaultName = `Identity ${this.unlockedPayload.nostrIdentities.length + 1}`;
+        const record: NostrIdentitySecretRecord = {
+          id: generateNostrId(),
+          name: request.payload?.name?.trim() || defaultName,
+          pubkey: kp.pubkey,
+          npub: kp.npub,
+          privkeyHex: kp.privkeyHex,
+          relays: structuredClone(DEFAULT_NOSTR_RELAYS),
+          createdAt: ts,
+          backedUpAt: null,
+          order: this.unlockedPayload.nostrIdentities.length,
+        };
+        this.unlockedPayload.nostrIdentities.push(record);
+        const persistedMeta = await this.store.persistUnlockedPayload(
+          this.unlockedPayload,
+          this.sessionKey,
+          ts,
+        );
+        this.metadata = await this.store.savePublicMetadata({
+          ...persistedMeta,
+          activeNostrId: record.id,
+        });
+        const status = this.getStatusSnapshot();
+        this.emit({ type: 'STATE_CHANGED', snapshot: status });
+        return {
+          status,
+          identity: toNostrIdentitySummary(record),
+        } as EngineResponseMap[R['type']];
+      }
+
+      case 'NOSTR_IMPORT': {
+        if (this.getVaultState() !== 'unlocked' || !this.unlockedPayload || !this.sessionKey) {
+          throw new Error('Vault must be unlocked to import a Nostr identity');
+        }
+        await this.touchActivity();
+        const ts = this.now();
+        const rawSecret = request.payload.secret.trim();
+        let privkeyHex: string;
+        if (rawSecret.toLowerCase().startsWith('ncryptsec1')) {
+          if (!request.payload.nip49Password) {
+            throw new Error('Passphrase is required to decrypt a NIP-49 ncryptsec1 key');
+          }
+          const decrypted = await nip49DecryptOffThread(rawSecret, request.payload.nip49Password);
+          privkeyHex = decrypted.privkeyHex;
+        } else {
+          privkeyHex = decodeNostrSecret(rawSecret).privkeyHex;
+        }
+        const pubkey = getPublicKeyHex(privkeyHex).toLowerCase();
+        if (this.unlockedPayload.nostrIdentities.some((n) => n.pubkey.toLowerCase() === pubkey)) {
+          throw new Error('This Nostr identity is already in your vault');
+        }
+        const defaultName = `Identity ${this.unlockedPayload.nostrIdentities.length + 1}`;
+        const record: NostrIdentitySecretRecord = {
+          id: generateNostrId(),
+          name: request.payload.name?.trim() || defaultName,
+          pubkey,
+          npub: encodeNpub(pubkey),
+          privkeyHex: privkeyHex.toLowerCase(),
+          relays: structuredClone(DEFAULT_NOSTR_RELAYS),
+          createdAt: ts,
+          backedUpAt: ts,
+          order: this.unlockedPayload.nostrIdentities.length,
+        };
+        this.unlockedPayload.nostrIdentities.push(record);
+        const persistedMeta = await this.store.persistUnlockedPayload(
+          this.unlockedPayload,
+          this.sessionKey,
+          ts,
+        );
+        this.metadata = await this.store.savePublicMetadata({
+          ...persistedMeta,
+          activeNostrId: record.id,
+        });
+        const status = this.getStatusSnapshot();
+        this.emit({ type: 'STATE_CHANGED', snapshot: status });
+        return {
+          status,
+          identity: toNostrIdentitySummary(record),
+        } as EngineResponseMap[R['type']];
+      }
+
+      case 'NOSTR_SELECT': {
+        await this.touchActivity();
+        const exists = this.metadata!.nostrIdentities.some(
+          (n) => n.id === request.payload.identityId,
+        );
+        if (!exists) {
+          throw new Error(`Nostr identity not found: ${request.payload.identityId}`);
+        }
+        this.metadata = await this.store.savePublicMetadata({
+          ...this.metadata!,
+          activeNostrId: request.payload.identityId,
+        });
+        const status = this.getStatusSnapshot();
+        this.emit({ type: 'STATE_CHANGED', snapshot: status });
+        return status as EngineResponseMap[R['type']];
+      }
+
+      case 'NOSTR_RENAME': {
+        if (this.getVaultState() !== 'unlocked' || !this.unlockedPayload || !this.sessionKey) {
+          throw new Error('Vault must be unlocked to rename a Nostr identity');
+        }
+        await this.touchActivity();
+        const ts = this.now();
+        const identity = this.resolveNostrIdentity(request.payload.identityId);
+        if (!identity) {
+          throw new Error(`Nostr identity not found: ${request.payload.identityId}`);
+        }
+        const nextName = request.payload.name.trim();
+        if (!nextName) {
+          throw new Error('Identity name cannot be empty');
+        }
+        identity.name = nextName;
+        this.metadata = await this.store.persistUnlockedPayload(
+          this.unlockedPayload,
+          this.sessionKey,
+          ts,
+        );
+        const status = this.getStatusSnapshot();
+        this.emit({ type: 'STATE_CHANGED', snapshot: status });
+        return status as EngineResponseMap[R['type']];
+      }
+
+      case 'NOSTR_REORDER': {
+        if (this.getVaultState() !== 'unlocked' || !this.unlockedPayload || !this.sessionKey) {
+          throw new Error('Vault must be unlocked to reorder Nostr identities');
+        }
+        await this.touchActivity();
+        const ts = this.now();
+        const byId = new Map(this.unlockedPayload.nostrIdentities.map((n) => [n.id, n]));
+        const reordered: NostrIdentitySecretRecord[] = [];
+        for (const id of request.payload.orderedIds) {
+          const item = byId.get(id);
+          if (item) {
+            reordered.push(item);
+            byId.delete(id);
+          }
+        }
+        for (const remaining of byId.values()) {
+          reordered.push(remaining);
+        }
+        reordered.forEach((item, idx) => {
+          item.order = idx;
+        });
+        this.unlockedPayload.nostrIdentities = reordered;
+        this.metadata = await this.store.persistUnlockedPayload(
+          this.unlockedPayload,
+          this.sessionKey,
+          ts,
+        );
+        const status = this.getStatusSnapshot();
+        this.emit({ type: 'STATE_CHANGED', snapshot: status });
+        return status as EngineResponseMap[R['type']];
+      }
+
+      case 'NOSTR_UPDATE_RELAYS': {
+        if (this.getVaultState() !== 'unlocked' || !this.unlockedPayload || !this.sessionKey) {
+          throw new Error('Vault must be unlocked to update relays');
+        }
+        await this.touchActivity();
+        const ts = this.now();
+        const identity = this.resolveNostrIdentity(request.payload.identityId);
+        if (!identity) {
+          throw new Error(`Nostr identity not found: ${request.payload.identityId}`);
+        }
+        identity.relays = normalizeNostrRelays(request.payload.relays);
+        this.metadata = await this.store.persistUnlockedPayload(
+          this.unlockedPayload,
+          this.sessionKey,
+          ts,
+        );
+        const status = this.getStatusSnapshot();
+        this.emit({ type: 'STATE_CHANGED', snapshot: status });
+        return status as EngineResponseMap[R['type']];
+      }
+
+      case 'NOSTR_DELETE': {
+        if (this.getVaultState() !== 'unlocked' || !this.unlockedPayload || !this.sessionKey) {
+          throw new Error('Vault must be unlocked to delete a Nostr identity');
+        }
+        await this.touchActivity();
+        const ts = this.now();
+        const idx = this.unlockedPayload.nostrIdentities.findIndex(
+          (n) => n.id === request.payload.identityId,
+        );
+        if (idx === -1) {
+          throw new Error(`Nostr identity not found: ${request.payload.identityId}`);
+        }
+        const [removed] = this.unlockedPayload.nostrIdentities.splice(idx, 1);
+        this.unlockedPayload.nostrIdentities.forEach((item, orderIdx) => {
+          item.order = orderIdx;
+        });
+        if (removed) {
+          await this.nostrPermissions.purgeIdentity(removed.pubkey);
+          clearNostrCryptoCaches();
+        }
+        this.metadata = await this.store.persistUnlockedPayload(
+          this.unlockedPayload,
+          this.sessionKey,
+          ts,
+        );
+        const status = this.getStatusSnapshot();
+        this.emit({ type: 'STATE_CHANGED', snapshot: status });
+        return status as EngineResponseMap[R['type']];
+      }
+
+      case 'NOSTR_EXPORT_NSEC': {
+        if (this.getVaultState() !== 'unlocked' || !this.unlockedPayload) {
+          throw new Error('Vault must be unlocked to export nsec');
+        }
+        await this.touchActivity();
+        const ok = await this.store.verifyPassword(request.payload.password);
+        if (!ok) {
+          throw new KeystoreCryptoError(
+            'INVALID_PASSWORD_OR_TAMPERED',
+            'Incorrect vault password',
+          );
+        }
+        const identity = this.resolveNostrIdentity(request.payload.identityId);
+        if (!identity) {
+          throw new Error('No Nostr identity available');
+        }
+        return {
+          identityId: identity.id,
+          npub: identity.npub,
+          nsec: encodeNsec(identity.privkeyHex),
+        } as EngineResponseMap[R['type']];
+      }
+
+      case 'NOSTR_EXPORT_NIP49': {
+        if (this.getVaultState() !== 'unlocked' || !this.unlockedPayload || !this.sessionKey) {
+          throw new Error('Vault must be unlocked to export a NIP-49 backup');
+        }
+        await this.touchActivity();
+        const ts = this.now();
+        const identity = this.resolveNostrIdentity(request.payload.identityId);
+        if (!identity) {
+          throw new Error('No Nostr identity available');
+        }
+        if (!request.payload.nip49Password || request.payload.nip49Password.length < 8) {
+          throw new Error('NIP-49 passphrase must be at least 8 characters');
+        }
+        const ncryptsec = await nip49EncryptOffThread(
+          identity.privkeyHex,
+          request.payload.nip49Password,
+          { logN: this.nip49LogN },
+        );
+        identity.backedUpAt = ts;
+        this.metadata = await this.store.persistUnlockedPayload(
+          this.unlockedPayload,
+          this.sessionKey,
+          ts,
+        );
+        this.emit({ type: 'STATE_CHANGED', snapshot: this.getStatusSnapshot() });
+        return {
+          identityId: identity.id,
+          npub: identity.npub,
+          ncryptsec,
+        } as EngineResponseMap[R['type']];
+      }
+
+      case 'NOSTR_PAPER_BACKUP_PDF': {
+        if (this.getVaultState() !== 'unlocked' || !this.unlockedPayload || !this.sessionKey) {
+          throw new Error('Vault must be unlocked to generate a Nostr paper backup');
+        }
+        await this.touchActivity();
+        const ts = this.now();
+        const identity = this.resolveNostrIdentity(request.payload.identityId);
+        if (!identity) {
+          throw new Error('No Nostr identity available');
+        }
+
+        let secret: string;
+        if (request.payload.mode === 'nsec') {
+          if (!request.payload.vaultPassword) {
+            throw new Error('Vault password is required to print a plaintext nsec backup');
+          }
+          const ok = await this.store.verifyPassword(request.payload.vaultPassword);
+          if (!ok) {
+            throw new KeystoreCryptoError(
+              'INVALID_PASSWORD_OR_TAMPERED',
+              'Incorrect vault password',
+            );
+          }
+          secret = encodeNsec(identity.privkeyHex);
+        } else {
+          if (!request.payload.nip49Password || request.payload.nip49Password.length < 8) {
+            throw new Error('NIP-49 passphrase must be at least 8 characters');
+          }
+          secret = await nip49EncryptOffThread(
+            identity.privkeyHex,
+            request.payload.nip49Password,
+            { logN: this.nip49LogN },
+          );
+        }
+
+        const pdfBytes = buildNostrPaperBackupPdf({
+          identityName: identity.name,
+          npub: identity.npub,
+          secret,
+          secretKind: request.payload.mode,
+          createdAt: ts,
+        });
+        identity.backedUpAt = ts;
+        this.metadata = await this.store.persistUnlockedPayload(
+          this.unlockedPayload,
+          this.sessionKey,
+          ts,
+        );
+        this.emit({ type: 'STATE_CHANGED', snapshot: this.getStatusSnapshot() });
+
+        const slug = slugFilenamePart(identity.name, 'nostr-identity');
+        const suffix = request.payload.mode === 'ncryptsec' ? 'nip49' : 'nsec';
+        return {
+          filename: `mill-nostr-${suffix}-${slug}.pdf`,
+          pdfBase64: bytesToBase64(pdfBytes),
+        } as EngineResponseMap[R['type']];
+      }
+
+      case 'NOSTR_PERMISSIONS_GET': {
+        const snap = this.getStatusSnapshot();
+        const pubkey = request.payload?.pubkey ?? snap.activeNostrIdentity?.pubkey;
+        if (!pubkey) {
+          return { pubkey: '', hosts: [] } as unknown as EngineResponseMap[R['type']];
+        }
+        const perms = await this.nostrPermissions.getSnapshotForIdentity(pubkey, this.now());
+        return perms as EngineResponseMap[R['type']];
+      }
+
+      case 'NOSTR_PERMISSION_SET_TRUST': {
+        await this.touchActivity();
+        await this.nostrPermissions.setHostTrustLevel(
+          request.payload.pubkey,
+          request.payload.host,
+          request.payload.level,
+          this.now(),
+        );
+        const perms = await this.nostrPermissions.getSnapshotForIdentity(
+          request.payload.pubkey,
+          this.now(),
+        );
+        return perms as EngineResponseMap[R['type']];
+      }
+
+      case 'NOSTR_PERMISSION_REVOKE_KIND': {
+        await this.touchActivity();
+        await this.nostrPermissions.revokeStandingKind(
+          request.payload.pubkey,
+          request.payload.host,
+          request.payload.kind,
+          this.now(),
+        );
+        const perms = await this.nostrPermissions.getSnapshotForIdentity(
+          request.payload.pubkey,
+          this.now(),
+        );
+        return perms as EngineResponseMap[R['type']];
+      }
+
+      case 'NOSTR_PERMISSION_REMOVE_HOST': {
+        await this.touchActivity();
+        await this.nostrPermissions.removeHostPermission(
+          request.payload.pubkey,
+          request.payload.host,
+        );
+        const perms = await this.nostrPermissions.getSnapshotForIdentity(
+          request.payload.pubkey,
+          this.now(),
+        );
+        return perms as EngineResponseMap[R['type']];
+      }
+
+      case 'NOSTR_RELAX_START': {
+        await this.touchActivity();
+        await this.nostrPermissions.startRelaxWindow(
+          request.payload.pubkey,
+          request.payload.host,
+          request.payload.durationMinutes,
+          this.now(),
+        );
+        const perms = await this.nostrPermissions.getSnapshotForIdentity(
+          request.payload.pubkey,
+          this.now(),
+        );
+        return perms as EngineResponseMap[R['type']];
+      }
+
+      case 'NOSTR_RELAX_CLEAR': {
+        await this.touchActivity();
+        await this.nostrPermissions.clearRelaxWindow(request.payload.pubkey, request.payload.host);
+        const perms = await this.nostrPermissions.getSnapshotForIdentity(
+          request.payload.pubkey,
+          this.now(),
+        );
+        return perms as EngineResponseMap[R['type']];
+      }
+
+      case 'NOSTR_RELAX_PRUNE': {
+        const activeCount = await this.nostrPermissions.pruneExpiredRelaxWindows(
+          request.payload?.now ?? this.now(),
+        );
+        return { activeCount } as EngineResponseMap[R['type']];
+      }
+
+      case 'NOSTR_PROVIDER_EVALUATE': {
+        const ts = this.now();
+        await this.checkAutoLock(ts);
+        const host = normalizeOriginHost(request.payload.origin);
+        const status = this.getStatusSnapshot();
+        const activeIdentity = status.activeNostrIdentity;
+        if (!activeIdentity) {
+          return {
+            decision: {
+              outcome: 'deny',
+              reason: 'no_identity',
+              classification: null,
+            },
+            host,
+            identity: null,
+            summary: null,
+            vaultState: status.vaultState,
+          } as EngineResponseMap[R['type']];
+        }
+
+        const [permission, isMultiAccountHost, activeRelaxWindow] = await Promise.all([
+          this.nostrPermissions.getHostPermission(activeIdentity.pubkey, host),
+          this.nostrPermissions.isMultiAccountHost(host),
+          this.nostrPermissions.getActiveRelaxWindow(activeIdentity.pubkey, host, ts),
+        ]);
+
+        const decision = evaluateNostrPolicy({
+          method: request.payload.method,
+          host,
+          targetPubkey: activeIdentity.pubkey,
+          knownPubkeys: status.nostrIdentities.map((n) => n.pubkey),
+          permission,
+          isMultiAccountHost,
+          activeRelaxWindow,
+          event: request.payload.event,
+          nowMs: ts,
+        });
+
+        const summary =
+          request.payload.method === 'signEvent' && request.payload.event
+            ? summarizeNostrEvent(request.payload.event)
+            : null;
+
+        return {
+          decision,
+          host,
+          identity: activeIdentity,
+          summary,
+          vaultState: status.vaultState,
+        } as EngineResponseMap[R['type']];
+      }
+
+      case 'NOSTR_PROVIDER_EXECUTE': {
+        const ts = this.now();
+        if (this.getVaultState() !== 'unlocked' || !this.unlockedPayload) {
+          throw new Error('Mill vault is locked. Unlock Mill to approve this Nostr request.');
+        }
+        await this.touchActivity();
+        const host = normalizeOriginHost(request.payload.origin);
+        const identity = this.resolveNostrIdentity(request.payload.pubkey);
+        if (!identity) {
+          throw new Error('No active Nostr identity in Mill');
+        }
+
+        // Apply any grant selected by the user during approval.
+        if (request.payload.grant) {
+          if (request.payload.grant.trustLevel) {
+            await this.nostrPermissions.setHostTrustLevel(
+              identity.pubkey,
+              host,
+              request.payload.grant.trustLevel,
+              ts,
+            );
+          }
+          if (typeof request.payload.grant.standingKind === 'number') {
+            await this.nostrPermissions.grantStandingKind(
+              identity.pubkey,
+              host,
+              request.payload.grant.standingKind,
+              ts,
+            );
+          }
+          if (
+            typeof request.payload.grant.relaxMinutes === 'number' &&
+            request.payload.grant.relaxMinutes > 0
+          ) {
+            await this.nostrPermissions.startRelaxWindow(
+              identity.pubkey,
+              host,
+              request.payload.grant.relaxMinutes,
+              ts,
+            );
+          }
+        }
+
+        switch (request.payload.method) {
+          case 'getPublicKey':
+            return { result: identity.pubkey } as EngineResponseMap[R['type']];
+          case 'getRelays':
+            return { result: structuredClone(identity.relays) } as EngineResponseMap[R['type']];
+          case 'signEvent': {
+            const event = request.payload.event;
+            if (!event || typeof event.kind !== 'number' || typeof event.content !== 'string') {
+              throw new Error('Invalid Nostr event payload');
+            }
+            if (event.pubkey && event.pubkey.toLowerCase() !== identity.pubkey.toLowerCase()) {
+              throw new Error('Event pubkey does not match active Nostr identity');
+            }
+            const signed = signNostrEvent(event, identity.privkeyHex);
+            return { result: signed } as EngineResponseMap[R['type']];
+          }
+          case 'nip44.encrypt': {
+            if (!request.payload.peerPubkey || typeof request.payload.text !== 'string') {
+              throw new Error('Missing peer pubkey or plaintext for nip44.encrypt');
+            }
+            const ciphertext = nip44Encrypt(
+              request.payload.text,
+              identity.privkeyHex,
+              request.payload.peerPubkey,
+            );
+            return { result: ciphertext } as EngineResponseMap[R['type']];
+          }
+          case 'nip44.decrypt': {
+            if (!request.payload.peerPubkey || typeof request.payload.text !== 'string') {
+              throw new Error('Missing peer pubkey or ciphertext for nip44.decrypt');
+            }
+            const plaintext = nip44Decrypt(
+              request.payload.text,
+              identity.privkeyHex,
+              request.payload.peerPubkey,
+            );
+            return { result: plaintext } as EngineResponseMap[R['type']];
+          }
+          case 'nip04.encrypt': {
+            if (!request.payload.peerPubkey || typeof request.payload.text !== 'string') {
+              throw new Error('Missing peer pubkey or plaintext for nip04.encrypt');
+            }
+            const ciphertext = nip04Encrypt(
+              request.payload.text,
+              identity.privkeyHex,
+              request.payload.peerPubkey,
+            );
+            return { result: ciphertext } as EngineResponseMap[R['type']];
+          }
+          case 'nip04.decrypt': {
+            if (!request.payload.peerPubkey || typeof request.payload.text !== 'string') {
+              throw new Error('Missing peer pubkey or ciphertext for nip04.decrypt');
+            }
+            const plaintext = nip04Decrypt(
+              request.payload.text,
+              identity.privkeyHex,
+              request.payload.peerPubkey,
+            );
+            return { result: plaintext } as EngineResponseMap[R['type']];
+          }
+        }
+        throw new Error(`Unsupported Nostr provider method`);
+      }
+
       case 'SETTINGS_UPDATE': {
         await this.touchActivity();
         const ts = this.now();
@@ -1337,6 +2192,8 @@ export class MillEngine {
 
       case 'VAULT_RESET': {
         await this.store.wipeVault();
+        await this.nostrPermissions.purgeAll();
+        clearNostrCryptoCaches();
         this.vaultExists = false;
         this.unlockedPayload = null;
         this.sessionKey = null;
@@ -1378,6 +2235,7 @@ export class MillEngine {
     this.unlockedAt = null;
     this.lastActivityAt = null;
     this.walletSyncById.clear();
+    clearNostrCryptoCaches();
     await this.store.clearSession();
 
     if (wasUnlocked) {

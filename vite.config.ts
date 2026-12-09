@@ -67,6 +67,7 @@ export default defineConfig({
         sidepanel: path.resolve(__dirname, 'src/sidepanel/index.html'),
         offscreen: path.resolve(__dirname, 'src/offscreen/offscreen.html'),
         scanner: path.resolve(__dirname, 'src/scanner/scanner.html'),
+        prompt: path.resolve(__dirname, 'src/prompt/prompt.html'),
       },
     },
   },

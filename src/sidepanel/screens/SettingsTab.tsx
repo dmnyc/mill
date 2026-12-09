@@ -1,15 +1,19 @@
 import {
+  Archive,
   CheckCircle2,
+  FileDown,
   FileKey2,
   KeyRound,
   Lock,
   Moon,
   RefreshCw,
   Server,
+  ShieldCheck,
   Sun,
   Trash2,
+  Upload,
 } from 'lucide-react';
-import { type ChangeEvent, useEffect, useRef, useState } from 'react';
+import { type ChangeEvent, type FormEvent, useEffect, useRef, useState } from 'react';
 import type {
   DisplayUnit,
   EngineStatusSnapshot,
@@ -20,8 +24,37 @@ import type {
 import { requestHostPermissionForUrl } from '../../lib/ext';
 import { RecoveryWords } from '../components/RecoveryWords';
 import { useToast } from '../components/Toast';
-import { Button, Card, CopyButton, Field, Input, Modal, Switch } from '../components/ui';
+import {
+  Button,
+  Card,
+  CopyButton,
+  ErrorText,
+  Field,
+  Input,
+  Modal,
+  Switch,
+} from '../components/ui';
 import { walletClient } from '../wallet-client';
+
+function downloadBlob(filename: string, blob: Blob): void {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function downloadBase64Pdf(filename: string, base64: string): void {
+  const binary = atob(base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  downloadBlob(filename, new Blob([bytes], { type: 'application/pdf' }));
+}
 
 export interface SettingsTabProps {
   status: EngineStatusSnapshot;
@@ -58,6 +91,33 @@ export function SettingsTab({
   const [resetModalOpen, setResetModalOpen] = useState(false);
   const [resetBusy, setResetBusy] = useState(false);
   const cookieFileRef = useRef<HTMLInputElement | null>(null);
+  const archiveFileRef = useRef<HTMLInputElement | null>(null);
+
+  // Change Vault Password modal
+  const [pwModalOpen, setPwModalOpen] = useState(false);
+  const [currentPw, setCurrentPw] = useState('');
+  const [newPw, setNewPw] = useState('');
+  const [confirmPw, setConfirmPw] = useState('');
+  const [pwError, setPwError] = useState<string | null>(null);
+  const [pwBusy, setPwBusy] = useState(false);
+
+  // Encrypted Vault Archive modal
+  const [archiveModalOpen, setArchiveModalOpen] = useState(false);
+  const [archiveMode, setArchiveMode] = useState<'export' | 'restore'>('export');
+  const [archiveIncludeScruple, setArchiveIncludeScruple] = useState(true);
+  const [archiveIncludeNostr, setArchiveIncludeNostr] = useState(true);
+  const [archivePass, setArchivePass] = useState('');
+  const [archivePassConfirm, setArchivePassConfirm] = useState('');
+  const [archiveJsonText, setArchiveJsonText] = useState('');
+  const [archiveFileName, setArchiveFileName] = useState('');
+  const [archiveError, setArchiveError] = useState<string | null>(null);
+  const [archiveBusy, setArchiveBusy] = useState(false);
+
+  // Scruple Paper PDF Backup modal
+  const [pdfModalOpen, setPdfModalOpen] = useState(false);
+  const [pdfVaultPass, setPdfVaultPass] = useState('');
+  const [pdfError, setPdfError] = useState<string | null>(null);
+  const [pdfBusy, setPdfBusy] = useState(false);
 
   useEffect(() => {
     setNodeUrlInput(activeProfile.url);
@@ -151,6 +211,142 @@ export function SettingsTab({
       onStatusChange(next);
     } finally {
       setResetBusy(false);
+    }
+  }
+
+  async function handleChangePassword(e: FormEvent) {
+    e.preventDefault();
+    if (!currentPw) {
+      setPwError('Enter your current vault password.');
+      return;
+    }
+    if (newPw.length < 8) {
+      setPwError('New password must be at least 8 characters.');
+      return;
+    }
+    if (newPw !== confirmPw) {
+      setPwError('New passwords do not match.');
+      return;
+    }
+    setPwBusy(true);
+    setPwError(null);
+    try {
+      const next = await walletClient.changeVaultPassword(currentPw, newPw);
+      onStatusChange(next);
+      setCurrentPw('');
+      setNewPw('');
+      setConfirmPw('');
+      setPwModalOpen(false);
+      pushToast('Vault password updated atomically', 'success');
+    } catch (err) {
+      setPwError(err instanceof Error ? err.message : 'Unable to change vault password');
+    } finally {
+      setPwBusy(false);
+    }
+  }
+
+  async function handleArchiveFileSelected(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    try {
+      const text = await file.text();
+      setArchiveJsonText(text);
+      setArchiveFileName(file.name);
+      setArchiveError(null);
+    } catch {
+      setArchiveError('Could not read archive file.');
+    }
+  }
+
+  async function handleExportArchive(e: FormEvent) {
+    e.preventDefault();
+    if (!archiveIncludeScruple && !archiveIncludeNostr) {
+      setArchiveError('Select at least Scruple wallets or Nostr identities.');
+      return;
+    }
+    if (archivePass.length < 8) {
+      setArchiveError('Archive passphrase must be at least 8 characters.');
+      return;
+    }
+    if (archivePass !== archivePassConfirm) {
+      setArchiveError('Passphrases do not match.');
+      return;
+    }
+    setArchiveBusy(true);
+    setArchiveError(null);
+    try {
+      const res = await walletClient.exportVaultArchive({
+        exportPassword: archivePass,
+        includeScruple: archiveIncludeScruple,
+        includeNostr: archiveIncludeNostr,
+      });
+      downloadBlob(res.filename, new Blob([res.json], { type: 'application/json' }));
+      setArchivePass('');
+      setArchivePassConfirm('');
+      setArchiveModalOpen(false);
+      pushToast(
+        `Exported ${res.counts.scrupleWallets} Scruple + ${res.counts.nostrIdentities} Nostr`,
+        'success',
+      );
+    } catch (err) {
+      setArchiveError(err instanceof Error ? err.message : 'Archive export failed');
+    } finally {
+      setArchiveBusy(false);
+    }
+  }
+
+  async function handleRestoreArchive(e: FormEvent) {
+    e.preventDefault();
+    if (!archiveJsonText.trim()) {
+      setArchiveError('Choose a .mill-vault.json archive file first.');
+      return;
+    }
+    if (!archivePass) {
+      setArchiveError('Enter the archive encryption passphrase.');
+      return;
+    }
+    setArchiveBusy(true);
+    setArchiveError(null);
+    try {
+      const res = await walletClient.restoreVaultArchive(archiveJsonText, archivePass);
+      onStatusChange(res.status);
+      setArchivePass('');
+      setArchiveJsonText('');
+      setArchiveFileName('');
+      setArchiveModalOpen(false);
+      pushToast(
+        `Restored ${res.importedScruple} Scruple (${res.skippedScruple} skipped), ${res.importedNostr} Nostr (${res.skippedNostr} skipped)`,
+        'success',
+      );
+    } catch (err) {
+      setArchiveError(err instanceof Error ? err.message : 'Archive decryption or restore failed');
+    } finally {
+      setArchiveBusy(false);
+    }
+  }
+
+  async function handleDownloadScruplePdf(e: FormEvent) {
+    e.preventDefault();
+    if (!pdfVaultPass) {
+      setPdfError('Enter your Mill vault password to authorize paper backup export.');
+      return;
+    }
+    setPdfBusy(true);
+    setPdfError(null);
+    try {
+      const res = await walletClient.exportScruplePaperBackupPdf({
+        walletId: status.activeWallet?.id,
+        password: pdfVaultPass,
+      });
+      downloadBase64Pdf(res.filename, res.pdfBase64);
+      setPdfVaultPass('');
+      setPdfModalOpen(false);
+      pushToast(`Downloaded ${res.filename}`, 'success');
+    } catch (err) {
+      setPdfError(err instanceof Error ? err.message : 'Incorrect vault password');
+    } finally {
+      setPdfBusy(false);
     }
   }
 
@@ -556,28 +752,65 @@ export function SettingsTab({
             <KeyRound className="h-3.5 w-3.5" />
             <span>Recovery Words</span>
           </Button>
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => {
+              setPdfVaultPass('');
+              setPdfError(null);
+              setPdfModalOpen(true);
+            }}
+          >
+            <FileDown className="h-3.5 w-3.5" />
+            <span>Scruple PDF</span>
+          </Button>
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => {
+              setArchiveMode('export');
+              setArchivePass('');
+              setArchivePassConfirm('');
+              setArchiveError(null);
+              setArchiveModalOpen(true);
+            }}
+          >
+            <Archive className="h-3.5 w-3.5" />
+            <span>Vault Archive</span>
+          </Button>
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => {
+              setCurrentPw('');
+              setNewPw('');
+              setConfirmPw('');
+              setPwError(null);
+              setPwModalOpen(true);
+            }}
+          >
+            <ShieldCheck className="h-3.5 w-3.5" />
+            <span>Change Password</span>
+          </Button>
+        </div>
+
+        <div className="grid grid-cols-2 gap-2">
           <Button variant="secondary" size="sm" onClick={() => void onLock()}>
             <Lock className="h-3.5 w-3.5" />
             <span>Lock Now</span>
           </Button>
+          <Button variant="danger" size="sm" onClick={() => setResetModalOpen(true)}>
+            <Trash2 className="h-3.5 w-3.5" />
+            <span>Reset Vault</span>
+          </Button>
         </div>
-
-        <Button
-          variant="danger"
-          size="sm"
-          fullWidth
-          onClick={() => setResetModalOpen(true)}
-        >
-          <Trash2 className="h-3.5 w-3.5" />
-          <span>Reset Local Vault</span>
-        </Button>
 
         <div
           className="flex items-center justify-between pt-1 font-mono text-[10px]"
           style={{ color: 'var(--text-subtle)' }}
         >
           <span>Mill v{status.version} ({status.target})</span>
-          <span>mill-keystore-v1</span>
+          <span>mill-keystore-v2</span>
         </div>
       </Card>
 
@@ -594,6 +827,225 @@ export function SettingsTab({
           defaultRevealed={false}
           onCopied={() => pushToast('Recovery phrase copied', 'warning')}
         />
+      </Modal>
+
+      {/* Change Vault Password Modal */}
+      <Modal
+        open={pwModalOpen}
+        title="Change Vault Password"
+        onClose={() => setPwModalOpen(false)}
+      >
+        <form onSubmit={(e) => void handleChangePassword(e)} className="space-y-3">
+          <p className="text-xs leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
+            Atomically re-wraps your vault&apos;s data encryption key (DEK) with a new PBKDF2-SHA256
+            password slot without touching your underlying keys.
+          </p>
+          <Field label="Current Vault Password" htmlFor="mill-pw-current">
+            <Input
+              id="mill-pw-current"
+              type="password"
+              value={currentPw}
+              onChange={(e) => setCurrentPw(e.target.value)}
+              autoFocus
+            />
+          </Field>
+          <Field label="New Vault Password (8+ chars)" htmlFor="mill-pw-new">
+            <Input
+              id="mill-pw-new"
+              type="password"
+              value={newPw}
+              onChange={(e) => setNewPw(e.target.value)}
+            />
+          </Field>
+          <Field label="Confirm New Password" htmlFor="mill-pw-confirm">
+            <Input
+              id="mill-pw-confirm"
+              type="password"
+              value={confirmPw}
+              onChange={(e) => setConfirmPw(e.target.value)}
+            />
+          </Field>
+          {pwError && <ErrorText>{pwError}</ErrorText>}
+          <div className="flex gap-2 pt-1">
+            <Button variant="secondary" fullWidth onClick={() => setPwModalOpen(false)}>
+              Cancel
+            </Button>
+            <Button type="submit" variant="primary" fullWidth loading={pwBusy}>
+              Update Password
+            </Button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Encrypted Vault Archive (.mill-vault.json) Modal */}
+      <Modal
+        open={archiveModalOpen}
+        title="Encrypted Vault Archive"
+        onClose={() => setArchiveModalOpen(false)}
+      >
+        <div className="space-y-3">
+          <div className="grid grid-cols-2 gap-1.5">
+            {(
+              [
+                { id: 'export', label: 'Export Backup' },
+                { id: 'restore', label: 'Restore (Merge)' },
+              ] as const
+            ).map((opt) => {
+              const active = archiveMode === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => {
+                    setArchiveMode(opt.id);
+                    setArchiveError(null);
+                  }}
+                  className="h-8 rounded-xl border text-xs font-semibold cursor-pointer"
+                  style={{
+                    backgroundColor: active ? 'var(--accent-soft)' : 'var(--surface-soft)',
+                    borderColor: active ? 'var(--accent-border)' : 'var(--border-default)',
+                    color: active ? 'var(--accent-strong)' : 'var(--text-secondary)',
+                  }}
+                >
+                  {opt.label}
+                </button>
+              );
+            })}
+          </div>
+
+          {archiveMode === 'export' ? (
+            <form onSubmit={(e) => void handleExportArchive(e)} className="space-y-3">
+              <p className="text-[11px] leading-relaxed" style={{ color: 'var(--text-subtle)' }}>
+                Creates an AES-GCM-256 encrypted <code className="font-mono">.mill-vault.json</code>{' '}
+                archive with separate Scruple and Nostr sections.
+              </p>
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs" style={{ color: 'var(--text-strong)' }}>
+                    Include Scruple wallets ({status.wallets.length})
+                  </span>
+                  <Switch
+                    checked={archiveIncludeScruple}
+                    onChange={setArchiveIncludeScruple}
+                    ariaLabel="Include Scruple wallets"
+                  />
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs" style={{ color: 'var(--text-strong)' }}>
+                    Include Nostr identities ({status.nostrIdentities.length})
+                  </span>
+                  <Switch
+                    checked={archiveIncludeNostr}
+                    onChange={setArchiveIncludeNostr}
+                    ariaLabel="Include Nostr identities"
+                  />
+                </div>
+              </div>
+              <Field label="Archive Passphrase (8+ chars)" htmlFor="mill-arch-pass">
+                <Input
+                  id="mill-arch-pass"
+                  type="password"
+                  value={archivePass}
+                  onChange={(e) => setArchivePass(e.target.value)}
+                />
+              </Field>
+              <Field label="Confirm Archive Passphrase" htmlFor="mill-arch-confirm">
+                <Input
+                  id="mill-arch-confirm"
+                  type="password"
+                  value={archivePassConfirm}
+                  onChange={(e) => setArchivePassConfirm(e.target.value)}
+                />
+              </Field>
+              {archiveError && <ErrorText>{archiveError}</ErrorText>}
+              <div className="flex gap-2">
+                <Button variant="secondary" fullWidth onClick={() => setArchiveModalOpen(false)}>
+                  Cancel
+                </Button>
+                <Button type="submit" variant="primary" fullWidth loading={archiveBusy}>
+                  <Archive className="h-3.5 w-3.5" />
+                  <span>Download Archive</span>
+                </Button>
+              </div>
+            </form>
+          ) : (
+            <form onSubmit={(e) => void handleRestoreArchive(e)} className="space-y-3">
+              <p className="text-[11px] leading-relaxed" style={{ color: 'var(--text-subtle)' }}>
+                Non-destructive restore: imports any missing Scruple wallets and Nostr identities
+                from your archive while skipping duplicates already in Mill.
+              </p>
+              <input
+                ref={archiveFileRef}
+                type="file"
+                accept=".json,.mill-vault.json,application/json"
+                className="hidden"
+                onChange={(e) => void handleArchiveFileSelected(e)}
+              />
+              <Button
+                variant="secondary"
+                size="sm"
+                fullWidth
+                onClick={() => archiveFileRef.current?.click()}
+              >
+                <Upload className="h-3.5 w-3.5" />
+                <span>{archiveFileName || 'Choose .mill-vault.json File'}</span>
+              </Button>
+              <Field label="Archive Passphrase" htmlFor="mill-arch-restore-pass">
+                <Input
+                  id="mill-arch-restore-pass"
+                  type="password"
+                  value={archivePass}
+                  onChange={(e) => setArchivePass(e.target.value)}
+                />
+              </Field>
+              {archiveError && <ErrorText>{archiveError}</ErrorText>}
+              <div className="flex gap-2">
+                <Button variant="secondary" fullWidth onClick={() => setArchiveModalOpen(false)}>
+                  Cancel
+                </Button>
+                <Button type="submit" variant="primary" fullWidth loading={archiveBusy}>
+                  Restore &amp; Merge
+                </Button>
+              </div>
+            </form>
+          )}
+        </div>
+      </Modal>
+
+      {/* Printable Scruple Paper Backup PDF Modal */}
+      <Modal
+        open={pdfModalOpen}
+        title="Printable Scruple Paper Backup"
+        onClose={() => setPdfModalOpen(false)}
+      >
+        <form onSubmit={(e) => void handleDownloadScruplePdf(e)} className="space-y-3">
+          <p className="text-xs leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
+            Generates an offline vector PDF for{' '}
+            <span className="font-semibold" style={{ color: 'var(--text-strong)' }}>
+              {status.activeWallet?.name ?? 'your active Scruple wallet'}
+            </span>{' '}
+            with its 24-word recovery grid and primary receive address QR code.
+          </p>
+          <Field label="Confirm Mill Vault Password" htmlFor="mill-scruple-pdf-pass">
+            <Input
+              id="mill-scruple-pdf-pass"
+              type="password"
+              value={pdfVaultPass}
+              onChange={(e) => setPdfVaultPass(e.target.value)}
+              autoFocus
+            />
+          </Field>
+          {pdfError && <ErrorText>{pdfError}</ErrorText>}
+          <div className="flex gap-2">
+            <Button variant="secondary" fullWidth onClick={() => setPdfModalOpen(false)}>
+              Cancel
+            </Button>
+            <Button type="submit" variant="primary" fullWidth loading={pdfBusy}>
+              <FileDown className="h-3.5 w-3.5" />
+              <span>Download PDF</span>
+            </Button>
+          </div>
+        </form>
       </Modal>
 
       <Modal

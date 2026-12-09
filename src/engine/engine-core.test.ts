@@ -498,4 +498,241 @@ describe('MillEngine protocol & lock/unlock/auto-lock transitions', () => {
     expect(sent.status.activeWallet?.balanceGrains).toBe('0');
     expect(sent.status.activeWallet?.immatureBalanceGrains).toBe('50000000');
   });
+
+  it('manages Nostr identities, NIP-49/PDF backups, atomic password rotation, and additive archive restore', async () => {
+    const localArea = new MemoryStorageArea();
+    const sessionArea = new MemoryStorageArea();
+    const engine = new MillEngine({
+      localArea,
+      sessionArea,
+      kdfIterations: 100_000,
+      nip49LogN: 12,
+    });
+
+    await engine.handle({
+      type: 'VAULT_CREATE',
+      payload: { password: 'initial-password-1', walletName: 'Scruple Primary' },
+    });
+
+    // Create two independent Nostr identities
+    const n1 = await engine.handle({ type: 'NOSTR_CREATE', payload: { name: 'Personal' } });
+    const n2 = await engine.handle({ type: 'NOSTR_CREATE', payload: { name: 'Work' } });
+    expect(n2.status.nostrIdentities).toHaveLength(2);
+    expect(n2.status.activeNostrIdentity?.id).toBe(n2.identity.id);
+
+    // Rename & reorder
+    await engine.handle({
+      type: 'NOSTR_RENAME',
+      payload: { identityId: n2.identity.id, name: 'Studio' },
+    });
+    const reordered = await engine.handle({
+      type: 'NOSTR_REORDER',
+      payload: { orderedIds: [n2.identity.id, n1.identity.id] },
+    });
+    expect(reordered.nostrIdentities[0]?.name).toBe('Studio');
+    expect(reordered.nostrIdentities[1]?.name).toBe('Personal');
+
+    // Password-gated nsec export rejects wrong password, succeeds with right password
+    await expect(
+      engine.handle({
+        type: 'NOSTR_EXPORT_NSEC',
+        payload: { identityId: n1.identity.id, password: 'wrong-password' },
+      }),
+    ).rejects.toThrow(/password/i);
+
+    const exportedNsec = await engine.handle({
+      type: 'NOSTR_EXPORT_NSEC',
+      payload: { identityId: n1.identity.id, password: 'initial-password-1' },
+    });
+    expect(exportedNsec.nsec).toMatch(/^nsec1/);
+
+    // NIP-49 export + Printable PDFs (Scruple + Nostr NIP-49)
+    const nip49 = await engine.handle({
+      type: 'NOSTR_EXPORT_NIP49',
+      payload: { identityId: n1.identity.id, nip49Password: 'backup-secret-123' },
+    });
+    expect(nip49.ncryptsec).toMatch(/^ncryptsec1/);
+
+    const scruplePdf = await engine.handle({
+      type: 'SCRUPLE_PAPER_BACKUP_PDF',
+      payload: { password: 'initial-password-1' },
+    });
+    expect(scruplePdf.filename).toMatch(/\.pdf$/);
+    expect(atob(scruplePdf.pdfBase64).startsWith('%PDF-1.4')).toBe(true);
+
+    const nostrPdf = await engine.handle({
+      type: 'NOSTR_PAPER_BACKUP_PDF',
+      payload: {
+        identityId: n1.identity.id,
+        mode: 'ncryptsec',
+        nip49Password: 'backup-secret-123',
+      },
+    });
+    expect(nostrPdf.filename).toMatch(/nip49.*\.pdf$/);
+    expect(atob(nostrPdf.pdfBase64).startsWith('%PDF-1.4')).toBe(true);
+
+    // Export full encrypted archive
+    const exportedArchive = await engine.handle({
+      type: 'VAULT_EXPORT_ARCHIVE',
+      payload: {
+        exportPassword: 'archive-passphrase-99',
+        includeScruple: true,
+        includeNostr: true,
+      },
+    });
+    expect(exportedArchive.counts).toEqual({ scrupleWallets: 1, nostrIdentities: 2 });
+
+    // Atomic vault password rotation
+    await engine.handle({
+      type: 'VAULT_CHANGE_PASSWORD',
+      payload: {
+        currentPassword: 'initial-password-1',
+        newPassword: 'rotated-password-2',
+      },
+    });
+    await engine.handle({ type: 'VAULT_LOCK' });
+    await expect(
+      engine.handle({ type: 'VAULT_UNLOCK', payload: { password: 'initial-password-1' } }),
+    ).rejects.toThrow();
+    const unlockedAfterRotate = await engine.handle({
+      type: 'VAULT_UNLOCK',
+      payload: { password: 'rotated-password-2' },
+    });
+    expect(unlockedAfterRotate.nostrIdentities).toHaveLength(2);
+    expect(unlockedAfterRotate.wallets).toHaveLength(1);
+
+    // Delete n1 -> purges its permissions, then non-destructive archive restore re-imports only missing n1!
+    await engine.handle({
+      type: 'NOSTR_PERMISSION_SET_TRUST',
+      payload: { pubkey: n1.identity.pubkey, host: 'primal.net', level: 'trusted' },
+    });
+    await engine.handle({ type: 'NOSTR_DELETE', payload: { identityId: n1.identity.id } });
+    const permsAfterDelete = await engine.handle({
+      type: 'NOSTR_PERMISSIONS_GET',
+      payload: { pubkey: n1.identity.pubkey },
+    });
+    expect(permsAfterDelete.hosts).toHaveLength(0);
+
+    const restored = await engine.handle({
+      type: 'VAULT_RESTORE_ARCHIVE',
+      payload: {
+        archiveJson: exportedArchive.json,
+        exportPassword: 'archive-passphrase-99',
+      },
+    });
+    expect(restored.importedScruple).toBe(0);
+    expect(restored.skippedScruple).toBe(1);
+    expect(restored.importedNostr).toBe(1);
+    expect(restored.skippedNostr).toBe(1);
+    expect(restored.status.nostrIdentities).toHaveLength(2);
+
+    // Re-importing duplicate NIP-49 fails cleanly; deleting and importing NIP-49 succeeds
+    const restoredN1 = restored.status.nostrIdentities.find(
+      (i) => i.pubkey === n1.identity.pubkey,
+    )!;
+    await engine.handle({ type: 'NOSTR_DELETE', payload: { identityId: restoredN1.id } });
+    const importedNip49 = await engine.handle({
+      type: 'NOSTR_IMPORT',
+      payload: {
+        name: 'Restored NIP-49',
+        secret: nip49.ncryptsec,
+        nip49Password: 'backup-secret-123',
+      },
+    });
+    expect(importedNip49.identity.pubkey).toBe(n1.identity.pubkey);
+  });
+
+  it('enforces NIP-07 policy evaluation, standing grants, relax windows, and signing execution', async () => {
+    const localArea = new MemoryStorageArea();
+    const sessionArea = new MemoryStorageArea();
+    let now = 1_700_000_000_000;
+    const engine = new MillEngine({
+      localArea,
+      sessionArea,
+      kdfIterations: 100_000,
+      now: () => now,
+    });
+
+    await engine.handle({
+      type: 'VAULT_CREATE',
+      payload: { password: 'nostr-policy-pass' },
+    });
+    const created = await engine.handle({
+      type: 'NOSTR_CREATE',
+      payload: { name: 'Main Nostr' },
+    });
+    const pubkey = created.identity.pubkey;
+
+    // Fresh origin -> prompts for getPublicKey
+    const eval1 = await engine.handle({
+      type: 'NOSTR_PROVIDER_EVALUATE',
+      payload: { origin: 'https://snort.social', method: 'getPublicKey' },
+    });
+    expect(eval1.decision.outcome).toBe('prompt');
+
+    // Approve with standing grant for kind 1
+    const signRes = await engine.handle({
+      type: 'NOSTR_PROVIDER_EXECUTE',
+      payload: {
+        origin: 'https://snort.social',
+        method: 'signEvent',
+        event: {
+          kind: 1,
+          created_at: 1_700_000_000,
+          tags: [],
+          content: 'hello from mill',
+        },
+        grant: { standingKind: 1 },
+      },
+    });
+    const signed = signRes.result as { id: string; sig: string; pubkey: string };
+    expect(signed.pubkey).toBe(pubkey);
+    expect(signed.id).toMatch(/^[0-9a-f]{64}$/);
+    expect(signed.sig).toMatch(/^[0-9a-f]{128}$/);
+
+    // Subsequent kind 1 auto-allows, while kind 0 (high-risk profile metadata) MUST still prompt
+    const evalKind1 = await engine.handle({
+      type: 'NOSTR_PROVIDER_EVALUATE',
+      payload: {
+        origin: 'https://snort.social',
+        method: 'signEvent',
+        event: { kind: 1, created_at: 1_700_000_001, tags: [], content: 'second note' },
+      },
+    });
+    expect(evalKind1.decision.outcome).toBe('allow');
+
+    const evalKind0 = await engine.handle({
+      type: 'NOSTR_PROVIDER_EVALUATE',
+      payload: {
+        origin: 'https://snort.social',
+        method: 'signEvent',
+        event: { kind: 0, created_at: 1_700_000_002, tags: [], content: '{}' },
+      },
+    });
+    expect(evalKind0.decision.outcome).toBe('prompt');
+    expect(evalKind0.decision.classification?.highRisk).toBe(true);
+
+    // NIP-44 round-trip via provider execute
+    const peer = await engine.handle({ type: 'NOSTR_CREATE', payload: { name: 'Peer' } });
+    await engine.handle({ type: 'NOSTR_SELECT', payload: { identityId: created.identity.id } });
+    const enc = await engine.handle({
+      type: 'NOSTR_PROVIDER_EXECUTE',
+      payload: {
+        origin: 'https://snort.social',
+        method: 'nip44.encrypt',
+        peerPubkey: peer.identity.pubkey,
+        text: 'encrypted via mill provider',
+      },
+    });
+    const dec = await engine.handle({
+      type: 'NOSTR_PROVIDER_EXECUTE',
+      payload: {
+        origin: 'https://snort.social',
+        method: 'nip44.decrypt',
+        peerPubkey: peer.identity.pubkey,
+        text: String(enc.result),
+      },
+    });
+    expect(dec.result).toBe('encrypted via mill provider');
+  });
 });

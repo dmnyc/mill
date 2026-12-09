@@ -1,4 +1,4 @@
-export type MainTabId = 'wallet' | 'mine' | 'coins' | 'settings';
+export type MainTabId = 'wallet' | 'mine' | 'coins' | 'nostr' | 'settings';
 
 export interface MainTabDefinition {
   id: MainTabId;
@@ -7,21 +7,23 @@ export interface MainTabDefinition {
 
 /**
  * Returns the top-level navigation tabs for the active build flavor:
- * - `store` (`miningEnabled = false`): 3 tabs — Wallet, Coins, Node & Settings
- * - `full` (`miningEnabled = true`): 4 tabs — Wallet, Mine, Coins, Settings
+ * - `store` (`miningEnabled = false`): 4 tabs — Wallet, Coins, Nostr, Settings
+ * - `full` (`miningEnabled = true`): 5 tabs — Wallet, Mine, Coins, Nostr, Settings
  */
 export function getMainTabs(miningEnabled: boolean): MainTabDefinition[] {
   if (!miningEnabled) {
     return [
       { id: 'wallet', label: 'Wallet' },
       { id: 'coins', label: 'Coins' },
-      { id: 'settings', label: 'Node & Settings' },
+      { id: 'nostr', label: 'Nostr' },
+      { id: 'settings', label: 'Settings' },
     ];
   }
   return [
     { id: 'wallet', label: 'Wallet' },
     { id: 'mine', label: 'Mine' },
     { id: 'coins', label: 'Coins' },
+    { id: 'nostr', label: 'Nostr' },
     { id: 'settings', label: 'Settings' },
   ];
 }

@@ -2,27 +2,49 @@ import type { DisplayUnit } from '../lib/amount';
 import type {
   DerivedAddressRecord,
   NodeProfile,
+  NostrIdentitySummary,
+  NostrRelayMap,
+  NostrRelayPolicy,
   PoolProfile,
   PublicMetadata,
   ScrupleNetwork,
   ThemeMode,
   WalletSummary,
 } from '../keystore/migrations';
+import type { SignedNostrEvent, UnsignedNostrEvent } from '../nostr/crypto';
+import type { IdentityPermissionsSnapshot } from '../nostr/permissions';
+import type {
+  EventKindClassification,
+  NostrProviderMethod,
+  NostrTrustLevel,
+  PolicyDecision,
+} from '../nostr/policy';
 
 export type {
   DerivedAddressRecord,
   DisplayUnit,
+  EventKindClassification,
+  IdentityPermissionsSnapshot,
   NodeProfile,
+  NostrIdentitySummary,
+  NostrProviderMethod,
+  NostrRelayMap,
+  NostrRelayPolicy,
+  NostrTrustLevel,
+  PolicyDecision,
   PoolProfile,
   PublicMetadata,
   ScrupleNetwork,
+  SignedNostrEvent,
   ThemeMode,
+  UnsignedNostrEvent,
   WalletSummary,
 };
 
 export const MILL_ENGINE_PORT = 'mill-engine' as const;
 export const MILL_UI_PORT = 'mill-ui' as const;
 export const AUTO_LOCK_ALARM_NAME = 'mill-auto-lock' as const;
+export const NOSTR_RELAX_ALARM_NAME = 'mill-nostr-relax' as const;
 
 export type VaultState = 'uninitialized' | 'locked' | 'unlocked';
 export type MinerMode = 'pool' | 'solo';
@@ -190,12 +212,36 @@ export interface SendTxResult {
   status: EngineStatusSnapshot;
 }
 
+export interface VaultRestoreArchiveResult {
+  status: EngineStatusSnapshot;
+  importedScruple: number;
+  skippedScruple: number;
+  importedNostr: number;
+  skippedNostr: number;
+}
+
+export interface NostrApprovalGrant {
+  trustLevel?: NostrTrustLevel;
+  standingKind?: number;
+  relaxMinutes?: number;
+}
+
+export interface NostrProviderEvaluateResult {
+  decision: PolicyDecision;
+  host: string;
+  identity: NostrIdentitySummary | null;
+  summary: string | null;
+  vaultState: VaultState;
+}
+
 export interface EngineStatusSnapshot {
   flavor: 'store' | 'full';
   vaultState: VaultState;
   activeWallet: WalletSummary | null;
   activeWalletSync: WalletSyncSnapshot | null;
   wallets: WalletSummary[];
+  activeNostrIdentity: NostrIdentitySummary | null;
+  nostrIdentities: NostrIdentitySummary[];
   metadata: PublicMetadata;
   node: NodeStatusSnapshot;
   miner?: MinerStatusSnapshot;
@@ -223,6 +269,35 @@ export type EngineRequest =
     }
   | { type: 'VAULT_LOCK' }
   | { type: 'VAULT_AUTO_LOCK_CHECK'; payload?: { now?: number } }
+  | {
+      type: 'VAULT_CHANGE_PASSWORD';
+      payload: {
+        currentPassword: string;
+        newPassword: string;
+      };
+    }
+  | {
+      type: 'VAULT_EXPORT_ARCHIVE';
+      payload: {
+        exportPassword: string;
+        includeScruple: boolean;
+        includeNostr: boolean;
+      };
+    }
+  | {
+      type: 'VAULT_RESTORE_ARCHIVE';
+      payload: {
+        archiveJson: string;
+        exportPassword: string;
+      };
+    }
+  | {
+      type: 'SCRUPLE_PAPER_BACKUP_PDF';
+      payload: {
+        walletId?: string;
+        password: string;
+      };
+    }
   | { type: 'WALLET_LIST' }
   | { type: 'WALLET_SELECT'; payload: { walletId: string } }
   | {
@@ -263,6 +338,67 @@ export type EngineRequest =
       type: 'TX_SEND';
       payload: SendTxPayload;
     }
+  | { type: 'NOSTR_CREATE'; payload?: { name?: string } }
+  | {
+      type: 'NOSTR_IMPORT';
+      payload: {
+        name?: string;
+        secret: string;
+        nip49Password?: string;
+      };
+    }
+  | { type: 'NOSTR_SELECT'; payload: { identityId: string } }
+  | { type: 'NOSTR_RENAME'; payload: { identityId: string; name: string } }
+  | { type: 'NOSTR_REORDER'; payload: { orderedIds: string[] } }
+  | { type: 'NOSTR_UPDATE_RELAYS'; payload: { identityId: string; relays: NostrRelayMap } }
+  | { type: 'NOSTR_DELETE'; payload: { identityId: string } }
+  | { type: 'NOSTR_EXPORT_NSEC'; payload: { identityId?: string; password: string } }
+  | { type: 'NOSTR_EXPORT_NIP49'; payload: { identityId?: string; nip49Password: string } }
+  | {
+      type: 'NOSTR_PAPER_BACKUP_PDF';
+      payload: {
+        identityId?: string;
+        mode: 'nsec' | 'ncryptsec';
+        vaultPassword?: string;
+        nip49Password?: string;
+      };
+    }
+  | { type: 'NOSTR_PERMISSIONS_GET'; payload?: { pubkey?: string } }
+  | {
+      type: 'NOSTR_PERMISSION_SET_TRUST';
+      payload: { pubkey: string; host: string; level: NostrTrustLevel };
+    }
+  | {
+      type: 'NOSTR_PERMISSION_REVOKE_KIND';
+      payload: { pubkey: string; host: string; kind: number };
+    }
+  | { type: 'NOSTR_PERMISSION_REMOVE_HOST'; payload: { pubkey: string; host: string } }
+  | {
+      type: 'NOSTR_RELAX_START';
+      payload: { pubkey: string; host: string; durationMinutes: number };
+    }
+  | { type: 'NOSTR_RELAX_CLEAR'; payload: { pubkey: string; host: string } }
+  | { type: 'NOSTR_RELAX_PRUNE'; payload?: { now?: number } }
+  | {
+      type: 'NOSTR_PROVIDER_EVALUATE';
+      payload: {
+        origin: string;
+        method: NostrProviderMethod;
+        event?: UnsignedNostrEvent;
+      };
+    }
+  | {
+      type: 'NOSTR_PROVIDER_EXECUTE';
+      payload: {
+        origin: string;
+        method: NostrProviderMethod;
+        pubkey?: string;
+        event?: UnsignedNostrEvent;
+        peerPubkey?: string;
+        text?: string;
+        grant?: NostrApprovalGrant;
+      };
+    }
   | { type: 'SETTINGS_UPDATE'; payload: SettingsPatch }
   | { type: 'MINER_STATUS' }
   | { type: 'MINER_CONFIGURE'; payload: { mode?: MinerMode; threads?: number } }
@@ -280,6 +416,20 @@ export interface EngineResponseMap {
   VAULT_AUTO_LOCK_CHECK: {
     locked: boolean;
     status: EngineStatusSnapshot;
+  };
+  VAULT_CHANGE_PASSWORD: EngineStatusSnapshot;
+  VAULT_EXPORT_ARCHIVE: {
+    filename: string;
+    json: string;
+    counts: {
+      scrupleWallets: number;
+      nostrIdentities: number;
+    };
+  };
+  VAULT_RESTORE_ARCHIVE: VaultRestoreArchiveResult;
+  SCRUPLE_PAPER_BACKUP_PDF: {
+    filename: string;
+    pdfBase64: string;
   };
   WALLET_LIST: {
     wallets: WalletSummary[];
@@ -309,6 +459,42 @@ export interface EngineResponseMap {
   };
   TX_BUILD_AND_SIGN: SignedTxResult;
   TX_SEND: SendTxResult;
+  NOSTR_CREATE: {
+    status: EngineStatusSnapshot;
+    identity: NostrIdentitySummary;
+  };
+  NOSTR_IMPORT: {
+    status: EngineStatusSnapshot;
+    identity: NostrIdentitySummary;
+  };
+  NOSTR_SELECT: EngineStatusSnapshot;
+  NOSTR_RENAME: EngineStatusSnapshot;
+  NOSTR_REORDER: EngineStatusSnapshot;
+  NOSTR_UPDATE_RELAYS: EngineStatusSnapshot;
+  NOSTR_DELETE: EngineStatusSnapshot;
+  NOSTR_EXPORT_NSEC: {
+    identityId: string;
+    npub: string;
+    nsec: string;
+  };
+  NOSTR_EXPORT_NIP49: {
+    identityId: string;
+    npub: string;
+    ncryptsec: string;
+  };
+  NOSTR_PAPER_BACKUP_PDF: {
+    filename: string;
+    pdfBase64: string;
+  };
+  NOSTR_PERMISSIONS_GET: IdentityPermissionsSnapshot;
+  NOSTR_PERMISSION_SET_TRUST: IdentityPermissionsSnapshot;
+  NOSTR_PERMISSION_REVOKE_KIND: IdentityPermissionsSnapshot;
+  NOSTR_PERMISSION_REMOVE_HOST: IdentityPermissionsSnapshot;
+  NOSTR_RELAX_START: IdentityPermissionsSnapshot;
+  NOSTR_RELAX_CLEAR: IdentityPermissionsSnapshot;
+  NOSTR_RELAX_PRUNE: { activeCount: number };
+  NOSTR_PROVIDER_EVALUATE: NostrProviderEvaluateResult;
+  NOSTR_PROVIDER_EXECUTE: { result: unknown };
   SETTINGS_UPDATE: EngineStatusSnapshot;
   MINER_STATUS: MinerStatusSnapshot;
   MINER_CONFIGURE: MinerStatusSnapshot;

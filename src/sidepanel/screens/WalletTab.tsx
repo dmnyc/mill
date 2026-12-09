@@ -218,9 +218,16 @@ export function WalletTab({
   // Pick up scanned QR payload handed off by src/scanner/scanner.ts via storage.session
   const consumeScannedQr = useCallback(async () => {
     try {
-      const record = await storageSessionGet<ScannedQrRecord>(STORAGE_KEY_SCANNED_QR);
+      const record = await storageSessionGet<ScannedQrRecord & { purpose?: string }>(
+        STORAGE_KEY_SCANNED_QR,
+      );
       if (!record?.payload) return;
+      if (record.purpose && record.purpose !== 'scruple-address') return;
       await storageSessionRemove(STORAGE_KEY_SCANNED_QR);
+      if (/^(nsec1|ncryptsec1)/i.test(record.payload.trim())) {
+        pushToast('Rejected Nostr secret key in Scruple Send mode', 'danger');
+        return;
+      }
       const parsed = parseScrupleQrPayload(record.payload);
       if (parsed.address) {
         setSendRecipient(parsed.address);

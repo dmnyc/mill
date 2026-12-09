@@ -24,7 +24,8 @@ export const MILL_FULL_DESCRIPTION =
   'Independent browser extension wallet and CPU miner for Scruple (XSL / ℈).';
 
 export const MILL_ENGINE_PORT = 'mill-engine';
-export const MILL_KEYSTORE_FORMAT = 'mill-keystore-v1';
+export const MILL_KEYSTORE_FORMAT = 'mill-keystore-v2';
+export const MILL_VAULT_BACKUP_FORMAT = 'mill-vault-backup-v1';
 export const MILL_USER_AGENT = `mill/${MILL_VERSION}`;
 export const MILL_GECKO_ID = 'mill@scruple.money';
 
@@ -65,6 +66,12 @@ export function buildSharedManifest(flavor: MillFlavor = resolveMillFlavor()) {
     content_security_policy: {
       extension_pages: MILL_EXTENSION_CSP,
     },
+    web_accessible_resources: [
+      {
+        resources: ['nostr-page.js'],
+        matches: ['http://*/*', 'https://*/*'],
+      },
+    ],
   };
 
   // COOP/COEP headers are only included in the `full` flavor for SharedArrayBuffer RandomX Light cache.
@@ -95,6 +102,13 @@ export function buildChromeManifest(flavor: MillFlavor = resolveMillFlavor()) {
       service_worker: 'src/background/index.ts',
       type: 'module' as const,
     },
+    content_scripts: [
+      {
+        matches: ['http://*/*', 'https://*/*'],
+        js: ['src/provider/nostr-content.ts'],
+        run_at: 'document_start' as const,
+      },
+    ],
   };
 }
 
@@ -114,6 +128,13 @@ export function buildFirefoxManifest(flavor: MillFlavor = resolveMillFlavor()) {
       scripts: ['background.js'],
       type: 'module' as const,
     },
+    content_scripts: [
+      {
+        matches: ['http://*/*', 'https://*/*'],
+        js: ['nostr-content.js'],
+        run_at: 'document_start' as const,
+      },
+    ],
     browser_specific_settings: {
       gecko: {
         id: MILL_GECKO_ID,

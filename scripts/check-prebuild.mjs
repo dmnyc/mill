@@ -41,7 +41,7 @@ for (const entry of fs.readdirSync(rootDir)) {
   }
 }
 
-// 2. Verify finalized brand assets exist.
+// 2. Verify finalized brand assets and provider script exist.
 const requiredIcons = [
   'public/icons/mill-logo.svg',
   'public/icons/mill-symbol.svg',
@@ -49,10 +49,11 @@ const requiredIcons = [
   'public/icons/icon-32.png',
   'public/icons/icon-48.png',
   'public/icons/icon-128.png',
+  'public/nostr-page.js',
 ];
 for (const rel of requiredIcons) {
   if (!fs.existsSync(path.join(rootDir, rel))) {
-    fail(`Missing required icon asset: ${rel}`);
+    fail(`Missing required asset: ${rel}`);
   }
 }
 
@@ -70,7 +71,7 @@ const requiredSharedMarkers = [
   "strict_min_version: '128.0'",
   'data_collection_permissions',
   "MILL_ENGINE_PORT = 'mill-engine'",
-  "MILL_KEYSTORE_FORMAT = 'mill-keystore-v1'",
+  "MILL_KEYSTORE_FORMAT = 'mill-keystore-v2'",
   "minimum_chrome_version: '116'",
   "'sidePanel'",
   "'offscreen'",
@@ -107,11 +108,12 @@ for (const file of srcFiles) {
   }
 }
 
-// 5. Verify zero hardcoded hex colors in sidepanel UI components/screens (must use theme tokens).
+// 5. Verify zero hardcoded hex colors in UI components/screens/prompt (must use theme tokens).
 const uiFiles = [
   ...walkFiles(path.join(srcDir, 'sidepanel', 'components'), (f) => /\.(ts|tsx)$/.test(f)),
   ...walkFiles(path.join(srcDir, 'sidepanel', 'screens'), (f) => /\.(ts|tsx)$/.test(f)),
   ...walkFiles(path.join(srcDir, 'sidepanel', 'features'), (f) => /\.(ts|tsx)$/.test(f)),
+  ...walkFiles(path.join(srcDir, 'prompt'), (f) => /\.(ts|tsx)$/.test(f)),
 ];
 const hexColorPattern = /['"`]#[0-9a-fA-F]{3,8}['"`]/;
 for (const file of uiFiles) {
@@ -122,19 +124,22 @@ for (const file of uiFiles) {
   }
 }
 
-// 6. Enforce strict UI/engine boundary: sidepanel must not import engine-core, keystore, or crypto/WASM directly.
-const sidepanelFiles = walkFiles(path.join(srcDir, 'sidepanel'), (f) => /\.(ts|tsx)$/.test(f));
-for (const file of sidepanelFiles) {
+// 6. Enforce strict UI/engine boundary: UI must not import engine-core, keystore, or crypto/WASM directly.
+const boundedUiFiles = [
+  ...walkFiles(path.join(srcDir, 'sidepanel'), (f) => /\.(ts|tsx)$/.test(f)),
+  ...walkFiles(path.join(srcDir, 'prompt'), (f) => /\.(ts|tsx)$/.test(f)),
+];
+for (const file of boundedUiFiles) {
   const rel = path.relative(rootDir, file);
   const content = fs.readFileSync(file, 'utf8');
   if (/from\s+['"][^'"]*engine\/engine-core['"]/.test(content)) {
-    fail(`Sidepanel UI must not import engine-core directly (${rel})`);
+    fail(`UI must not import engine-core directly (${rel})`);
   }
   if (/from\s+['"][^'"]*keystore\//.test(content)) {
-    fail(`Sidepanel UI must not import keystore internals directly (${rel})`);
+    fail(`UI must not import keystore internals directly (${rel})`);
   }
   if (/from\s+['"][^'"]*(crypto|wasm)\//.test(content)) {
-    fail(`Sidepanel UI must not import crypto/WASM internals directly (${rel})`);
+    fail(`UI must not import crypto/WASM internals directly (${rel})`);
   }
 }
 

@@ -18,10 +18,12 @@ Wallets created or restored in Mill use the exact same 24-word BIP-39 recovery p
 
 - **Post-Quantum SQIsign L1 in WebAssembly (`crates/scruple-wasm`)** — Full BIP-39 24-word generation & restoration, deterministic `scruple-hd-v1` key derivation (even receive indices `0, 2, 4, …` and odd change indices `1, 3, 5, …`), Bech32m address encoding/validation (`xsl1` / `txsl1` / `dxsl1`), and canonical Scruple UTXO transaction signing running locally in-browser.
 - **Live Scruple Node JSON-RPC Sync** — Connects directly to your local (`127.0.0.1:18332`) or remote Scruple node with `.cookie` or static RPC token (`X-Scruple-Cookie`) authentication, performs automatic HD gap-limit address discovery across receive and change chains, tracks both **spendable** and **immature coinbase** balances in exact `BigInt` grains, lists UTXOs & recent activity, and broadcasts signed transactions.
-- **Hardened Local Vault (`mill-keystore-v1` → `v2` roadmap)** — WebCrypto PBKDF2-SHA256 (`600,000` iterations) + AES-GCM-256 encrypted vault in `storage.local`, serialized mutation queue, separated public metadata, RAM-only session keys in `storage.session` cleared on lock or auto-lock alarm, and guided 3-word seed backup verification.
-- **MV3 Dual-Target Build** — Single codebase building Chrome MV3 (`dist/`, Side Panel + MV3 Service Worker) and Firefox MV3 (`dist-firefox/`, Sidebar Action + ES-module Background Event Page), plus a standalone camera QR scanner tab.
-- **Strict UI/Engine Boundary & Earth-Tone Theme** — The side panel UI never imports engine, keystore, or cryptographic modules directly; all state flows over the typed `wallet-client` ↔ `mill-engine` protocol. Styled in **Dark Umber** (default) and **Light Parchment** with locally bundled fonts and zero external network/font requests.
-- **Planned Nostr Signer & Multisig (Roadmap)** — Independent `secp256k1` Nostr identities (NIP-07 / NIP-44 / NIP-49) and `xsl2:` multisig descriptors are specified in [PLAN.md](./PLAN.md).
+- **Hardened Local Vault (`mill-keystore-v2`)** — Envelope-encrypted DEK + PBKDF2-SHA256 (`600,000` iterations) key slots with verifier ciphertext, atomic password rotation (without re-encrypting every secret record), automatic one-cycle `v1 → v2` migration backup, serialized mutation queue, separated public metadata, RAM-only session keys in `storage.session` cleared on lock or auto-lock alarm, and guided 3-word seed backup verification.
+- **Independent Nostr Signer (`window.nostr` · NIP-07 / NIP-44 / NIP-04 / NIP-49)** — Cryptographically independent `secp256k1` Nostr identities (never derived from Scruple seeds) with full NIP-07 web provider (`getPublicKey`, `getRelays`, `signEvent`, `nip44`, `nip04`), per-identity per-origin permissions (ask / trust / block / standing kinds / 15-minute relax windows), human-readable approval popup with inline vault unlock and high-risk kind warnings, and off-thread NIP-49 (`ncryptsec1…`) encryption/decryption.
+- **End-to-End Encrypted & Printable Paper Backups** — Password-encrypted `mill-vault-backup-v1` (`.mill-vault.json`) vault archives with non-destructive additive restore (preserving existing wallets and identities), plus zero-dependency vector PDF 1.4 printable recovery sheets for Scruple 24-word mnemonics and Nostr `nsec` / `ncryptsec` keys.
+- **MV3 Dual-Target Build** — Single codebase building Chrome MV3 (`dist/`, Side Panel + MV3 Service Worker) and Firefox MV3 (`dist-firefox/`, Sidebar Action + ES-module Background Event Page), plus a standalone domain-separated camera QR scanner tab (`scruple-address` vs `nostr-secret`).
+- **Strict UI/Engine Boundary & Earth-Tone Theme** — Side panel and approval popup UIs never import engine, keystore, or cryptographic modules directly; all state flows over typed extension protocols. Styled in **Dark Umber** (default) and **Light Parchment** with locally bundled fonts and zero external network/font requests.
+- **Planned Multisig & Full-Flavor Miner (Roadmap)** — `xsl2:` multisig descriptors and optional `full`-flavor RandomX mining are specified in [PLAN.md](./PLAN.md).
 
 ## Distribution Flavors (`VITE_MILL_FLAVOR`)
 
@@ -66,7 +68,7 @@ pnpm install
 # Run TypeScript strict type-checking
 pnpm typecheck
 
-# Run prebuild hygiene checks and Vitest unit tests (including scruple-wasm & RPC tests)
+# Run prebuild hygiene checks and Vitest unit tests (keystore, nostr, backups, scruple-wasm, RPC & engine)
 pnpm test
 
 # Run Rust tests & golden vectors for crates/scruple-wasm
@@ -103,7 +105,9 @@ mill/
 │   └── scruple-wasm/           # Rust -> WASM SQIsign L1, BIP-39, scruple-hd-v1, Bech32m & UTXO tx signer
 ├── manifest.shared.ts          # Flavor-aware MV3 manifest builders, permissions, and CSP
 ├── manifest.config.ts          # Chrome MV3 manifest entry (@crxjs/vite-plugin)
-├── public/icons/               # Mill SVG brand marks & PNG extension icons
+├── public/
+│   ├── icons/                  # Mill SVG brand marks & PNG extension icons
+│   └── nostr-page.js           # Zero-dependency MAIN-world window.nostr (NIP-07/44/04) provider
 ├── scripts/
 │   ├── build-firefox.ts        # Firefox 128+ MV3 bundler -> dist-firefox/
 │   ├── build-wasm.mjs          # wasm-pack builder -> src/wasm/scruple-wasm/
@@ -111,15 +115,19 @@ mill/
 │   ├── check-store-bundle.mjs  # Post-build store-flavor verifier (0 mining code/copy)
 │   └── generate-icons.mjs      # Crisp raster icon generator
 ├── src/
-│   ├── background/             # Chrome SW / Firefox background host, alarms, badge
+│   ├── background/             # Chrome SW / Firefox background host, Nostr coordinator, alarms, badge
+│   ├── backup/                 # Encrypted .mill-vault.json archives & vector PDF 1.4 paper sheets
 │   ├── crypto/                 # Lazy browser/Node scruple-wasm TypeScript bridge
-│   ├── engine/                 # Typed protocol, MillEngine, HD gap-limit sync, and tx send
-│   ├── keystore/               # mill-keystore-v1 PBKDF2-600k + AES-GCM vault & migrations
+│   ├── engine/                 # Typed protocol, MillEngine, HD gap-limit sync, tx send & Nostr engine
+│   ├── keystore/               # mill-keystore-v2 DEK + key-slot envelope vault & v1->v2 migrations
 │   ├── lib/                    # Cross-browser WebExtension helper & BigInt XSL/grain math
+│   ├── nostr/                  # secp256k1, NIP-44/04, Web-Worker NIP-49, policy & site permissions
 │   ├── offscreen/              # Chrome MV3 offscreen document scaffold
+│   ├── prompt/                 # Human-readable Nostr signing/encryption approval popup
+│   ├── provider/               # Content-script bridge & popup prompt protocol
 │   ├── rpc/                    # Authenticated Scruple node JSON-RPC client (.cookie / token)
-│   ├── scanner/                # Standalone camera QR scanner tab with sidepanel handoff
-│   ├── sidepanel/              # React 19 UI, earth-tone theme, primitives, and screens
+│   ├── scanner/                # Domain-separated camera QR scanner tab (Scruple vs Nostr)
+│   ├── sidepanel/              # React 19 UI, earth-tone theme, Wallet/Coins/Nostr/Settings screens
 │   └── wasm/scruple-wasm/      # Prebuilt release WebAssembly package (1.16 MiB)
 ├── LICENSE                     # MIT License
 ├── PLAN.md                     # Architecture & Phases 0–4 roadmap

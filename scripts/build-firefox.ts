@@ -75,11 +75,16 @@ async function buildFirefox() {
         input: {
           sidepanel: path.resolve(rootDir, 'src/sidepanel/index.html'),
           scanner: path.resolve(rootDir, 'src/scanner/scanner.html'),
+          prompt: path.resolve(rootDir, 'src/prompt/prompt.html'),
           background: path.resolve(rootDir, 'src/background/index.ts'),
+          'nostr-content': path.resolve(rootDir, 'src/provider/nostr-content.ts'),
         },
         output: {
-          entryFileNames: (chunk) =>
-            chunk.name === 'background' ? 'background.js' : 'assets/[name]-[hash].js',
+          entryFileNames: (chunk) => {
+            if (chunk.name === 'background') return 'background.js';
+            if (chunk.name === 'nostr-content') return 'nostr-content.js';
+            return 'assets/[name]-[hash].js';
+          },
           chunkFileNames: 'assets/[name]-[hash].js',
           assetFileNames: 'assets/[name]-[hash][extname]',
         },
@@ -94,6 +99,9 @@ async function buildFirefox() {
   // Verify every asset referenced in the Firefox manifest exists in dist-firefox/.
   const requiredFiles = [
     manifest.sidebar_action.default_panel,
+    'src/prompt/prompt.html',
+    'nostr-page.js',
+    'nostr-content.js',
     ...manifest.background.scripts,
     ...Object.values(manifest.icons),
   ];

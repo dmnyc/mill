@@ -18,6 +18,7 @@ interface BrowserGlobalLike {
   sidePanel?: typeof chrome.sidePanel;
   offscreen?: typeof chrome.offscreen;
   tabs?: typeof chrome.tabs;
+  windows?: typeof chrome.windows;
   permissions?: typeof chrome.permissions;
   sidebarAction?: {
     open?: () => Promise<void>;
@@ -79,6 +80,10 @@ export function getOffscreen(): typeof chrome.offscreen | undefined {
 
 export function getTabs(): typeof chrome.tabs | undefined {
   return getRawApi()?.tabs;
+}
+
+export function getWindows(): typeof chrome.windows | undefined {
+  return getRawApi()?.windows;
 }
 
 export function getPermissions(): typeof chrome.permissions | undefined {
@@ -204,8 +209,10 @@ export function getExtensionUrl(relPath: string): string {
   return relPath.startsWith('/') ? relPath : `/${relPath}`;
 }
 
-export async function openScannerTab(): Promise<void> {
-  const url = getExtensionUrl('src/scanner/scanner.html');
+export type ScannerPurpose = 'scruple-address' | 'nostr-secret';
+
+export async function openScannerTab(purpose: ScannerPurpose = 'scruple-address'): Promise<void> {
+  const url = `${getExtensionUrl('src/scanner/scanner.html')}?purpose=${encodeURIComponent(purpose)}`;
   const tabs = getTabs();
   if (tabs?.create) {
     await tabs.create({ url });

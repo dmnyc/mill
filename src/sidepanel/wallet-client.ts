@@ -6,6 +6,8 @@ import {
   type EngineResponseMap,
   type EngineStatusSnapshot,
   type MinerMode,
+  type NostrRelayMap,
+  type NostrTrustLevel,
   type PortEnvelope,
   type PortRequestEnvelope,
   type ScrupleNetwork,
@@ -21,6 +23,18 @@ interface PendingRequest {
   reject: (err: Error) => void;
   timer: ReturnType<typeof setTimeout>;
 }
+
+const LONG_TIMEOUT_TYPES = new Set<EngineRequest['type']>([
+  'WALLET_SYNC',
+  'TX_SEND',
+  'NOSTR_IMPORT',
+  'NOSTR_EXPORT_NIP49',
+  'NOSTR_PAPER_BACKUP_PDF',
+  'SCRUPLE_PAPER_BACKUP_PDF',
+  'VAULT_EXPORT_ARCHIVE',
+  'VAULT_RESTORE_ARCHIVE',
+  'VAULT_CHANGE_PASSWORD',
+]);
 
 class ExtensionWalletClient {
   private port: chrome.runtime.Port | null = null;
@@ -103,8 +117,7 @@ class ExtensionWalletClient {
     let port = this.ensurePort();
     this.reqCounter += 1;
     const id = `ui-${Date.now()}-${this.reqCounter}`;
-    const timeoutMs =
-      request.type === 'WALLET_SYNC' || request.type === 'TX_SEND' ? 90_000 : 25_000;
+    const timeoutMs = LONG_TIMEOUT_TYPES.has(request.type) ? 90_000 : 25_000;
 
     return new Promise<EngineResponseMap[R['type']]>((resolve, reject) => {
       const timer = setTimeout(() => {
@@ -165,6 +178,32 @@ class ExtensionWalletClient {
     return this.request({ type: 'VAULT_LOCK' });
   }
 
+  changeVaultPassword(currentPassword: string, newPassword: string) {
+    return this.request({
+      type: 'VAULT_CHANGE_PASSWORD',
+      payload: { currentPassword, newPassword },
+    });
+  }
+
+  exportVaultArchive(payload: {
+    exportPassword: string;
+    includeScruple: boolean;
+    includeNostr: boolean;
+  }) {
+    return this.request({ type: 'VAULT_EXPORT_ARCHIVE', payload });
+  }
+
+  restoreVaultArchive(archiveJson: string, exportPassword: string) {
+    return this.request({
+      type: 'VAULT_RESTORE_ARCHIVE',
+      payload: { archiveJson, exportPassword },
+    });
+  }
+
+  exportScruplePaperBackupPdf(payload: { walletId?: string; password: string }) {
+    return this.request({ type: 'SCRUPLE_PAPER_BACKUP_PDF', payload });
+  }
+
   listWallets() {
     return this.request({ type: 'WALLET_LIST' });
   }
@@ -213,6 +252,90 @@ class ExtensionWalletClient {
 
   sendTransaction(payload: SendTxPayload) {
     return this.request({ type: 'TX_SEND', payload });
+  }
+
+  createNostrIdentity(name?: string) {
+    return this.request({ type: 'NOSTR_CREATE', payload: { name } });
+  }
+
+  importNostrIdentity(payload: { name?: string; secret: string; nip49Password?: string }) {
+    return this.request({ type: 'NOSTR_IMPORT', payload });
+  }
+
+  selectNostrIdentity(identityId: string) {
+    return this.request({ type: 'NOSTR_SELECT', payload: { identityId } });
+  }
+
+  renameNostrIdentity(identityId: string, name: string) {
+    return this.request({ type: 'NOSTR_RENAME', payload: { identityId, name } });
+  }
+
+  reorderNostrIdentities(orderedIds: string[]) {
+    return this.request({ type: 'NOSTR_REORDER', payload: { orderedIds } });
+  }
+
+  updateNostrRelays(identityId: string, relays: NostrRelayMap) {
+    return this.request({ type: 'NOSTR_UPDATE_RELAYS', payload: { identityId, relays } });
+  }
+
+  deleteNostrIdentity(identityId: string) {
+    return this.request({ type: 'NOSTR_DELETE', payload: { identityId } });
+  }
+
+  exportNostrNsec(payload: { identityId?: string; password: string }) {
+    return this.request({ type: 'NOSTR_EXPORT_NSEC', payload });
+  }
+
+  exportNostrNip49(payload: { identityId?: string; nip49Password: string }) {
+    return this.request({ type: 'NOSTR_EXPORT_NIP49', payload });
+  }
+
+  exportNostrPaperBackupPdf(payload: {
+    identityId?: string;
+    mode: 'nsec' | 'ncryptsec';
+    vaultPassword?: string;
+    nip49Password?: string;
+  }) {
+    return this.request({ type: 'NOSTR_PAPER_BACKUP_PDF', payload });
+  }
+
+  getNostrPermissions(pubkey?: string) {
+    return this.request({ type: 'NOSTR_PERMISSIONS_GET', payload: { pubkey } });
+  }
+
+  setNostrHostTrust(pubkey: string, host: string, level: NostrTrustLevel) {
+    return this.request({
+      type: 'NOSTR_PERMISSION_SET_TRUST',
+      payload: { pubkey, host, level },
+    });
+  }
+
+  revokeNostrStandingKind(pubkey: string, host: string, kind: number) {
+    return this.request({
+      type: 'NOSTR_PERMISSION_REVOKE_KIND',
+      payload: { pubkey, host, kind },
+    });
+  }
+
+  removeNostrHostPermission(pubkey: string, host: string) {
+    return this.request({
+      type: 'NOSTR_PERMISSION_REMOVE_HOST',
+      payload: { pubkey, host },
+    });
+  }
+
+  startNostrRelaxWindow(pubkey: string, host: string, durationMinutes: number) {
+    return this.request({
+      type: 'NOSTR_RELAX_START',
+      payload: { pubkey, host, durationMinutes },
+    });
+  }
+
+  clearNostrRelaxWindow(pubkey: string, host: string) {
+    return this.request({
+      type: 'NOSTR_RELAX_CLEAR',
+      payload: { pubkey, host },
+    });
   }
 
   updateSettings(patch: SettingsPatch) {
@@ -274,10 +397,14 @@ const previewFallbackClient = (() => {
     activeWallet: null,
     activeWalletSync: null,
     wallets: [],
+    activeNostrIdentity: null,
+    nostrIdentities: [],
     metadata: {
-      schemaVersion: 1,
+      schemaVersion: 2,
       wallets: [],
       activeWalletId: null,
+      nostrIdentities: [],
+      activeNostrId: null,
       network: 'mainnet',
       theme: 'dark',
       unit: 'xsl',
