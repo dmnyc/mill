@@ -1,10 +1,19 @@
-# Mill — Scruple Wallet & Miner
+# Mill — Scruple Wallet
 
-**Mill** is an independent, clean-room browser extension wallet and CPU miner for **Scruple (`XSL` / `℈`)**, built for Manifest V3 on Chrome (116+) and Firefox (128+).
+**Mill** is an independent, clean-room browser extension wallet (with an optional direct-release CPU miner flavor) for **Scruple (`XSL` / `℈`)**, built for Manifest V3 on Chrome (116+) and Firefox (128+).
+
+## Distribution Flavors (`VITE_MILL_FLAVOR`)
+
+Mill compiles into two distinct, compile-time tree-shaken flavors controlled by `VITE_MILL_FLAVOR=store|full` (`__MILL_MINING__`):
+
+| Flavor | Target Distribution | Capabilities | Manifest Name & Headers |
+| --- | --- | --- | --- |
+| **`store`** *(default)* | Chrome Web Store & Firefox AMO (`mill@scruple.money`) | **Pure wallet — zero mining capacity.** All miner UI, engine handlers, pool strings, and RandomX workers are excluded at compile time and verified by `scripts/check-store-bundle.mjs`. 3 tabs (`Wallet`, `Coins`, `Node & Settings`). | `Mill — Scruple Wallet` · Strict CSP · **No COOP/COEP headers** |
+| **`full`** | Direct / sideloaded releases | Full Scruple wallet **plus** opt-in RandomX CPU miner (`scruple-pool-v1` & Solo RPC). 4 tabs (`Wallet`, `Mine`, `Coins`, `Settings`) + `ConnectionBar` miner telemetry. | `Mill — Scruple Wallet & Miner` · Strict CSP · COOP/COEP (`SharedArrayBuffer`) |
 
 ## Highlights
 
-- **Independent Scruple Architecture** — Designed specifically for Scruple's post-quantum SQIsign cryptography, UTXO model (`1 ℈ = 100,000,000 grains`), `xsl1` / `xsl2:` Bech32m addresses, and RandomX CPU mining.
+- **Independent Scruple Architecture** — Built specifically for Scruple's post-quantum SQIsign cryptography, UTXO model (`1 ℈ = 100,000,000 grains`), `xsl1` / `xsl2:` Bech32m addresses, and (in `full` builds) RandomX CPU mining.
 - **MV3 Dual-Target Build** — Single codebase building Chrome MV3 (`dist/`, Side Panel + Offscreen Document over a dedicated `mill-engine` port) and Firefox MV3 (`dist-firefox/`, Sidebar Action + ES-module Background Event Page).
 - **Hardened Vault (`mill-keystore-v1`)** — WebCrypto PBKDF2-SHA256 (`600,000` iterations) + AES-GCM-256 encrypted vault in `storage.local`, separated public metadata, and RAM-only session keys in `storage.session` cleared on lock or auto-lock alarm.
 - **Strict UI/Engine Boundary** — The side panel UI never imports engine or cryptographic modules directly; all state transitions flow over the typed `wallet-client` ↔ `mill-engine` protocol.
@@ -29,11 +38,15 @@ pnpm typecheck
 # Run prebuild hygiene checks and Vitest unit tests
 pnpm test
 
-# Build Chrome MV3 extension -> dist/
-pnpm build
+# Build store flavor (default — wallet-only, CWS/AMO policy-compliant, verified)
+pnpm build                 # Chrome MV3 -> dist/
+pnpm build:store           # Explicit Chrome store build -> dist/
+pnpm build:firefox         # Firefox MV3 -> dist-firefox/
+pnpm build:firefox:store   # Explicit Firefox store build -> dist-firefox/
 
-# Build Firefox MV3 extension -> dist-firefox/
-pnpm build:firefox
+# Build full flavor (direct/sideloaded release — wallet + opt-in miner)
+pnpm build:full            # Chrome MV3 -> dist/
+pnpm build:firefox:full    # Firefox MV3 -> dist-firefox/
 
 # Regenerate raster extension icons from SVG
 pnpm icons:generate
@@ -48,16 +61,17 @@ pnpm icons:generate
 
 ```text
 mill/
-├── manifest.shared.ts          # Shared MV3 metadata, permissions, and CSP
+├── manifest.shared.ts          # Flavor-aware MV3 manifest builders, permissions, and CSP
 ├── manifest.config.ts          # Chrome MV3 manifest entry (@crxjs/vite-plugin)
 ├── public/icons/               # Finalized Mill SVG brand marks & PNG extension icons
 ├── scripts/
 │   ├── build-firefox.ts        # Firefox 128+ MV3 bundler -> dist-firefox/
-│   ├── check-prebuild.mjs      # Prebuild hygiene, CSP, and manifest guard
+│   ├── check-prebuild.mjs      # Prebuild hygiene, CSP, token, and UI boundary guard
+│   ├── check-store-bundle.mjs  # Post-build store-flavor verifier (0 mining code/copy)
 │   └── generate-icons.mjs      # Crisp raster icon generator
 ├── src/
 │   ├── background/             # Chrome SW / Firefox background host, alarms, badge
-│   ├── engine/                 # Typed engine protocol & core state machine
+│   ├── engine/                 # Typed protocol, MillEngine, and store|full miner feature
 │   ├── keystore/               # mill-keystore-v1 PBKDF2-600k + AES-GCM vault & migrations
 │   ├── lib/                    # Cross-browser WebExtension helper & BigInt XSL/grain math
 │   ├── offscreen/              # Chrome MV3 offscreen document hosting mill-engine

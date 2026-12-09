@@ -56,19 +56,26 @@ for (const rel of requiredIcons) {
   }
 }
 
-// 3. Verify manifest consistency, strict CSP, COOP/COEP, and dual-target identifiers.
+// 3. Verify manifest consistency, strict CSP, flavor-split COOP/COEP, and dual-target identifiers.
 const sharedManifest = readText('manifest.shared.ts');
 const chromeManifest = readText('manifest.config.ts');
 
 const requiredSharedMarkers = [
   "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'",
-  "value: 'same-origin'",
-  "value: 'require-corp'",
+  "value: 'same-origin' as const",
+  "value: 'require-corp' as const",
+  "MILL_STORE_NAME = 'Mill — Scruple Wallet'",
+  "MILL_FULL_NAME = 'Mill — Scruple Wallet & Miner'",
   "MILL_GECKO_ID = 'mill@scruple.money'",
   "strict_min_version: '128.0'",
   'data_collection_permissions',
   "MILL_ENGINE_PORT = 'mill-engine'",
   "MILL_KEYSTORE_FORMAT = 'mill-keystore-v1'",
+  "minimum_chrome_version: '116'",
+  "'sidePanel'",
+  "'offscreen'",
+  "'storage'",
+  "'alarms'",
 ];
 for (const marker of requiredSharedMarkers) {
   if (!sharedManifest.includes(marker)) {
@@ -76,17 +83,8 @@ for (const marker of requiredSharedMarkers) {
   }
 }
 
-const requiredChromeMarkers = [
-  "minimum_chrome_version: '116'",
-  "'sidePanel'",
-  "'offscreen'",
-  "'storage'",
-  "'alarms'",
-];
-for (const marker of requiredChromeMarkers) {
-  if (!chromeManifest.includes(marker)) {
-    fail(`manifest.config.ts is missing required Chrome MV3 setting: ${marker}`);
-  }
+if (!chromeManifest.includes('buildChromeManifest')) {
+  fail('manifest.config.ts must build its Chrome manifest via buildChromeManifest');
 }
 
 // 4. Verify zero external font/CDN URLs in src/ (strict MV3 CSP compliance).
@@ -113,6 +111,7 @@ for (const file of srcFiles) {
 const uiFiles = [
   ...walkFiles(path.join(srcDir, 'sidepanel', 'components'), (f) => /\.(ts|tsx)$/.test(f)),
   ...walkFiles(path.join(srcDir, 'sidepanel', 'screens'), (f) => /\.(ts|tsx)$/.test(f)),
+  ...walkFiles(path.join(srcDir, 'sidepanel', 'features'), (f) => /\.(ts|tsx)$/.test(f)),
 ];
 const hexColorPattern = /['"`]#[0-9a-fA-F]{3,8}['"`]/;
 for (const file of uiFiles) {

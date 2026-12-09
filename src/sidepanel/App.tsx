@@ -1,3 +1,4 @@
+import { MineTabView } from '@mill/mine-ui';
 import {
   Coins,
   Cpu,
@@ -16,21 +17,34 @@ import { MillLogo } from './components/MillLogo';
 import { MillScene } from './components/MillScene';
 import { ToastProvider, useToast } from './components/Toast';
 import { IconButton, Spinner } from './components/ui';
+import { getMainTabs, type MainTabId } from './navigation';
 import { CoinsTab } from './screens/CoinsTab';
-import { MineTab } from './screens/MineTab';
 import { OnboardingScreen } from './screens/Onboarding';
 import { SettingsTab } from './screens/SettingsTab';
 import { UnlockScreen } from './screens/Unlock';
 import { WalletTab } from './screens/WalletTab';
 import { walletClient } from './wallet-client';
 
-type MainTab = 'wallet' | 'mine' | 'coins' | 'settings';
+function renderTabIcon(id: MainTabId) {
+  switch (id) {
+    case 'wallet':
+      return <Wallet className="h-3.5 w-3.5" />;
+    case 'mine':
+      return __MILL_MINING__ ? <Cpu className="h-3.5 w-3.5" /> : null;
+    case 'coins':
+      return <Coins className="h-3.5 w-3.5" />;
+    case 'settings':
+      return <Settings className="h-3.5 w-3.5" />;
+  }
+}
 
 function MillSidePanelShell() {
   const { pushToast } = useToast();
   const [status, setStatus] = useState<EngineStatusSnapshot | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [activeTab, setActiveTab] = useState<MainTab>('wallet');
+  const [activeTab, setActiveTab] = useState<MainTabId>('wallet');
+
+  const tabs = getMainTabs(__MILL_MINING__);
 
   const refreshStatus = useCallback(async () => {
     try {
@@ -177,23 +191,19 @@ function MillSidePanelShell() {
             </div>
           </header>
 
-          {/* 4-Tab Navigation */}
+          {/* Flavor-Aware Tab Navigation (3 tabs in store, 4 tabs in full) */}
           <nav
             aria-label="Mill sections"
-            className="relative z-20 grid grid-cols-4 gap-1 border-b px-2.5 py-1.5"
+            className={[
+              'relative z-20 grid gap-1 border-b px-2.5 py-1.5',
+              __MILL_MINING__ ? 'grid-cols-4' : 'grid-cols-3',
+            ].join(' ')}
             style={{
               backgroundColor: 'var(--surface-soft)',
               borderColor: 'var(--border-default)',
             }}
           >
-            {(
-              [
-                { id: 'wallet' as MainTab, label: 'Wallet', Icon: Wallet },
-                { id: 'mine' as MainTab, label: 'Mine', Icon: Cpu },
-                { id: 'coins' as MainTab, label: 'Coins', Icon: Coins },
-                { id: 'settings' as MainTab, label: 'Settings', Icon: Settings },
-              ] as const
-            ).map(({ id, label, Icon }) => {
+            {tabs.map(({ id, label }) => {
               const active = activeTab === id;
               return (
                 <button
@@ -207,8 +217,8 @@ function MillSidePanelShell() {
                     boxShadow: active ? '0 1px 2px rgba(0, 0, 0, 0.12)' : 'none',
                   }}
                 >
-                  <Icon className="h-3.5 w-3.5" />
-                  <span>{label}</span>
+                  {renderTabIcon(id)}
+                  <span className="truncate">{label}</span>
                 </button>
               );
             })}
@@ -221,8 +231,8 @@ function MillSidePanelShell() {
                 status={status}
                 onToggleUnit={(unit) => void handleUpdateSettings({ unit })}
               />
-            ) : activeTab === 'mine' ? (
-              <MineTab status={status} onStatusChange={setStatus} />
+            ) : __MILL_MINING__ && activeTab === 'mine' ? (
+              <MineTabView status={status} onStatusChange={setStatus} />
             ) : activeTab === 'coins' ? (
               <CoinsTab status={status} />
             ) : (
@@ -240,7 +250,7 @@ function MillSidePanelShell() {
       {/* Persistent Footer */}
       <ConnectionBar
         node={status.node}
-        miner={status.miner}
+        miner={__MILL_MINING__ ? status.miner : undefined}
         onOpenSettings={
           status.vaultState === 'unlocked' ? () => setActiveTab('settings') : undefined
         }

@@ -65,7 +65,7 @@ async function updateBadge(snapshot: EngineStatusSnapshot): Promise<void> {
   if (!action) return;
 
   try {
-    if (snapshot.miner.state === 'mining') {
+    if (__MILL_MINING__ && snapshot.miner?.state === 'mining') {
       await action.setBadgeText({ text: 'M' });
       await action.setBadgeBackgroundColor({ color: '#c4923f' });
     } else if (snapshot.vaultState === 'unlocked') {
@@ -172,8 +172,9 @@ async function ensureOffscreenDocument(): Promise<void> {
       await offscreen.createDocument({
         url: OFFSCREEN_PATH,
         reasons: [chrome.offscreen.Reason.WORKERS],
-        justification:
-          'Host Mill wallet engine and Web Worker pool for Scruple cryptography and RandomX mining.',
+        justification: __MILL_MINING__
+          ? 'Host Mill wallet engine and Web Worker pool for Scruple cryptography and RandomX mining.'
+          : 'Host Mill wallet engine and Web Workers for Scruple post-quantum cryptography.',
       });
     } catch (err) {
       // Ignore if another concurrent wake-up already created the single offscreen document.

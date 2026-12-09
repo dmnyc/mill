@@ -142,4 +142,27 @@ describe('MillEngine protocol & lock/unlock/auto-lock transitions', () => {
     expect(miner.threads).toBeLessThanOrEqual(miner.maxThreads);
     expect(miner.userAgent).toMatch(/^mill\//);
   });
+
+  it('excludes miner state and rejects miner requests when initialized in store flavor', async () => {
+    const localArea = new MemoryStorageArea();
+    const sessionArea = new MemoryStorageArea();
+
+    const storeEngine = new MillEngine({
+      localArea,
+      sessionArea,
+      kdfIterations: 100_000,
+      miningEnabled: false,
+    });
+
+    const status = await storeEngine.handle({ type: 'WALLET_STATUS' });
+    expect(status.flavor).toBe('store');
+    expect(status.miner).toBeUndefined();
+
+    await expect(storeEngine.handle({ type: 'MINER_STATUS' })).rejects.toThrow(
+      /wallet-only build/i,
+    );
+    await expect(
+      storeEngine.handle({ type: 'MINER_CONFIGURE', payload: { threads: 2 } }),
+    ).rejects.toThrow(/wallet-only build/i);
+  });
 });

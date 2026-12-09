@@ -1,11 +1,10 @@
-import { Cpu } from 'lucide-react';
+import { ConnectionBarMinerBadge } from '@mill/mine-ui';
 import type { MinerStatusSnapshot, NodeStatusSnapshot } from '../../engine/protocol';
-import { formatHashrate } from '../../lib/amount';
 import { StatusDot, type StatusTone } from './ui';
 
 export interface ConnectionBarProps {
   node: NodeStatusSnapshot;
-  miner: MinerStatusSnapshot;
+  miner?: MinerStatusSnapshot;
   onOpenSettings?: () => void;
 }
 
@@ -30,8 +29,6 @@ export function ConnectionBar({ node, miner, onOpenSettings }: ConnectionBarProp
       : node.state === 'connecting'
         ? 'Syncing…'
         : 'Offline (Phase 2 RPC)';
-
-  const miningActive = miner.state === 'mining';
 
   return (
     <footer
@@ -69,17 +66,7 @@ export function ConnectionBar({ node, miner, onOpenSettings }: ConnectionBarProp
         <span className="font-mono text-[10px]" style={{ color: 'var(--text-subtle)' }}>
           {statusLabel}
         </span>
-        <span
-          className="inline-flex items-center gap-1 rounded-full border px-2 py-0.5 font-mono text-[10px]"
-          style={{
-            backgroundColor: miningActive ? 'var(--accent-soft)' : 'var(--surface-soft)',
-            borderColor: miningActive ? 'var(--accent-border)' : 'var(--border-default)',
-            color: miningActive ? 'var(--telemetry-fg)' : 'var(--text-subtle)',
-          }}
-        >
-          <Cpu className="h-3 w-3" />
-          <span>{miningActive ? formatHashrate(miner.hashrateHps) : 'Idle'}</span>
-        </span>
+        {__MILL_MINING__ ? <ConnectionBarMinerBadge miner={miner} /> : null}
       </div>
     </footer>
   );

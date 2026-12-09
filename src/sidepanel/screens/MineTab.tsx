@@ -13,6 +13,7 @@ export interface MineTabProps {
 export function MineTab({ status, onStatusChange }: MineTabProps) {
   const { pushToast } = useToast();
   const { miner, metadata } = status;
+  if (!miner) return null;
   const activePool =
     metadata.poolProfiles.find((p) => p.id === metadata.activePoolId) ?? metadata.poolProfiles[0];
 

@@ -87,14 +87,16 @@ export const DEFAULT_NODE_PROFILES: NodeProfile[] = [
   },
 ];
 
-export const DEFAULT_POOL_PROFILES: PoolProfile[] = [
-  {
-    id: 'local-pool',
-    label: 'Local scruple-pool-v1',
-    url: 'ws://127.0.0.1:3333',
-    workerName: 'mill-worker-1',
-  },
-];
+export const DEFAULT_POOL_PROFILES: PoolProfile[] = __MILL_MINING__
+  ? [
+      {
+        id: 'local-pool',
+        label: 'Local scruple-pool-v1',
+        url: 'ws://127.0.0.1:3333',
+        workerName: 'mill-worker-1',
+      },
+    ]
+  : [];
 
 export function createDefaultPublicMetadata(): PublicMetadata {
   return {
@@ -110,7 +112,7 @@ export function createDefaultPublicMetadata(): PublicMetadata {
     nodeProfiles: structuredClone(DEFAULT_NODE_PROFILES),
     activeNodeId: DEFAULT_NODE_PROFILES[0]!.id,
     poolProfiles: structuredClone(DEFAULT_POOL_PROFILES),
-    activePoolId: DEFAULT_POOL_PROFILES[0]!.id,
+    activePoolId: DEFAULT_POOL_PROFILES[0]?.id ?? '',
   };
 }
 
@@ -288,7 +290,7 @@ export function migratePublicMetadata(raw: unknown): PublicMetadata {
   const activePoolId =
     typeof raw.activePoolId === 'string' && poolProfiles.some((p) => p.id === raw.activePoolId)
       ? raw.activePoolId
-      : poolProfiles[0]!.id;
+      : poolProfiles[0]?.id ?? '';
 
   return {
     schemaVersion: KEYSTORE_SCHEMA_VERSION,

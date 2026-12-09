@@ -136,7 +136,11 @@ export function OnboardingScreen({ onComplete }: OnboardingScreenProps) {
 
   return (
     <WelcomeShell
-      subtitle="Independent Scruple (XSL / ℈) browser wallet & CPU miner."
+      subtitle={
+        __MILL_MINING__
+          ? 'Independent Scruple (XSL / ℈) browser wallet & CPU miner.'
+          : 'Independent Scruple (XSL / ℈) browser wallet.'
+      }
       footer="mill-keystore-v1 · PBKDF2-600k + AES-GCM-256"
     >
       <div

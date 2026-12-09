@@ -18,7 +18,11 @@
     "esModuleInterop": true,
     "skipLibCheck": true,
     "noEmit": true,
-    "types": ["chrome", "node", "vite/client"]
+    "types": ["chrome", "node", "vite/client"],
+    "paths": {
+      "@mill/miner-feature": ["./src/engine/miner-feature.full.ts"],
+      "@mill/mine-ui": ["./src/sidepanel/features/mine-ui.full.tsx"]
+    }
   },
   "include": [
     "src",

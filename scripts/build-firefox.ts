@@ -3,24 +3,69 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
-import { build } from 'vite';
-import { buildFirefoxManifest, MILL_VERSION } from '../manifest.shared';
+import { build, type Plugin } from 'vite';
+import {
+  buildFirefoxManifest,
+  isMiningFlavor,
+  MILL_FULL_NAME,
+  MILL_STORE_NAME,
+  MILL_VERSION,
+  resolveMillFlavor,
+  type MillFlavor,
+} from '../manifest.shared';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(__dirname, '..');
 const outDir = path.join(rootDir, 'dist-firefox');
 
+function millHtmlTitlePlugin(activeFlavor: MillFlavor): Plugin {
+  const title = isMiningFlavor(activeFlavor) ? MILL_FULL_NAME : MILL_STORE_NAME;
+  return {
+    name: 'mill-html-title',
+    transformIndexHtml(html) {
+      return html.replace(/__MILL_HTML_TITLE__/g, title.replace(/&/g, '&amp;'));
+    },
+  };
+}
+
 async function buildFirefox() {
-  console.log(`Building Mill ${MILL_VERSION} for Firefox MV3 -> dist-firefox/`);
+  const flavor = resolveMillFlavor();
+  const miningEnabled = isMiningFlavor(flavor);
+
+  console.log(`Building Mill ${MILL_VERSION} (${flavor}) for Firefox MV3 -> dist-firefox/`);
 
   await build({
     root: rootDir,
     configFile: false,
     publicDir: path.join(rootDir, 'public'),
-    plugins: [react(), tailwindcss()],
+    plugins: [react(), tailwindcss(), millHtmlTitlePlugin(flavor)],
+    resolve: {
+      alias: [
+        {
+          find: /^@mill\/miner-feature$/,
+          replacement: path.resolve(
+            rootDir,
+            miningEnabled
+              ? 'src/engine/miner-feature.full.ts'
+              : 'src/engine/miner-feature.store.ts',
+          ),
+        },
+        {
+          find: /^@mill\/mine-ui$/,
+          replacement: path.resolve(
+            rootDir,
+            miningEnabled
+              ? 'src/sidepanel/features/mine-ui.full.tsx'
+              : 'src/sidepanel/features/mine-ui.store.tsx',
+          ),
+        },
+      ],
+    },
     define: {
       __MILL_TARGET__: JSON.stringify('firefox'),
       __MILL_VERSION__: JSON.stringify(MILL_VERSION),
+      __MILL_FLAVOR__: JSON.stringify(flavor),
+      __MILL_MINING__: JSON.stringify(miningEnabled),
     },
     build: {
       outDir,
@@ -42,7 +87,7 @@ async function buildFirefox() {
     },
   });
 
-  const manifest = buildFirefoxManifest();
+  const manifest = buildFirefoxManifest(flavor);
   const manifestPath = path.join(outDir, 'manifest.json');
   fs.writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`, 'utf8');
 
@@ -60,7 +105,7 @@ async function buildFirefox() {
     }
   }
 
-  console.log('Firefox MV3 build verified -> dist-firefox/manifest.json');
+  console.log(`Firefox MV3 (${flavor}) build verified -> dist-firefox/manifest.json`);
 }
 
 buildFirefox().catch((err) => {

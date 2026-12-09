@@ -66,12 +66,13 @@ export interface SettingsPatch {
 }
 
 export interface EngineStatusSnapshot {
+  flavor: 'store' | 'full';
   vaultState: VaultState;
   activeWallet: WalletSummary | null;
   wallets: WalletSummary[];
   metadata: PublicMetadata;
   node: NodeStatusSnapshot;
-  miner: MinerStatusSnapshot;
+  miner?: MinerStatusSnapshot;
   version: string;
   target: 'chrome' | 'firefox';
   unlockedAt: number | null;

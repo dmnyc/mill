@@ -1,3 +1,4 @@
+import { createMinerFeature } from '@mill/miner-feature';
 import { KeystoreCryptoError, PBKDF2_ITERATIONS, randomBytes } from '../keystore/crypto';
 import {
   KEYSTORE_SCHEMA_VERSION,
@@ -8,13 +9,12 @@ import {
 } from '../keystore/migrations';
 import { KeystoreStore } from '../keystore/store';
 import { getExtensionTarget, type StorageAreaLike } from '../lib/ext';
+import type { MinerFeatureController } from './miner-feature.full';
 import type {
   EngineEvent,
   EngineRequest,
   EngineResponseMap,
   EngineStatusSnapshot,
-  MinerMode,
-  MinerStatusSnapshot,
   NodeStatusSnapshot,
   SettingsPatch,
   VaultState,
@@ -75,20 +75,13 @@ function getVersionString(): string {
   return typeof __MILL_VERSION__ !== 'undefined' ? __MILL_VERSION__ : '0.1.0';
 }
 
-function getDefaultMaxThreads(): number {
-  const hc = typeof navigator !== 'undefined' ? navigator.hardwareConcurrency : 4;
-  return Math.max(1, Math.min(32, Number.isFinite(hc) && hc > 0 ? hc : 4));
-}
-
-function isSharedArrayBufferAvailable(): boolean {
-  return typeof SharedArrayBuffer !== 'undefined' && Boolean(globalThis.crossOriginIsolated);
-}
-
 export interface MillEngineOptions {
   localArea?: StorageAreaLike;
   sessionArea?: StorageAreaLike;
   /** Allow tests to supply a lower-but-valid iteration count (>=100,000) or default 600,000. */
   kdfIterations?: number;
+  /** Override compile-time flavor in tests (`false` simulates `store`, `true` simulates `full`). */
+  miningEnabled?: boolean;
   now?: () => number;
 }
 
@@ -98,6 +91,8 @@ export class MillEngine {
   private readonly store: KeystoreStore;
   private readonly kdfIterations: number;
   private readonly now: () => number;
+  private readonly miningEnabled: boolean;
+  private readonly minerFeature: MinerFeatureController | null;
   private readonly listeners = new Set<EngineEventListener>();
 
   private initialized = false;
@@ -107,10 +102,6 @@ export class MillEngine {
   private unlockedAt: number | null = null;
   private lastActivityAt: number | null = null;
   private metadata: PublicMetadata | null = null;
-
-  private minerMode: MinerMode = 'pool';
-  private minerThreads: number;
-  private readonly maxThreads: number;
   private nodeState: NodeStatusSnapshot | null = null;
 
   constructor(options?: MillEngineOptions) {
@@ -120,8 +111,10 @@ export class MillEngine {
     });
     this.kdfIterations = options?.kdfIterations ?? PBKDF2_ITERATIONS;
     this.now = options?.now ?? (() => Date.now());
-    this.maxThreads = getDefaultMaxThreads();
-    this.minerThreads = Math.max(1, Math.floor(this.maxThreads / 2));
+    const compileTimeMining = typeof __MILL_MINING__ !== 'undefined' ? __MILL_MINING__ : false;
+    this.miningEnabled = compileTimeMining && (options?.miningEnabled ?? true);
+    this.minerFeature =
+      __MILL_MINING__ && this.miningEnabled ? createMinerFeature(getVersionString()) : null;
   }
 
   subscribe(listener: EngineEventListener): () => void {
@@ -182,22 +175,6 @@ export class MillEngine {
     return this.unlockedPayload && this.sessionKey ? 'unlocked' : 'locked';
   }
 
-  private getMinerSnapshot(): MinerStatusSnapshot {
-    const version = getVersionString();
-    return {
-      state: 'idle',
-      mode: this.minerMode,
-      threads: this.minerThreads,
-      maxThreads: this.maxThreads,
-      hashrateHps: 0,
-      acceptedShares: 0,
-      rejectedShares: 0,
-      sharedArrayBufferAvailable: isSharedArrayBufferAvailable(),
-      userAgent: `mill/${version}`,
-      wasmReady: false,
-    };
-  }
-
   private getStatusSnapshot(): EngineStatusSnapshot {
     if (!this.metadata) {
       throw new Error('Engine not initialized');
@@ -209,18 +186,24 @@ export class MillEngine {
     const activeWallet =
       wallets.find((w) => w.id === this.metadata!.activeWalletId) ?? wallets[0] ?? null;
 
-    return {
+    const base: EngineStatusSnapshot = {
+      flavor: __MILL_MINING__ && this.miningEnabled ? 'full' : 'store',
       vaultState: this.getVaultState(),
       activeWallet,
       wallets,
       metadata: this.metadata,
       node: this.nodeState ?? this.buildDefaultNodeStatus(this.metadata),
-      miner: this.getMinerSnapshot(),
       version: getVersionString(),
       target: getExtensionTarget(),
       unlockedAt: this.unlockedAt,
       lastActivityAt: this.lastActivityAt,
     };
+
+    if (__MILL_MINING__ && this.minerFeature) {
+      base.miner = this.minerFeature.getSnapshot();
+    }
+
+    return base;
   }
 
   private async touchActivity(): Promise<void> {
@@ -234,6 +217,26 @@ export class MillEngine {
     request: R,
   ): Promise<EngineResponseMap[R['type']]> {
     await this.init();
+
+    // Compile-time dead-code eliminated in `store` builds (zero miner handlers in output).
+    if (__MILL_MINING__) {
+      if (request.type === 'MINER_STATUS') {
+        if (!this.minerFeature) {
+          throw new Error('Unsupported request in wallet-only build');
+        }
+        return this.minerFeature.getSnapshot() as EngineResponseMap[R['type']];
+      }
+
+      if (request.type === 'MINER_CONFIGURE') {
+        if (!this.minerFeature) {
+          throw new Error('Unsupported request in wallet-only build');
+        }
+        await this.touchActivity();
+        const miner = this.minerFeature.configure(request.payload);
+        this.emit({ type: 'STATE_CHANGED', snapshot: this.getStatusSnapshot() });
+        return miner as EngineResponseMap[R['type']];
+      }
+    }
 
     switch (request.type) {
       case 'WALLET_STATUS': {
@@ -381,26 +384,6 @@ export class MillEngine {
         return status as EngineResponseMap[R['type']];
       }
 
-      case 'MINER_STATUS': {
-        return this.getMinerSnapshot() as EngineResponseMap[R['type']];
-      }
-
-      case 'MINER_CONFIGURE': {
-        await this.touchActivity();
-        if (request.payload.mode) {
-          this.minerMode = request.payload.mode;
-        }
-        if (typeof request.payload.threads === 'number' && Number.isFinite(request.payload.threads)) {
-          this.minerThreads = Math.max(
-            1,
-            Math.min(this.maxThreads, Math.round(request.payload.threads)),
-          );
-        }
-        const status = this.getStatusSnapshot();
-        this.emit({ type: 'STATE_CHANGED', snapshot: status });
-        return status.miner as EngineResponseMap[R['type']];
-      }
-
       case 'NODE_PING': {
         const profile =
           this.metadata!.nodeProfiles.find(
@@ -435,6 +418,9 @@ export class MillEngine {
         this.emit({ type: 'STATE_CHANGED', snapshot: status });
         return status as EngineResponseMap[R['type']];
       }
+
+      default:
+        throw new Error('Unsupported request in wallet-only build');
     }
   }
 
