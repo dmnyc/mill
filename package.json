@@ -2,7 +2,12 @@
   "name": "mill",
   "version": "0.1.0",
   "private": true,
-  "description": "Mill — Independent browser extension wallet and CPU miner for Scruple (XSL / ℈)",
+  "license": "MIT",
+  "description": "Mill — Independent browser extension wallet for Scruple (XSL / ℈)",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/dmnyc/mill.git"
+  },
   "type": "module",
   "scripts": {
     "dev": "VITE_MILL_FLAVOR=store vite",

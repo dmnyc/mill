@@ -1,6 +1,23 @@
-# Mill — Scruple Wallet
+# Mill — Scruple Browser Wallet
 
-**Mill** is an independent, clean-room browser extension wallet for **Scruple (`XSL` / `℈`)** and **Nostr** identity signing (with an optional direct-release CPU miner flavor sidelined for a future release), built for Manifest V3 on Chrome (116+) and Firefox (128+).
+**Mill** is an independent, open-source browser extension wallet for **[Scruple (`XSL` / `℈`)](https://github.com/scruple-money/scruple)**, built for Manifest V3 on Chrome (116+) and Firefox (128+).
+
+## Origins
+
+Mill was created as a self-custodial browser companion for **[Scruple](https://github.com/scruple-money/scruple)** — a post-quantum, RandomX proof-of-work cryptocurrency using NIST-level **SQIsign** signatures and a UTXO ledger where `1 ℈ = 100,000,000 grains`.
+
+The name **Mill** comes directly from Scruple's base unit (*grains*) and apothecary heritage: a mill is where raw grains are gathered, weighed, and worked into usable form. While the reference [`scruple`](https://github.com/scruple-money/scruple) repository provides the full node, miner, and CLI wallet in Rust, Mill brings Scruple's exact cryptographic primitives (`scruple-hd-v1` HD key derivation, SQIsign Level 1 signing compiled from Rust to WebAssembly, and canonical `xsl1` Bech32m addresses) into a daily-driver Chrome and Firefox side-panel extension.
+
+Wallets created or restored in Mill use the exact same 24-word BIP-39 recovery phrase and deterministic `scruple-hd-v1` derivation scheme as the reference [`scruple`](https://github.com/scruple-money/scruple) wallet, so existing Scruple seeds import seamlessly and sync directly against your own Scruple node.
+
+## Highlights
+
+- **Post-Quantum SQIsign L1 in WebAssembly (`crates/scruple-wasm`)** — Full BIP-39 24-word generation & restoration, deterministic `scruple-hd-v1` key derivation (even receive indices `0, 2, 4, …` and odd change indices `1, 3, 5, …`), Bech32m address encoding/validation (`xsl1` / `txsl1` / `dxsl1`), and canonical Scruple UTXO transaction signing running locally in-browser.
+- **Live Scruple Node JSON-RPC Sync** — Connects directly to your local (`127.0.0.1:18332`) or remote Scruple node with `.cookie` or static RPC token (`X-Scruple-Cookie`) authentication, performs automatic HD gap-limit address discovery across receive and change chains, tracks both **spendable** and **immature coinbase** balances in exact `BigInt` grains, lists UTXOs & recent activity, and broadcasts signed transactions.
+- **Hardened Local Vault (`mill-keystore-v1` → `v2` roadmap)** — WebCrypto PBKDF2-SHA256 (`600,000` iterations) + AES-GCM-256 encrypted vault in `storage.local`, serialized mutation queue, separated public metadata, RAM-only session keys in `storage.session` cleared on lock or auto-lock alarm, and guided 3-word seed backup verification.
+- **MV3 Dual-Target Build** — Single codebase building Chrome MV3 (`dist/`, Side Panel + MV3 Service Worker) and Firefox MV3 (`dist-firefox/`, Sidebar Action + ES-module Background Event Page), plus a standalone camera QR scanner tab.
+- **Strict UI/Engine Boundary & Earth-Tone Theme** — The side panel UI never imports engine, keystore, or cryptographic modules directly; all state flows over the typed `wallet-client` ↔ `mill-engine` protocol. Styled in **Dark Umber** (default) and **Light Parchment** with locally bundled fonts and zero external network/font requests.
+- **Planned Nostr Signer & Multisig (Roadmap)** — Independent `secp256k1` Nostr identities (NIP-07 / NIP-44 / NIP-49) and `xsl2:` multisig descriptors are specified in [PLAN.md](./PLAN.md).
 
 ## Distribution Flavors (`VITE_MILL_FLAVOR`)
 
@@ -11,14 +28,12 @@ Mill compiles into two distinct, compile-time tree-shaken flavors controlled by 
 | **`store`** *(default)* | Chrome Web Store & Firefox AMO (`mill@scruple.money`) | **Pure wallet & signer — zero mining capacity.** All miner UI, engine handlers, pool strings, and RandomX workers are excluded at compile time and verified by `scripts/check-store-bundle.mjs`. | `Mill — Scruple Wallet` · Strict CSP · **No COOP/COEP headers** |
 | **`full`** | Direct / sideloaded releases *(future)* | Full Scruple wallet & signer **plus** opt-in RandomX CPU miner (`scruple-pool-v1` & Solo RPC) + `ConnectionBar` miner telemetry. | `Mill — Scruple Wallet & Miner` · Strict CSP · COOP/COEP (`SharedArrayBuffer`) |
 
-## Highlights
+## Connecting to Your Local Scruple Node
 
-- **Independent Scruple Architecture** — Built specifically for Scruple's post-quantum SQIsign cryptography (`scruple-hd-v1`), UTXO model (`1 ℈ = 100,000,000 grains`), `xsl1` / `xsl2:` Bech32m addresses, and (in future `full` builds) RandomX CPU mining.
-- **Independent Nostr Identities & Signer (Phase 2)** — Completely separate `secp256k1` Nostr identities (zero cryptographic dependency on Scruple keys and vice versa), NIP-07 (`window.nostr`) + NIP-44/NIP-04 signing with per-identity origin permissions and canonical high-risk kind guards, plus NIP-49 `ncryptsec`, printable vector PDF sheets, and encrypted `.mill-vault.json` backups.
-- **MV3 Dual-Target Build** — Single codebase building Chrome MV3 (`dist/`, Side Panel + Offscreen Document over a dedicated `mill-engine` port) and Firefox MV3 (`dist-firefox/`, Sidebar Action + ES-module Background Event Page).
-- **Hardened Vault (`mill-keystore-v2` roadmap)** — WebCrypto PBKDF2-SHA256 (`600,000` iterations) + AES-GCM-256 DEK + Key-Slot encrypted vault in `storage.local` (auto-migrating `mill-keystore-v1`), serialized mutation queue, separated public metadata, and RAM-only session keys in `storage.session` cleared on lock or auto-lock alarm.
-- **Strict UI/Engine Boundary** — The side panel UI never imports engine or cryptographic modules directly; all state transitions flow over the typed `wallet-client` ↔ `mill-engine` protocol.
-- **Earth-Tone Theme System** — Harmonized with `scruple.money` in **Dark Umber** (default) and **Light Parchment**, using semantic CSS custom properties and locally bundled fonts (strict MV3 CSP, zero external font requests).
+1. Run your [Scruple](https://github.com/scruple-money/scruple) node locally (default mainnet RPC: `http://127.0.0.1:18332`).
+2. Open Mill and navigate to **Settings → Scruple Node & Network**.
+3. Load or paste your node's `.cookie` authentication token (on macOS, `~/Library/Application Support/Scruple/.cookie`; Mill includes both a **Load `.cookie`** picker and a 1-click terminal copy command).
+4. Click **Save & Sync** — Mill verifies the node network, scans your HD receive and change addresses across the gap limit, and displays your live balance, UTXOs, and recent activity.
 
 ## Development
 
@@ -37,7 +52,7 @@ pnpm install
 # Run TypeScript strict type-checking
 pnpm typecheck
 
-# Run prebuild hygiene checks and Vitest unit tests (including scruple-wasm tests)
+# Run prebuild hygiene checks and Vitest unit tests (including scruple-wasm & RPC tests)
 pnpm test
 
 # Run Rust tests & golden vectors for crates/scruple-wasm
@@ -51,6 +66,7 @@ pnpm build                 # Chrome MV3 -> dist/
 pnpm build:store           # Explicit Chrome store build -> dist/
 pnpm build:firefox         # Firefox MV3 -> dist-firefox/
 pnpm build:firefox:store   # Explicit Firefox store build -> dist-firefox/
+pnpm build:all             # Build both Chrome and Firefox store bundles
 
 # Build full flavor (direct/sideloaded release — wallet + opt-in miner)
 pnpm build:full            # Chrome MV3 -> dist/
@@ -73,7 +89,7 @@ mill/
 │   └── scruple-wasm/           # Rust -> WASM SQIsign L1, BIP-39, scruple-hd-v1, Bech32m & UTXO tx signer
 ├── manifest.shared.ts          # Flavor-aware MV3 manifest builders, permissions, and CSP
 ├── manifest.config.ts          # Chrome MV3 manifest entry (@crxjs/vite-plugin)
-├── public/icons/               # Finalized Mill SVG brand marks & PNG extension icons
+├── public/icons/               # Mill SVG brand marks & PNG extension icons
 ├── scripts/
 │   ├── build-firefox.ts        # Firefox 128+ MV3 bundler -> dist-firefox/
 │   ├── build-wasm.mjs          # wasm-pack builder -> src/wasm/scruple-wasm/
@@ -83,17 +99,23 @@ mill/
 ├── src/
 │   ├── background/             # Chrome SW / Firefox background host, alarms, badge
 │   ├── crypto/                 # Lazy browser/Node scruple-wasm TypeScript bridge
-│   ├── engine/                 # Typed protocol, MillEngine, and store|full miner feature
+│   ├── engine/                 # Typed protocol, MillEngine, HD gap-limit sync, and tx send
 │   ├── keystore/               # mill-keystore-v1 PBKDF2-600k + AES-GCM vault & migrations
 │   ├── lib/                    # Cross-browser WebExtension helper & BigInt XSL/grain math
-│   ├── offscreen/              # Chrome MV3 offscreen document hosting mill-engine
+│   ├── offscreen/              # Chrome MV3 offscreen document scaffold
+│   ├── rpc/                    # Authenticated Scruple node JSON-RPC client (.cookie / token)
 │   ├── scanner/                # Standalone camera QR scanner tab with sidepanel handoff
 │   ├── sidepanel/              # React 19 UI, earth-tone theme, primitives, and screens
 │   └── wasm/scruple-wasm/      # Prebuilt release WebAssembly package (1.16 MiB)
-├── PLAN.md                     # Clean-room architecture & Phases 0–4 roadmap
+├── LICENSE                     # MIT License
+├── PLAN.md                     # Architecture & Phases 0–4 roadmap
 └── package.json
 ```
 
-## Roadmap
+## Related Projects
 
-See [PLAN.md](./PLAN.md) for the full clean-room architecture and Phases 0–4 implementation plan.
+- **[Scruple (`scruple-money/scruple`)](https://github.com/scruple-money/scruple)** — Reference Scruple full node, RandomX proof-of-work consensus engine, SQIsign cryptography, and CLI wallet.
+
+## License
+
+Licensed under the [MIT License](./LICENSE).
