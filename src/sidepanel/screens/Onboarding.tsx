@@ -145,11 +145,11 @@ export function OnboardingScreen({ onComplete }: OnboardingScreenProps) {
 
       return (
         <WelcomeShell
-          subtitle="Confirm 3 words from your recovery phrase to verify your offline backup."
-          footer="scruple-hd-v1 · SQIsign Level 1 · Local Only"
+          subtitle="Confirm three words from your recovery phrase to verify your offline backup."
+          footerItems={['scruple-hd-v1', 'SQIsign L1', 'Stored locally']}
         >
-          <form className="space-y-3" onSubmit={handleVerifySubmit}>
-            <div className="space-y-2.5">
+          <form className="space-y-3.5" onSubmit={handleVerifySubmit}>
+            <div className="space-y-3">
               {createdState.verifyIndices.map((idx) => (
                 <Field
                   key={idx}
@@ -174,7 +174,7 @@ export function OnboardingScreen({ onComplete }: OnboardingScreenProps) {
 
             {verifyError ? <ErrorText>{verifyError}</ErrorText> : null}
 
-            <div className="grid grid-cols-2 gap-2 pt-1">
+            <div className="grid grid-cols-2 gap-2.5 pt-1">
               <Button
                 type="button"
                 variant="secondary"
@@ -199,15 +199,15 @@ export function OnboardingScreen({ onComplete }: OnboardingScreenProps) {
 
     return (
       <WelcomeShell
-        subtitle="Your encrypted mill-keystore-v1 vault and post-quantum SQIsign key are ready. Record your 24 BIP-39 words offline."
-        footer="PBKDF2-SHA256 (600,000 rounds) · AES-GCM-256 · SQIsign L1"
+        subtitle="Your encrypted vault and post-quantum SQIsign key are ready. Write down your 24 recovery words offline."
+        footerItems={['PBKDF2-600k', 'AES-GCM-256', 'SQIsign L1']}
       >
         <div
-          className="flex items-center gap-2 text-xs font-medium"
+          className="flex items-center gap-2 text-[13px] font-medium leading-snug"
           style={{ color: 'var(--success-text)' }}
         >
           <ShieldCheck className="h-4 w-4 shrink-0" />
-          <span>Vault encrypted locally · Bech32m address derived</span>
+          <span>Vault encrypted locally and address derived</span>
         </div>
 
         <RecoveryWords
@@ -217,7 +217,7 @@ export function OnboardingScreen({ onComplete }: OnboardingScreenProps) {
         />
 
         <label
-          className="flex items-start gap-2.5 rounded-xl border p-2.5 text-xs cursor-pointer"
+          className="flex items-start gap-2.5 rounded-xl border p-3 text-[13px] leading-relaxed text-pretty cursor-pointer"
           style={{
             backgroundColor: 'var(--surface-soft)',
             borderColor: 'var(--border-default)',
@@ -228,11 +228,10 @@ export function OnboardingScreen({ onComplete }: OnboardingScreenProps) {
             type="checkbox"
             checked={acknowledged}
             onChange={(e) => setAcknowledged(e.target.checked)}
-            className="mt-0.5 accent-[var(--accent)]"
+            className="mt-1 accent-[var(--accent)]"
           />
           <span>
-            I have saved my 24-word BIP-39 recovery phrase. Mill never transmits secrets off this
-            device.
+            I have saved my 24-word recovery phrase offline. Mill never sends keys off this device.
           </span>
         </label>
 
@@ -252,11 +251,19 @@ export function OnboardingScreen({ onComplete }: OnboardingScreenProps) {
   return (
     <WelcomeShell
       subtitle={
-        __MILL_MINING__
-          ? 'Independent post-quantum Scruple (XSL / ℈) browser wallet & CPU miner.'
-          : 'Independent post-quantum Scruple (XSL / ℈) browser wallet.'
+        __MILL_MINING__ ? (
+          <>
+            Post-quantum browser wallet &amp; miner for{' '}
+            <span className="whitespace-nowrap">Scruple (XSL / ℈).</span>
+          </>
+        ) : (
+          <>
+            Post-quantum browser wallet for{' '}
+            <span className="whitespace-nowrap">Scruple (XSL / ℈).</span>
+          </>
+        )
       }
-      footer="mill-keystore-v1 · PBKDF2-600k + AES-GCM-256 · SQIsign L1"
+      footerItems={['Local AES-256 Vault', 'PBKDF2-600k', 'SQIsign L1']}
     >
       <div
         className="grid grid-cols-2 gap-1 rounded-xl border p-1"
@@ -275,10 +282,10 @@ export function OnboardingScreen({ onComplete }: OnboardingScreenProps) {
                 setMode(tab);
                 setError(null);
               }}
-              className="h-8 rounded-lg text-xs font-semibold transition-colors cursor-pointer"
+              className="h-9 rounded-lg px-2 text-[13px] font-semibold whitespace-nowrap transition-colors cursor-pointer"
               style={{
                 backgroundColor: active ? 'var(--surface-card)' : 'transparent',
-                color: active ? 'var(--text-strong)' : 'var(--text-subtle)',
+                color: active ? 'var(--text-strong)' : 'var(--text-secondary)',
               }}
             >
               {tab === 'create' ? 'Create Vault' : 'Import 24 Words'}
@@ -287,7 +294,7 @@ export function OnboardingScreen({ onComplete }: OnboardingScreenProps) {
         })}
       </div>
 
-      <form className="space-y-3" onSubmit={(e) => void handleSubmit(e)}>
+      <form className="space-y-4" onSubmit={(e) => void handleSubmit(e)}>
         <Field label="Wallet Label" htmlFor="mill-wallet-name">
           <Input
             id="mill-wallet-name"
@@ -301,7 +308,7 @@ export function OnboardingScreen({ onComplete }: OnboardingScreenProps) {
 
         {mode === 'import' ? (
           <Field
-            label="24-Word BIP-39 Recovery Phrase"
+            label="24-Word Recovery Phrase"
             htmlFor="mill-import-phrase"
             hint={`Separate words with spaces (${importWordCount} / 24 words).`}
           >
@@ -320,7 +327,7 @@ export function OnboardingScreen({ onComplete }: OnboardingScreenProps) {
         <Field
           label="Vault Password"
           htmlFor="mill-password"
-          hint="Minimum 8 characters. Derives AES-256 key via 600,000 PBKDF2 rounds."
+          hint="At least 8 characters. Encrypts your local vault with AES-256."
         >
           <Input
             id="mill-password"
@@ -328,7 +335,7 @@ export function OnboardingScreen({ onComplete }: OnboardingScreenProps) {
             autoComplete="new-password"
             value={password}
             onChange={(e) => setPassword(e.target.value)}
-            placeholder="Enter strong password"
+            placeholder="Enter a strong password"
             disabled={busy}
           />
         </Field>
@@ -349,7 +356,7 @@ export function OnboardingScreen({ onComplete }: OnboardingScreenProps) {
 
         {busy ? (
           <div className="flex justify-center py-1">
-            <LoadingPill label="Deriving SQIsign key & PBKDF2-600k vault…" />
+            <LoadingPill label="Deriving SQIsign key & encrypting vault…" />
           </div>
         ) : null}
 

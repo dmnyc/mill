@@ -28,11 +28,11 @@ export function ConnectionBar({ node, miner, onOpenSettings }: ConnectionBarProp
       ? `#${node.blockHeight.toLocaleString()}`
       : node.state === 'connecting'
         ? 'Syncing…'
-        : 'Offline (Phase 2 RPC)';
+        : 'Offline';
 
   return (
     <footer
-      className="relative z-20 flex items-center justify-between gap-2 border-t px-3 py-2 text-[11px]"
+      className="relative z-20 flex items-center justify-between gap-2 border-t px-3.5 py-2 text-xs"
       style={{
         backgroundColor: 'var(--surface-card)',
         borderColor: 'var(--border-default)',
@@ -63,7 +63,7 @@ export function ConnectionBar({ node, miner, onOpenSettings }: ConnectionBarProp
       </button>
 
       <div className="flex shrink-0 items-center gap-2">
-        <span className="font-mono text-[10px]" style={{ color: 'var(--text-subtle)' }}>
+        <span className="font-mono text-[11px] whitespace-nowrap" style={{ color: 'var(--text-subtle)' }}>
           {statusLabel}
         </span>
         {__MILL_MINING__ ? <ConnectionBarMinerBadge miner={miner} /> : null}

@@ -24,8 +24,8 @@ export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
 
 const BUTTON_SIZES: Record<ButtonSize, string> = {
   sm: 'h-8 px-2.5 text-xs rounded-lg gap-1.5',
-  md: 'h-9 px-3.5 text-xs rounded-xl gap-2',
-  lg: 'h-10 px-4 text-[13px] rounded-xl gap-2',
+  md: 'h-9 px-3.5 text-[13px] rounded-xl gap-2',
+  lg: 'h-11 px-4 text-sm rounded-xl gap-2',
 };
 
 function getButtonStyle(variant: ButtonVariant): CSSProperties {
@@ -79,7 +79,7 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
       type={type}
       disabled={isDisabled}
       className={[
-        'inline-flex items-center justify-center font-semibold border transition-all duration-150 select-none',
+        'inline-flex items-center justify-center font-semibold border transition-all duration-150 select-none whitespace-nowrap',
         isDisabled ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer hover:brightness-105 active:scale-[0.99]',
         BUTTON_SIZES[size],
         fullWidth ? 'w-full' : '',
@@ -108,7 +108,7 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(function Input(
     <input
       ref={ref}
       className={[
-        'w-full h-9 px-3 rounded-xl border text-xs transition-colors placeholder:opacity-60',
+        'w-full h-10 px-3.5 rounded-xl border text-[13px] transition-colors placeholder:opacity-55',
         className,
       ].join(' ')}
       style={{
@@ -134,7 +134,7 @@ export const Textarea = forwardRef<HTMLTextAreaElement, TextareaProps>(function 
     <textarea
       ref={ref}
       className={[
-        'w-full px-3 py-2.5 rounded-xl border text-xs transition-colors resize-none placeholder:opacity-60',
+        'w-full px-3.5 py-2.5 rounded-xl border text-[13px] leading-relaxed transition-colors resize-none placeholder:opacity-55',
         className,
       ].join(' ')}
       style={{
@@ -163,7 +163,7 @@ export function Field({ label, htmlFor, hint, error, trailing, children }: Field
       <div className="flex items-center justify-between gap-2">
         <label
           htmlFor={htmlFor}
-          className="text-[11px] font-medium tracking-wide uppercase"
+          className="text-xs font-semibold tracking-tight"
           style={{ color: 'var(--text-secondary)' }}
         >
           {label}
@@ -174,7 +174,7 @@ export function Field({ label, htmlFor, hint, error, trailing, children }: Field
       {error ? (
         <ErrorText>{error}</ErrorText>
       ) : hint ? (
-        <p className="text-[11px]" style={{ color: 'var(--text-subtle)' }}>
+        <p className="text-xs leading-relaxed text-pretty" style={{ color: 'var(--text-subtle)' }}>
           {hint}
         </p>
       ) : null}
@@ -338,7 +338,7 @@ export function ErrorText({ children }: { children: ReactNode }) {
   return (
     <p
       role="alert"
-      className="text-[11px] leading-snug"
+      className="text-xs leading-relaxed text-pretty"
       style={{ color: 'var(--danger-text)' }}
     >
       {children}
@@ -382,24 +382,48 @@ export function WelcomeShell({
   subtitle,
   children,
   footer,
+  footerItems,
 }: {
-  subtitle: string;
+  subtitle: ReactNode;
   children: ReactNode;
   footer?: ReactNode;
+  footerItems?: string[];
 }) {
   return (
-    <div className="relative z-10 flex min-h-full flex-col justify-between px-4 py-6">
+    <div className="relative z-10 flex min-h-full flex-col justify-between px-5 py-6">
       <div className="my-auto space-y-5">
-        <div className="flex flex-col items-center text-center space-y-2">
+        <div className="flex flex-col items-center text-center space-y-2.5">
           <MillLogo className="h-9 w-auto" accentStalk />
-          <p className="text-xs max-w-[260px]" style={{ color: 'var(--text-secondary)' }}>
+          <p
+            className="text-sm leading-relaxed text-balance max-w-[320px]"
+            style={{ color: 'var(--text-secondary)' }}
+          >
             {subtitle}
           </p>
         </div>
-        <Card className="space-y-4">{children}</Card>
+        <Card className="p-5 space-y-4">{children}</Card>
       </div>
-      {footer ? (
-        <div className="pt-4 text-center text-[11px]" style={{ color: 'var(--text-subtle)' }}>
+      {footerItems && footerItems.length > 0 ? (
+        <div
+          className="pt-5 flex flex-wrap items-center justify-center gap-x-2.5 gap-y-1 text-xs"
+          style={{ color: 'var(--text-subtle)' }}
+        >
+          {footerItems.map((item, idx) => (
+            <span key={item} className="inline-flex items-center gap-2.5 whitespace-nowrap">
+              {idx > 0 ? (
+                <span aria-hidden="true" className="opacity-50">
+                  ·
+                </span>
+              ) : null}
+              <span>{item}</span>
+            </span>
+          ))}
+        </div>
+      ) : footer ? (
+        <div
+          className="pt-5 text-center text-xs leading-relaxed text-balance"
+          style={{ color: 'var(--text-subtle)' }}
+        >
           {footer}
         </div>
       ) : null}

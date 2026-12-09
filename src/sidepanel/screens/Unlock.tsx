@@ -60,10 +60,17 @@ export function UnlockScreen({ walletCount, onUnlocked, onReset }: UnlockScreenP
 
   return (
     <WelcomeShell
-      subtitle={`Vault locked · ${walletCount} ${walletCount === 1 ? 'wallet' : 'wallets'} encrypted locally`}
-      footer="RAM-only session key cleared on lock or inactivity"
+      subtitle={
+        <>
+          Vault locked —{' '}
+          <span className="whitespace-nowrap">
+            {walletCount} {walletCount === 1 ? 'wallet' : 'wallets'} encrypted locally.
+          </span>
+        </>
+      }
+      footerItems={['RAM-only session key', 'Auto-locks on inactivity']}
     >
-      <form className="space-y-3" onSubmit={(e) => void handleUnlock(e)}>
+      <form className="space-y-4" onSubmit={(e) => void handleUnlock(e)}>
         <Field label="Vault Password" htmlFor="mill-unlock-password">
           <Input
             id="mill-unlock-password"
@@ -82,7 +89,7 @@ export function UnlockScreen({ walletCount, onUnlocked, onReset }: UnlockScreenP
 
         {busy ? (
           <div className="flex justify-center py-1">
-            <LoadingPill label="Verifying PBKDF2-600k…" />
+            <LoadingPill label="Unlocking vault…" />
           </div>
         ) : null}
 
@@ -96,7 +103,7 @@ export function UnlockScreen({ walletCount, onUnlocked, onReset }: UnlockScreenP
         <button
           type="button"
           onClick={() => setConfirmResetOpen(true)}
-          className="text-[11px] underline-offset-4 hover:underline cursor-pointer"
+          className="text-xs underline-offset-4 hover:underline cursor-pointer"
           style={{ color: 'var(--text-subtle)' }}
         >
           Forgot password? Reset local vault
@@ -108,9 +115,9 @@ export function UnlockScreen({ walletCount, onUnlocked, onReset }: UnlockScreenP
         title="Reset Local Vault?"
         onClose={() => setConfirmResetOpen(false)}
       >
-        <p className="text-xs leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
-          This permanently erases the encrypted <code className="font-mono">mill-keystore-v1</code>{' '}
-          blob from browser storage. Only continue if you have your 24-word recovery phrase backed up.
+        <p className="text-[13px] leading-relaxed text-pretty" style={{ color: 'var(--text-secondary)' }}>
+          This permanently erases your local encrypted vault from browser storage. Only continue if
+          you have your 24-word recovery phrase backed up offline.
         </p>
         <div className="flex items-center justify-end gap-2 pt-2">
           <Button variant="secondary" size="sm" onClick={() => setConfirmResetOpen(false)}>
