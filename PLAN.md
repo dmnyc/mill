@@ -67,15 +67,13 @@
 - Optional host permission requests (`optional_host_permissions`) for user-configured local (`127.0.0.1` / `localhost`) or remote Scruple nodes with automatic health checks reflected in `ConnectionBar`.
 - Full Coin Control (`Coins` tab): UTXO listing, maturity/confirmations tracking, coin selection, fee breakdown, send confirmation modal, and transaction history.
 
-### Phase 3 — In-Browser RandomX CPU Miner (`crates/randomx-wasm`) *(`full` flavor only)*
-- Emscripten C/C++ → WASM (`SIMD128`) RandomX Light-mode implementation in `crates/randomx-wasm`, compiled and bundled exclusively in `VITE_MILL_FLAVOR=full` releases (never shipped in `store` builds).
-- Multi-worker Web Worker pool sharing the ~256 MiB RandomX Light cache via `SharedArrayBuffer` (enabled by `full`-flavor COOP/COEP headers) with graceful automatic fallback to per-worker memory when `SharedArrayBuffer` is unavailable.
-- Dual mining modes:
-  - **Pool Mining:** `scruple-pool-v1` WebSocket stratum/pool protocol with `User-Agent: mill/<version>`, share submission, vardiff tracking, and reconnect backoff.
-  - **Solo Mining:** Direct Scruple JSON-RPC `getblocktemplate` / `submitblock` loop.
-- Live `Mine` tab controls: thread slider, CPU throttle/schedule, live H/s telemetry, accepted/rejected shares, payout address selection, and extension badge hashrate/status indicator.
-
-### Phase 4 — Multisig (`xsl2:`) & dApp Provider (`window.scruple`) *(Both `store` & `full`)*
+### Phase 3 — Multisig (`xsl2:`), dApp Provider (`window.scruple`) & Store Release *(v1 Wallet-Only)*
 - `xsl2:` M-of-N post-quantum multisig descriptors, partial signature exchange (QR + clipboard/file PSBT-like bundles), and cosigner verification.
 - Injected page provider `window.scruple` (`{ id: "mill", name: "Mill" }`) with per-origin permission prompts, account/network queries, and explicit user-approved transaction/message signing dialogs.
-- End-to-end hardening, store packaging (`store` flavor for Chrome Web Store & Firefox AMO `mill@scruple.money`), direct release packaging (`full` flavor), and security audit checklist.
+- End-to-end hardening, store packaging (`store` flavor for Chrome Web Store & Firefox AMO `mill@scruple.money`), and security audit checklist.
+
+### Future / Later Version — Sideloaded RandomX CPU Miner (`crates/randomx-wasm`) *(`full` flavor — sidelined for v1)*
+- Deferred until after Chrome Web Store and Firefox AMO wallet releases ship, since browser extension stores prohibit in-extension mining.
+- Emscripten C/C++ → WASM (`SIMD128`) RandomX Light-mode implementation in `crates/randomx-wasm`, compiled and distributed exclusively via sideloaded/direct `VITE_MILL_FLAVOR=full` builds (never bundled in `store` releases).
+- Multi-worker Web Worker pool sharing the ~256 MiB RandomX Light cache via `SharedArrayBuffer` (enabled by `full`-flavor COOP/COEP headers) with graceful non-SAB fallback.
+- Dual mining modes: `scruple-pool-v1` WebSocket pool (`User-Agent: mill/<version>`) and direct Solo RPC (`getblocktemplate` / `submitblock`).
