@@ -1,13 +1,16 @@
 import {
   ArrowDown,
   ArrowUp,
+  ChevronDown,
   Clock,
   Download,
   Edit3,
   Eye,
   FileDown,
   Globe,
+  HelpCircle,
   KeyRound,
+  Lock,
   Plus,
   QrCode,
   Radio,
@@ -50,6 +53,8 @@ interface ScannedQrRecord {
 export interface NostrTabProps {
   status: EngineStatusSnapshot;
   onStatusChange: (next: EngineStatusSnapshot) => void;
+  /** Optional initial state for the Import Nostr Key modal (used by the Design Board). */
+  initialImportOpen?: boolean;
 }
 
 function readComputedToken(token: string, fallback: string): string {
@@ -96,7 +101,110 @@ const TRUST_LEVEL_LABELS: Record<NostrTrustLevel, string> = {
   blocked: 'Blocked',
 };
 
-export function NostrTab({ status, onStatusChange }: NostrTabProps) {
+function NostrExplainerCard({ defaultOpen }: { defaultOpen: boolean }) {
+  const [open, setOpen] = useState(defaultOpen);
+
+  useEffect(() => {
+    setOpen(defaultOpen);
+  }, [defaultOpen]);
+
+  return (
+    <Card className="space-y-2.5">
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        aria-expanded={open}
+        className="flex w-full items-center justify-between gap-2 text-left cursor-pointer"
+      >
+        <div className="flex items-center gap-1.5">
+          <HelpCircle className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--accent-strong)' }} />
+          <h3
+            className="text-[11px] font-semibold uppercase tracking-wider"
+            style={{ color: 'var(--text-secondary)' }}
+          >
+            What is Nostr?
+          </h3>
+        </div>
+        <ChevronDown
+          className={`h-3.5 w-3.5 shrink-0 transition-transform duration-150 ${open ? 'rotate-180' : ''}`}
+          style={{ color: 'var(--text-subtle)' }}
+        />
+      </button>
+
+      {open ? (
+        <div className="space-y-2.5 pt-0.5">
+          <p
+            className="text-[11px] leading-relaxed text-pretty"
+            style={{ color: 'var(--text-secondary)' }}
+          >
+            <strong style={{ color: 'var(--text-strong)' }}>Nostr</strong> is an open protocol for
+            censorship-resistant social apps, messaging, and portable identity. Your account is a
+            cryptographic keypair (<code className="font-mono">npub</code> public ID +{' '}
+            <code className="font-mono">nsec</code> private key) that works across any Nostr app —
+            no company can lock you out.
+          </p>
+
+          <div
+            className="space-y-2 rounded-xl border p-2.5"
+            style={{
+              backgroundColor: 'var(--surface-soft)',
+              borderColor: 'var(--border-default)',
+            }}
+          >
+            <div className="flex items-start gap-2">
+              <Shield
+                className="mt-0.5 h-3.5 w-3.5 shrink-0"
+                style={{ color: 'var(--accent-strong)' }}
+              />
+              <div className="min-w-0 space-y-0.5">
+                <p className="text-[11px] font-semibold" style={{ color: 'var(--text-strong)' }}>
+                  Why sign through Mill?
+                </p>
+                <p
+                  className="text-[11px] leading-relaxed text-pretty"
+                  style={{ color: 'var(--text-subtle)' }}
+                >
+                  Mill exposes <code className="font-mono">window.nostr</code> (NIP-07 &amp; NIP-44)
+                  with per-site approval rules so web apps can request signatures without ever
+                  seeing your private key.
+                </p>
+              </div>
+            </div>
+
+            <div
+              className="flex items-start gap-2 pt-2 border-t"
+              style={{ borderColor: 'var(--border-default)' }}
+            >
+              <Lock
+                className="mt-0.5 h-3.5 w-3.5 shrink-0"
+                style={{ color: 'var(--success-text)' }}
+              />
+              <div className="min-w-0 space-y-0.5">
+                <p className="text-[11px] font-semibold" style={{ color: 'var(--text-strong)' }}>
+                  Isolated from your Scruple wallet
+                </p>
+                <p
+                  className="text-[11px] leading-relaxed text-pretty"
+                  style={{ color: 'var(--text-subtle)' }}
+                >
+                  Nostr <code className="font-mono">secp256k1</code> keys are stored encrypted in
+                  your Mill vault, completely independent of your post-quantum Scruple recovery
+                  phrase.
+                </p>
+              </div>
+            </div>
+          </div>
+        </div>
+      ) : null}
+    </Card>
+  );
+}
+
+export function NostrTab({
+  status,
+  onStatusChange,
+  initialImportOpen = false,
+}: NostrTabProps) {
   const { pushToast } = useToast();
   const { nostrIdentities, activeNostrIdentity, metadata } = status;
 
@@ -108,7 +216,7 @@ export function NostrTab({ status, onStatusChange }: NostrTabProps) {
   const [createName, setCreateName] = useState('');
 
   // Import identity modal
-  const [importOpen, setImportOpen] = useState(false);
+  const [importOpen, setImportOpen] = useState(initialImportOpen);
   const [importName, setImportName] = useState('');
   const [importSecret, setImportSecret] = useState('');
   const [importNip49Pass, setImportNip49Pass] = useState('');
@@ -463,38 +571,40 @@ export function NostrTab({ status, onStatusChange }: NostrTabProps) {
               className="text-[11px] font-semibold uppercase tracking-wider"
               style={{ color: 'var(--text-secondary)' }}
             >
-              Nostr Identities
+              {nostrIdentities.length > 0 ? 'Nostr Identities' : 'Nostr Identity'}
             </h2>
           </div>
-          <div className="flex items-center gap-1.5 shrink-0">
-            <Button
-              variant="secondary"
-              size="sm"
-              onClick={() => {
-                setImportError(null);
-                setImportOpen(true);
-              }}
-            >
-              <Download className="h-3 w-3" />
-              <span>Import</span>
-            </Button>
-            <Button variant="primary" size="sm" onClick={() => setCreateOpen(true)}>
-              <Plus className="h-3 w-3" />
-              <span>New</span>
-            </Button>
-          </div>
+          {nostrIdentities.length > 0 ? (
+            <div className="flex items-center gap-1.5 shrink-0">
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => {
+                  setImportError(null);
+                  setImportOpen(true);
+                }}
+              >
+                <Download className="h-3 w-3" />
+                <span>Import</span>
+              </Button>
+              <Button variant="primary" size="sm" onClick={() => setCreateOpen(true)}>
+                <Plus className="h-3 w-3" />
+                <span>New</span>
+              </Button>
+            </div>
+          ) : null}
         </div>
 
         {nostrIdentities.length === 0 ? (
           <div
-            className="rounded-xl border p-4 text-center space-y-3"
+            className="rounded-xl border p-4 text-center space-y-3.5"
             style={{
               backgroundColor: 'var(--surface-soft)',
               borderColor: 'var(--border-default)',
             }}
           >
             <div
-              className="mx-auto flex h-9 w-9 items-center justify-center rounded-xl border"
+              className="mx-auto flex h-10 w-10 items-center justify-center rounded-xl border"
               style={{
                 backgroundColor: 'var(--accent-soft)',
                 borderColor: 'var(--accent-border)',
@@ -504,31 +614,33 @@ export function NostrTab({ status, onStatusChange }: NostrTabProps) {
               <Radio className="h-4 w-4" />
             </div>
             <div className="space-y-1">
-              <p className="text-xs font-semibold" style={{ color: 'var(--text-strong)' }}>
-                No Nostr Identity Yet
+              <p className="text-sm font-semibold" style={{ color: 'var(--text-strong)' }}>
+                Set up a Nostr Identity
               </p>
               <p
                 className="text-[11px] leading-relaxed text-pretty"
                 style={{ color: 'var(--text-subtle)' }}
               >
-                Mill injects <code className="font-mono">window.nostr</code> (NIP-07, NIP-44,
-                NIP-04) with strict per-site signing rules. Keys (
-                <code className="font-mono">secp256k1</code>) are stored independently of your
-                Scruple wallet.
+                Create a fresh keypair or import an existing <code className="font-mono">nsec</code>{' '}
+                / NIP-49 key (paste or scan QR).
               </p>
             </div>
-            <div className="flex justify-center gap-2 pt-0.5">
-              <Button variant="primary" size="sm" onClick={() => setCreateOpen(true)}>
-                <Plus className="h-3 w-3" />
+            <div className="grid grid-cols-2 gap-2 pt-0.5">
+              <Button variant="primary" size="sm" fullWidth onClick={() => setCreateOpen(true)}>
+                <Plus className="h-3.5 w-3.5 shrink-0" />
                 <span>Create Identity</span>
               </Button>
               <Button
                 variant="secondary"
                 size="sm"
-                onClick={() => void openScannerTab('nostr-secret')}
+                fullWidth
+                onClick={() => {
+                  setImportError(null);
+                  setImportOpen(true);
+                }}
               >
-                <ScanLine className="h-3 w-3" />
-                <span>Scan QR</span>
+                <Download className="h-3.5 w-3.5 shrink-0" />
+                <span>Import Key</span>
               </Button>
             </div>
           </div>
@@ -1010,6 +1122,9 @@ export function NostrTab({ status, onStatusChange }: NostrTabProps) {
           </Card>
         </>
       )}
+
+      {/* What is Nostr / Why Mill Explainer */}
+      <NostrExplainerCard defaultOpen={nostrIdentities.length === 0} />
 
       {/* Create Identity Modal */}
       <Modal

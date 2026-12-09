@@ -47,6 +47,7 @@ import {
   CopyButton,
   ErrorText,
   Field,
+  InlineCopyText,
   Input,
   LoadingPill,
   Modal,
@@ -802,54 +803,27 @@ export function WalletTab({
       ) : null}
 
       {/* Balance Card */}
-      <Card className="space-y-4">
-        <div className="flex items-start justify-between gap-2">
-          <div className="min-w-0">
-            <div className="flex items-center gap-1.5">
-              <p
-                className="truncate text-[11px] uppercase tracking-wider"
-                style={{ color: 'var(--text-subtle)' }}
-              >
-                {activeWallet?.name ?? 'Scruple Wallet'}
-              </p>
-              <span
-                className="rounded px-1.5 py-0.5 font-mono text-[9px] uppercase"
-                style={{
-                  backgroundColor: 'var(--surface-soft)',
-                  color: 'var(--text-subtle)',
-                }}
-              >
-                {metadata.network}
-              </span>
-            </div>
-            <div className="mt-1 flex items-baseline gap-1.5">
-              <HiddenValue hidden={metadata.hideBalances} size="lg" grains={5}>
-                <TelemetryNumber
-                  size="xl"
-                  value={unit === 'xsl' ? `${XSL_GLYPH} ${formattedPrimary}` : formattedPrimary}
-                  unit={unit === 'xsl' ? XSL_TICKER : 'grains'}
-                />
-              </HiddenValue>
-            </div>
-            <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px]">
-              <span style={{ color: 'var(--text-subtle)' }}>
-                <HiddenValue hidden={metadata.hideBalances} size="sm" grains={3}>
-                  <span className="font-mono">{formattedSecondary}</span>
-                </HiddenValue>
-              </span>
-              {hasImmature ? (
-                <span className="font-mono text-[10px]" style={{ color: 'var(--warning-text)' }}>
-                  +{' '}
-                  <HiddenValue hidden={metadata.hideBalances} size="sm" grains={2}>
-                    <span>{formattedImmature}</span>
-                  </HiddenValue>{' '}
-                  immature
-                </span>
-              ) : null}
-            </div>
+      <Card className="space-y-3.5">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex min-w-0 items-center gap-1.5">
+            <p
+              className="text-[11px] font-semibold uppercase tracking-wider whitespace-nowrap"
+              style={{ color: 'var(--text-subtle)' }}
+            >
+              Balance
+            </p>
+            <span
+              className="shrink-0 rounded-md px-1.5 py-0.5 font-mono text-[9px] font-medium uppercase leading-none"
+              style={{
+                backgroundColor: 'var(--surface-soft)',
+                color: 'var(--text-subtle)',
+              }}
+            >
+              {metadata.network}
+            </span>
           </div>
 
-          <div className="flex shrink-0 items-center gap-1">
+          <div className="flex shrink-0 items-center gap-1.5">
             <button
               type="button"
               onClick={() => void handleSyncWallet(false)}
@@ -869,7 +843,7 @@ export function WalletTab({
             <button
               type="button"
               onClick={() => onToggleUnit(nextUnit)}
-              className="shrink-0 rounded-lg border px-2 py-1 font-mono text-[10px] font-medium cursor-pointer transition-colors"
+              className="h-7 shrink-0 rounded-lg border px-2 font-mono text-[10px] font-medium whitespace-nowrap cursor-pointer transition-colors"
               style={{
                 backgroundColor: 'var(--surface-soft)',
                 borderColor: 'var(--border-default)',
@@ -877,8 +851,36 @@ export function WalletTab({
               }}
               title="Switch display unit (1 ℈ = 100,000,000 grains)"
             >
-              {unit === 'xsl' ? '℈ XSL ⇄ grains' : 'grains ⇄ ℈ XSL'}
+              {unit === 'xsl' ? '⇄ grains' : '⇄ ℈ XSL'}
             </button>
+          </div>
+        </div>
+
+        <div className="space-y-1">
+          <div className="overflow-x-auto">
+            <HiddenValue hidden={metadata.hideBalances} size="lg" grains={5}>
+              <TelemetryNumber
+                size="xl"
+                value={unit === 'xsl' ? `${XSL_GLYPH} ${formattedPrimary}` : formattedPrimary}
+                unit={unit === 'xsl' ? XSL_TICKER : 'grains'}
+              />
+            </HiddenValue>
+          </div>
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px]">
+            <span style={{ color: 'var(--text-subtle)' }}>
+              <HiddenValue hidden={metadata.hideBalances} size="sm" grains={3}>
+                <span className="font-mono">{formattedSecondary}</span>
+              </HiddenValue>
+            </span>
+            {hasImmature ? (
+              <span className="font-mono text-[10px]" style={{ color: 'var(--warning-text)' }}>
+                +{' '}
+                <HiddenValue hidden={metadata.hideBalances} size="sm" grains={2}>
+                  <span>{formattedImmature}</span>
+                </HiddenValue>{' '}
+                immature
+              </span>
+            ) : null}
           </div>
         </div>
 
@@ -916,19 +918,20 @@ export function WalletTab({
       <Card className="space-y-2.5">
         <div className="flex items-center justify-between gap-2">
           <span
-            className="text-[11px] font-medium uppercase tracking-wide"
+            className="text-[11px] font-semibold uppercase tracking-wide whitespace-nowrap"
             style={{ color: 'var(--text-secondary)' }}
           >
             Receive Address #{activeReceiveRecord?.index ?? 0}
           </span>
           <span
-            className="rounded px-1.5 py-0.5 font-mono text-[10px]"
+            className="shrink-0 rounded-md px-1.5 py-0.5 font-mono text-[10px] leading-none whitespace-nowrap"
             style={{
               backgroundColor: 'var(--accent-soft)',
               color: 'var(--accent-strong)',
             }}
+            title="SQIsign Level 1 · scruple-hd-v1"
           >
-            SQIsign L1 · scruple-hd-v1
+            SQIsign L1
           </span>
         </div>
 
@@ -1071,24 +1074,18 @@ export function WalletTab({
                             : `${tx.confirmations.toLocaleString()} conf`}
                         </span>
                       </div>
-                      <div className="flex items-center gap-1">
-                        <code
-                          className="truncate font-mono text-[10px]"
-                          style={{ color: 'var(--text-subtle)' }}
-                        >
-                          {shortHash(tx.txid, 8, 6)}
-                        </code>
-                        <CopyButton
+                      <div className="mt-0.5 flex items-center">
+                        <InlineCopyText
                           value={tx.txid}
-                          label="Copy txid"
-                          compact
+                          display={shortHash(tx.txid, 8, 6)}
+                          label="Copy transaction ID"
                           onCopied={() => pushToast('Transaction ID copied', 'success')}
                         />
                       </div>
                     </div>
                   </div>
 
-                  <div className="shrink-0 text-right font-mono text-xs font-semibold">
+                  <div className="shrink-0 text-right font-mono text-xs font-semibold whitespace-nowrap">
                     <HiddenValue hidden={metadata.hideBalances} size="sm" grains={3}>
                       <span style={{ color: meta.color }}>
                         {meta.sign}

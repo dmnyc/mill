@@ -367,10 +367,19 @@ export function TelemetryNumber({
           : 'text-sm font-semibold';
 
   return (
-    <span className={['mill-telemetry inline-flex items-baseline gap-1', sizeClass, className].join(' ')}>
-      <span>{value}</span>
+    <span
+      className={[
+        'mill-telemetry inline-flex items-baseline gap-1.5 whitespace-nowrap',
+        sizeClass,
+        className,
+      ].join(' ')}
+    >
+      <span className="whitespace-nowrap">{value}</span>
       {unit ? (
-        <span className="text-[0.72em] font-normal" style={{ color: 'var(--text-secondary)' }}>
+        <span
+          className="text-[0.62em] font-medium whitespace-nowrap"
+          style={{ color: 'var(--text-secondary)' }}
+        >
           {unit}
         </span>
       ) : null}
@@ -504,6 +513,49 @@ export function CopyButton({
       {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
       <span>{copied ? 'Copied' : label}</span>
     </Button>
+  );
+}
+
+export function InlineCopyText({
+  value,
+  display,
+  label = 'Copy',
+  onCopied,
+}: {
+  value: string;
+  display: string;
+  label?: string;
+  onCopied?: () => void;
+}) {
+  const [copied, setCopied] = useState(false);
+
+  async function handleCopy() {
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopied(true);
+      onCopied?.();
+      window.setTimeout(() => setCopied(false), 1600);
+    } catch {
+      // Clipboard API may be blocked in insecure contexts.
+    }
+  }
+
+  return (
+    <button
+      type="button"
+      onClick={() => void handleCopy()}
+      aria-label={copied ? 'Copied' : label}
+      title={copied ? 'Copied' : `${label}: ${value}`}
+      className="inline-flex min-w-0 max-w-full items-center gap-1 rounded px-0.5 font-mono text-[10px] transition-colors cursor-pointer hover:underline"
+      style={{ color: copied ? 'var(--accent-strong)' : 'var(--text-subtle)' }}
+    >
+      <span className="truncate">{display}</span>
+      {copied ? (
+        <Check className="h-2.5 w-2.5 shrink-0" />
+      ) : (
+        <Copy className="h-2.5 w-2.5 shrink-0 opacity-70" />
+      )}
+    </button>
   );
 }
 

@@ -4,7 +4,7 @@ import type { EngineStatusSnapshot } from '../../engine/protocol';
 import { formatScruple } from '../../lib/amount';
 import { HiddenValue } from '../components/HiddenValue';
 import { useToast } from '../components/Toast';
-import { Button, Card, CopyButton, LoadingPill, TelemetryNumber } from '../components/ui';
+import { Button, Card, InlineCopyText, LoadingPill, TelemetryNumber } from '../components/ui';
 import { walletClient } from '../wallet-client';
 
 export interface CoinsTabProps {
@@ -235,23 +235,17 @@ export function CoinsTab({ status, onStatusChange, onOpenSettings }: CoinsTabPro
                       </span>
                     </div>
 
-                    <div className="flex items-center gap-1">
-                      <code
-                        className="truncate font-mono text-[10px]"
-                        style={{ color: 'var(--text-subtle)' }}
-                      >
-                        {shortOutpoint(utxo.txidHex, utxo.outIndex)}
-                      </code>
-                      <CopyButton
+                    <div className="flex items-center">
+                      <InlineCopyText
                         value={utxo.txidHex}
-                        label="Copy txid"
-                        compact
+                        display={shortOutpoint(utxo.txidHex, utxo.outIndex)}
+                        label="Copy UTXO txid"
                         onCopied={() => pushToast('UTXO txid copied', 'success')}
                       />
                     </div>
                   </div>
 
-                  <div className="shrink-0 text-right">
+                  <div className="shrink-0 text-right whitespace-nowrap">
                     <div
                       className="font-mono text-xs font-semibold"
                       style={{ color: 'var(--telemetry-fg)' }}

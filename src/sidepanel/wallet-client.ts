@@ -421,7 +421,7 @@ const previewFallbackClient = (() => {
         },
         {
           id: 'explorer-mainnet',
-          label: 'Scruple Explorer (Read-Only)',
+          label: 'Scruple Explorer',
           url: 'https://explorer.scruple.money',
           network: 'mainnet',
           mode: 'explorer-readonly',
@@ -457,7 +457,7 @@ const previewFallbackClient = (() => {
     node: {
       state: 'disconnected',
       profileId: 'explorer-mainnet',
-      label: 'Scruple Explorer (Read-Only)',
+      label: 'Scruple Explorer',
       url: 'https://explorer.scruple.money',
       network: 'mainnet',
       readOnly: true,

@@ -17,9 +17,15 @@ export interface UnlockScreenProps {
   walletCount: number;
   onUnlocked: (status: EngineStatusSnapshot) => void;
   onReset: (status: EngineStatusSnapshot) => void;
+  autoFocus?: boolean;
 }
 
-export function UnlockScreen({ walletCount, onUnlocked, onReset }: UnlockScreenProps) {
+export function UnlockScreen({
+  walletCount,
+  onUnlocked,
+  onReset,
+  autoFocus = true,
+}: UnlockScreenProps) {
   const { pushToast } = useToast();
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
@@ -84,7 +90,7 @@ export function UnlockScreen({ walletCount, onUnlocked, onReset }: UnlockScreenP
             id="mill-unlock-password"
             type="password"
             autoComplete="current-password"
-            autoFocus
+            autoFocus={autoFocus}
             value={password}
             onChange={(e) => setPassword(e.target.value)}
             placeholder="Enter password to unlock"

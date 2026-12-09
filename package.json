@@ -12,6 +12,7 @@
   "scripts": {
     "dev": "VITE_MILL_FLAVOR=store vite",
     "dev:full": "VITE_MILL_FLAVOR=full vite",
+    "design:board": "vite --config vite.design.config.ts --port 5179",
     "prebuild": "node scripts/check-prebuild.mjs",
     "build": "VITE_MILL_FLAVOR=store vite build && node scripts/check-store-bundle.mjs dist",
     "build:store": "node scripts/check-prebuild.mjs && VITE_MILL_FLAVOR=store vite build && node scripts/check-store-bundle.mjs dist",
