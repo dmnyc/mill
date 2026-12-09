@@ -1,0 +1,41 @@
+{
+  "name": "mill",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Mill — Independent browser extension wallet and CPU miner for Scruple (XSL / ℈)",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "prebuild": "node scripts/check-prebuild.mjs",
+    "build": "vite build",
+    "build:firefox": "node scripts/check-prebuild.mjs && tsx scripts/build-firefox.ts",
+    "build:all": "pnpm build && pnpm build:firefox",
+    "typecheck": "tsc --noEmit",
+    "test": "node scripts/check-prebuild.mjs && vitest run",
+    "test:watch": "vitest",
+    "icons:generate": "node scripts/generate-icons.mjs"
+  },
+  "dependencies": {
+    "@fontsource-variable/jetbrains-mono": "^5.3.1",
+    "@fontsource-variable/plus-jakarta-sans": "^5.3.1",
+    "lucide-react": "^0.511.0",
+    "qrcode.react": "^4.2.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@crxjs/vite-plugin": "^2.7.1",
+    "@resvg/resvg-js": "^2.6.2",
+    "@tailwindcss/vite": "^4.3.5",
+    "@types/chrome": "^0.1.24",
+    "@types/node": "^22.15.0",
+    "@types/react": "^19.1.0",
+    "@types/react-dom": "^19.1.0",
+    "@vitejs/plugin-react": "^5.2.0",
+    "tailwindcss": "^4.3.5",
+    "tsx": "^4.19.4",
+    "typescript": "~5.9.3",
+    "vite": "^7.3.8",
+    "vitest": "^4.1.12"
+  }
+}

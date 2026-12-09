@@ -1,0 +1,39 @@
+# Dependencies
+node_modules/
+.pnpm-store/
+
+# Build outputs
+dist/
+dist-firefox/
+*.crx
+*.xpi
+*.zip
+
+# Local env & secrets
+.env
+.env.*
+!.env.example
+
+# Rust / WASM build artifacts (Phases 1 & 3)
+target/
+crates/*/pkg/
+crates/*/build/
+
+# Logs & caches
+*.log
+.vite/
+.vitest/
+coverage/
+
+# OS & editor
+.DS_Store
+Thumbs.db
+*.swp
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json
+.idea/
+
+# Local agent directories
+.agents/
+.gemini/

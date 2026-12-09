@@ -1,0 +1,152 @@
+@import "tailwindcss";
+@import "@fontsource-variable/plus-jakarta-sans";
+@import "@fontsource-variable/jetbrains-mono";
+
+:root,
+[data-theme="dark"] {
+  color-scheme: dark;
+
+  /* Core Earth-Tone Palette — Dark Umber (default) */
+  --page-bg: #12100b;
+  --surface-card: #1c1811;
+  --surface-soft: #17140d;
+  --border-default: #2e291f;
+  --border-hover: #463f30;
+  --text-strong: #f3efe4;
+  --text-secondary: #a8a08e;
+  --text-subtle: #7d7666;
+  --accent: #c4923f;
+  --accent-strong: #d49b4b;
+  --accent-earth: #c0562f;
+  --telemetry-fg: #e8c47a;
+  --success-text: #82a878;
+  --warning-text: #d49b4b;
+  --danger-text: #d66a50;
+
+  /* Semantic Surface & State Derivations */
+  --surface-elevated: #231e15;
+  --surface-input: #14110c;
+  --surface-overlay: rgba(10, 9, 6, 0.72);
+  --accent-fg: #12100b;
+  --accent-soft: rgba(196, 146, 63, 0.14);
+  --accent-border: rgba(196, 146, 63, 0.34);
+  --earth-soft: rgba(192, 86, 47, 0.14);
+  --success-soft: rgba(130, 168, 120, 0.14);
+  --warning-soft: rgba(212, 155, 75, 0.14);
+  --danger-soft: rgba(214, 106, 80, 0.14);
+  --focus-ring: rgba(212, 155, 75, 0.45);
+  --panel-shadow: 0 8px 24px rgba(0, 0, 0, 0.34);
+  --particle-ochre: rgba(196, 146, 63, 0.32);
+  --particle-dust: rgba(243, 239, 228, 0.14);
+}
+
+[data-theme="light"] {
+  color-scheme: light;
+
+  /* Core Earth-Tone Palette — Light Parchment */
+  --page-bg: #f3efe4;
+  --surface-card: #faf7ef;
+  --surface-soft: #e9e2d1;
+  --border-default: rgba(23, 20, 13, 0.16);
+  --border-hover: rgba(23, 20, 13, 0.36);
+  --text-strong: #17140d;
+  --text-secondary: #3d392c;
+  --text-subtle: #6f6959;
+  --accent: #a8863a;
+  --accent-strong: #8f6f2b;
+  --accent-earth: #a83a1e;
+  --telemetry-fg: #3d392c;
+  --success-text: #59613f;
+  --warning-text: #9a6d20;
+  --danger-text: #a83a1e;
+
+  /* Semantic Surface & State Derivations */
+  --surface-elevated: #fffdf7;
+  --surface-input: #f7f3e8;
+  --surface-overlay: rgba(23, 20, 13, 0.42);
+  --accent-fg: #faf7ef;
+  --accent-soft: rgba(168, 134, 58, 0.14);
+  --accent-border: rgba(168, 134, 58, 0.38);
+  --earth-soft: rgba(168, 58, 30, 0.11);
+  --success-soft: rgba(89, 97, 63, 0.13);
+  --warning-soft: rgba(154, 109, 32, 0.13);
+  --danger-soft: rgba(168, 58, 30, 0.12);
+  --focus-ring: rgba(168, 134, 58, 0.4);
+  --panel-shadow: 0 6px 20px rgba(23, 20, 13, 0.08);
+  --particle-ochre: rgba(168, 134, 58, 0.28);
+  --particle-dust: rgba(61, 57, 44, 0.12);
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    margin: 0;
+    padding: 0;
+  }
+
+  body {
+    background-color: var(--page-bg);
+    color: var(--text-strong);
+    font-family: "Plus Jakarta Sans Variable", "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    font-size: 13px;
+    line-height: 1.45;
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+    overflow-x: hidden;
+  }
+
+  code,
+  pre,
+  kbd,
+  .font-mono {
+    font-family: "JetBrains Mono Variable", "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  }
+
+  * {
+    border-color: var(--border-default);
+  }
+
+  *:focus-visible {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: 2px;
+  }
+}
+
+.mill-panel {
+  background-color: var(--surface-card);
+  border: 1px solid var(--border-default);
+  border-radius: 14px;
+  box-shadow: var(--panel-shadow);
+  transition: border-color 150ms ease, background-color 150ms ease;
+}
+
+.mill-panel-interactive:hover {
+  border-color: var(--border-hover);
+}
+
+.mill-telemetry {
+  font-family: "JetBrains Mono Variable", "JetBrains Mono", ui-monospace, monospace;
+  font-variant-numeric: tabular-nums;
+  color: var(--telemetry-fg);
+}
+
+/* Subtle custom scrollbars aligned with Mill palette */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--border-default);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--border-hover);
+}

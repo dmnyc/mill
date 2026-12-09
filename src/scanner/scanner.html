@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Mill — Scruple QR Scanner</title>
+  </head>
+  <body class="min-h-screen flex items-center justify-center p-6">
+    <main class="mill-panel w-full max-w-md p-5 space-y-4">
+      <header class="flex items-center justify-between gap-3">
+        <div class="flex items-center gap-2.5">
+          <img src="/icons/mill-symbol.svg" alt="" class="w-4 h-7" />
+          <div>
+            <h1 class="text-sm font-semibold tracking-tight" style="color: var(--text-strong)">
+              Scruple QR Scanner
+            </h1>
+            <p class="text-xs" style="color: var(--text-subtle)">
+              Bech32m (<code class="font-mono">xsl1</code>) &amp; multisig (<code class="font-mono">xsl2:</code>)
+            </p>
+          </div>
+        </div>
+        <span
+          id="scanner-status"
+          class="text-[11px] font-mono px-2 py-0.5 rounded-full border"
+          style="color: var(--text-secondary); background: var(--surface-soft); border-color: var(--border-default)"
+        >
+          Ready
+        </span>
+      </header>
+
+      <div
+        class="relative aspect-square w-full overflow-hidden rounded-xl border flex items-center justify-center"
+        style="background: var(--surface-soft); border-color: var(--border-default)"
+      >
+        <video
+          id="scanner-video"
+          class="w-full h-full object-cover hidden"
+          playsinline
+          muted
+        ></video>
+        <div id="scanner-placeholder" class="p-6 text-center space-y-2">
+          <p class="text-xs font-medium" style="color: var(--text-secondary)">
+            Camera preview stays strictly local inside this extension tab.
+          </p>
+          <p class="text-[11px]" style="color: var(--text-subtle)">
+            Phase 1 connects live Bech32m address &amp; Phase 4 connects <code class="font-mono">xsl2:</code> multisig bundle decoding directly to Mill.
+          </p>
+        </div>
+      </div>
+
+      <div class="flex items-center gap-2">
+        <button
+          id="scanner-toggle"
+          type="button"
+          class="flex-1 h-9 rounded-lg text-xs font-semibold cursor-pointer transition-opacity hover:opacity-90"
+          style="background: var(--accent); color: var(--accent-fg)"
+        >
+          Enable Camera
+        </button>
+        <button
+          id="scanner-close"
+          type="button"
+          class="h-9 px-3.5 rounded-lg text-xs font-medium border cursor-pointer"
+          style="background: var(--surface-soft); color: var(--text-secondary); border-color: var(--border-default)"
+        >
+          Close
+        </button>
+      </div>
+
+      <p id="scanner-output" class="text-xs font-mono break-all min-h-[1.25rem]" style="color: var(--telemetry-fg)"></p>
+    </main>
+
+    <script type="module" src="./scanner.ts"></script>
+  </body>
+</html>

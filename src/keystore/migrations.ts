@@ -1,0 +1,320 @@
+import type { DisplayUnit } from '../lib/amount';
+import {
+  type EncryptedVaultBlob,
+  KEYSTORE_FORMAT,
+  KEYSTORE_SCHEMA_VERSION,
+  KeystoreCryptoError,
+  PBKDF2_ITERATIONS,
+} from './crypto';
+
+export { KEYSTORE_SCHEMA_VERSION };
+
+export type ThemeMode = 'dark' | 'light';
+export type ScrupleNetwork = 'mainnet' | 'testnet' | 'regtest';
+
+export interface NodeProfile {
+  id: string;
+  label: string;
+  url: string;
+  network: ScrupleNetwork;
+}
+
+export interface PoolProfile {
+  id: string;
+  label: string;
+  url: string;
+  workerName: string;
+}
+
+export interface WalletSecretRecord {
+  id: string;
+  name: string;
+  createdAt: number;
+  network: ScrupleNetwork;
+  /** Phase 0 placeholder derivation descriptor; Phase 1 populates scruple-hd-v1 SQIsign material. */
+  derivationScheme: 'scruple-hd-v1';
+  /** 24-word recovery phrase stored only inside the encrypted vault payload. */
+  recoveryWords: string[];
+  /** Primary receiving address (Phase 1 generates live Bech32m xsl1 address via scruple-wasm). */
+  primaryAddress: string;
+  /** Cached spendable balance in exact integer grains (stringified bigint). */
+  balanceGrains: string;
+}
+
+export interface WalletSummary {
+  id: string;
+  name: string;
+  createdAt: number;
+  network: ScrupleNetwork;
+  derivationScheme: 'scruple-hd-v1';
+  primaryAddress: string;
+  balanceGrains: string;
+}
+
+export interface VaultPayloadV1 {
+  schemaVersion: typeof KEYSTORE_SCHEMA_VERSION;
+  wallets: WalletSecretRecord[];
+}
+
+export interface PublicMetadata {
+  schemaVersion: typeof KEYSTORE_SCHEMA_VERSION;
+  wallets: WalletSummary[];
+  activeWalletId: string | null;
+  network: ScrupleNetwork;
+  theme: ThemeMode;
+  unit: DisplayUnit;
+  hideBalances: boolean;
+  ambientScene: boolean;
+  autoLockMinutes: number;
+  nodeProfiles: NodeProfile[];
+  activeNodeId: string;
+  poolProfiles: PoolProfile[];
+  activePoolId: string;
+}
+
+export const DEFAULT_NODE_PROFILES: NodeProfile[] = [
+  {
+    id: 'local-mainnet',
+    label: 'Local Scruple Node',
+    url: 'http://127.0.0.1:18332',
+    network: 'mainnet',
+  },
+  {
+    id: 'local-testnet',
+    label: 'Local Testnet Node',
+    url: 'http://127.0.0.1:28332',
+    network: 'testnet',
+  },
+];
+
+export const DEFAULT_POOL_PROFILES: PoolProfile[] = [
+  {
+    id: 'local-pool',
+    label: 'Local scruple-pool-v1',
+    url: 'ws://127.0.0.1:3333',
+    workerName: 'mill-worker-1',
+  },
+];
+
+export function createDefaultPublicMetadata(): PublicMetadata {
+  return {
+    schemaVersion: KEYSTORE_SCHEMA_VERSION,
+    wallets: [],
+    activeWalletId: null,
+    network: 'mainnet',
+    theme: 'dark',
+    unit: 'xsl',
+    hideBalances: false,
+    ambientScene: true,
+    autoLockMinutes: 15,
+    nodeProfiles: structuredClone(DEFAULT_NODE_PROFILES),
+    activeNodeId: DEFAULT_NODE_PROFILES[0]!.id,
+    poolProfiles: structuredClone(DEFAULT_POOL_PROFILES),
+    activePoolId: DEFAULT_POOL_PROFILES[0]!.id,
+  };
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/**
+ * Validate and migrate an encrypted vault envelope to `mill-keystore-v1`.
+ */
+export function migrateEncryptedVault(raw: unknown): EncryptedVaultBlob {
+  if (!isRecord(raw)) {
+    throw new KeystoreCryptoError('INVALID_FORMAT', 'Encrypted vault must be an object');
+  }
+
+  const version = typeof raw.version === 'number' ? raw.version : 0;
+  if (version > KEYSTORE_SCHEMA_VERSION) {
+    throw new KeystoreCryptoError(
+      'INVALID_FORMAT',
+      `Unsupported future keystore version: ${version}`,
+    );
+  }
+
+  // Support migrating an unversioned/v0 draft envelope that already carries PBKDF2 + AES-GCM fields.
+  const format =
+    raw.format === KEYSTORE_FORMAT || (version === 0 && raw.format === undefined)
+      ? KEYSTORE_FORMAT
+      : null;
+
+  if (!format) {
+    throw new KeystoreCryptoError(
+      'INVALID_FORMAT',
+      `Unsupported keystore format: ${String(raw.format)}`,
+    );
+  }
+
+  const salt = raw.salt;
+  const iv = raw.iv;
+  const ciphertext = raw.ciphertext;
+  if (typeof salt !== 'string' || typeof iv !== 'string' || typeof ciphertext !== 'string') {
+    throw new KeystoreCryptoError('INVALID_FORMAT', 'Encrypted vault is missing salt, iv, or ciphertext');
+  }
+
+  const iterations =
+    typeof raw.iterations === 'number' && Number.isInteger(raw.iterations)
+      ? raw.iterations
+      : PBKDF2_ITERATIONS;
+
+  const now = Date.now();
+  return {
+    format: KEYSTORE_FORMAT,
+    version: version === 0 ? KEYSTORE_SCHEMA_VERSION : version,
+    kdf: 'PBKDF2-SHA256',
+    iterations,
+    cipher: 'AES-GCM-256',
+    salt,
+    iv,
+    ciphertext,
+    createdAt: typeof raw.createdAt === 'number' ? raw.createdAt : now,
+    updatedAt: typeof raw.updatedAt === 'number' ? raw.updatedAt : now,
+  };
+}
+
+/**
+ * Validate and migrate decrypted vault payload to `VaultPayloadV1`.
+ */
+export function migrateVaultPayload(raw: unknown): VaultPayloadV1 {
+  if (!isRecord(raw)) {
+    throw new KeystoreCryptoError('INVALID_FORMAT', 'Vault payload must be an object');
+  }
+
+  const schemaVersion = typeof raw.schemaVersion === 'number' ? raw.schemaVersion : 0;
+  if (schemaVersion > KEYSTORE_SCHEMA_VERSION) {
+    throw new KeystoreCryptoError(
+      'INVALID_FORMAT',
+      `Unsupported future vault payload schema version: ${schemaVersion}`,
+    );
+  }
+
+  const rawWallets = Array.isArray(raw.wallets) ? raw.wallets : [];
+  const wallets: WalletSecretRecord[] = rawWallets.map((entry, idx) => {
+    if (!isRecord(entry)) {
+      throw new KeystoreCryptoError('INVALID_FORMAT', `Invalid wallet entry at index ${idx}`);
+    }
+    const id = typeof entry.id === 'string' && entry.id.trim() ? entry.id : `wallet-${idx + 1}`;
+    const name =
+      typeof entry.name === 'string' && entry.name.trim() ? entry.name : `Wallet ${idx + 1}`;
+    const createdAt = typeof entry.createdAt === 'number' ? entry.createdAt : Date.now();
+    const network: ScrupleNetwork =
+      entry.network === 'testnet' || entry.network === 'regtest' ? entry.network : 'mainnet';
+    const recoveryWords = Array.isArray(entry.recoveryWords)
+      ? entry.recoveryWords.filter((w): w is string => typeof w === 'string')
+      : [];
+    const primaryAddress =
+      typeof entry.primaryAddress === 'string' ? entry.primaryAddress : '';
+    const balanceGrains =
+      typeof entry.balanceGrains === 'string' && /^\d+$/.test(entry.balanceGrains)
+        ? entry.balanceGrains
+        : '0';
+
+    return {
+      id,
+      name,
+      createdAt,
+      network,
+      derivationScheme: 'scruple-hd-v1',
+      recoveryWords,
+      primaryAddress,
+      balanceGrains,
+    };
+  });
+
+  return {
+    schemaVersion: KEYSTORE_SCHEMA_VERSION,
+    wallets,
+  };
+}
+
+/**
+ * Normalize and migrate public metadata stored in `storage.local`.
+ */
+export function migratePublicMetadata(raw: unknown): PublicMetadata {
+  const defaults = createDefaultPublicMetadata();
+  if (!isRecord(raw)) return defaults;
+
+  const theme: ThemeMode = raw.theme === 'light' ? 'light' : 'dark';
+  const unit: DisplayUnit = raw.unit === 'grains' ? 'grains' : 'xsl';
+  const network: ScrupleNetwork =
+    raw.network === 'testnet' || raw.network === 'regtest' ? raw.network : 'mainnet';
+  const hideBalances = typeof raw.hideBalances === 'boolean' ? raw.hideBalances : defaults.hideBalances;
+  const ambientScene = typeof raw.ambientScene === 'boolean' ? raw.ambientScene : defaults.ambientScene;
+  const autoLockMinutes =
+    typeof raw.autoLockMinutes === 'number' &&
+    Number.isFinite(raw.autoLockMinutes) &&
+    raw.autoLockMinutes >= 0 &&
+    raw.autoLockMinutes <= 1440
+      ? Math.round(raw.autoLockMinutes)
+      : defaults.autoLockMinutes;
+
+  const wallets: WalletSummary[] = Array.isArray(raw.wallets)
+    ? raw.wallets
+        .filter(isRecord)
+        .map((w, idx) => ({
+          id: typeof w.id === 'string' ? w.id : `wallet-${idx + 1}`,
+          name: typeof w.name === 'string' ? w.name : `Wallet ${idx + 1}`,
+          createdAt: typeof w.createdAt === 'number' ? w.createdAt : Date.now(),
+          network: w.network === 'testnet' || w.network === 'regtest' ? w.network : 'mainnet',
+          derivationScheme: 'scruple-hd-v1' as const,
+          primaryAddress: typeof w.primaryAddress === 'string' ? w.primaryAddress : '',
+          balanceGrains:
+            typeof w.balanceGrains === 'string' && /^\d+$/.test(w.balanceGrains)
+              ? w.balanceGrains
+              : '0',
+        }))
+    : [];
+
+  const activeWalletId =
+    typeof raw.activeWalletId === 'string' && wallets.some((w) => w.id === raw.activeWalletId)
+      ? raw.activeWalletId
+      : wallets[0]?.id ?? null;
+
+  const nodeProfiles =
+    Array.isArray(raw.nodeProfiles) && raw.nodeProfiles.length > 0
+      ? (raw.nodeProfiles as NodeProfile[])
+      : defaults.nodeProfiles;
+  const activeNodeId =
+    typeof raw.activeNodeId === 'string' && nodeProfiles.some((n) => n.id === raw.activeNodeId)
+      ? raw.activeNodeId
+      : nodeProfiles[0]!.id;
+
+  const poolProfiles =
+    Array.isArray(raw.poolProfiles) && raw.poolProfiles.length > 0
+      ? (raw.poolProfiles as PoolProfile[])
+      : defaults.poolProfiles;
+  const activePoolId =
+    typeof raw.activePoolId === 'string' && poolProfiles.some((p) => p.id === raw.activePoolId)
+      ? raw.activePoolId
+      : poolProfiles[0]!.id;
+
+  return {
+    schemaVersion: KEYSTORE_SCHEMA_VERSION,
+    wallets,
+    activeWalletId,
+    network,
+    theme,
+    unit,
+    hideBalances,
+    ambientScene,
+    autoLockMinutes,
+    nodeProfiles,
+    activeNodeId,
+    poolProfiles,
+    activePoolId,
+  };
+}
+
+export function toWalletSummary(record: WalletSecretRecord): WalletSummary {
+  return {
+    id: record.id,
+    name: record.name,
+    createdAt: record.createdAt,
+    network: record.network,
+    derivationScheme: record.derivationScheme,
+    primaryAddress: record.primaryAddress,
+    balanceGrains: record.balanceGrains,
+  };
+}

@@ -1,0 +1,132 @@
+import { LockOpen, Trash2 } from 'lucide-react';
+import { useState, type FormEvent } from 'react';
+import type { EngineStatusSnapshot } from '../../engine/protocol';
+import { useToast } from '../components/Toast';
+import {
+  Button,
+  ErrorText,
+  Field,
+  Input,
+  LoadingPill,
+  Modal,
+  WelcomeShell,
+} from '../components/ui';
+import { walletClient } from '../wallet-client';
+
+export interface UnlockScreenProps {
+  walletCount: number;
+  onUnlocked: (status: EngineStatusSnapshot) => void;
+  onReset: (status: EngineStatusSnapshot) => void;
+}
+
+export function UnlockScreen({ walletCount, onUnlocked, onReset }: UnlockScreenProps) {
+  const { pushToast } = useToast();
+  const [password, setPassword] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [confirmResetOpen, setConfirmResetOpen] = useState(false);
+
+  async function handleUnlock(event: FormEvent) {
+    event.preventDefault();
+    if (!password) {
+      setError('Enter your vault password.');
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      const status = await walletClient.unlockVault(password);
+      setPassword('');
+      pushToast('Vault unlocked', 'success');
+      onUnlocked(status);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to unlock vault');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleResetVault() {
+    setBusy(true);
+    try {
+      const status = await walletClient.resetVault();
+      setConfirmResetOpen(false);
+      pushToast('Vault wiped', 'warning');
+      onReset(status);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <WelcomeShell
+      subtitle={`Vault locked · ${walletCount} ${walletCount === 1 ? 'wallet' : 'wallets'} encrypted locally`}
+      footer="RAM-only session key cleared on lock or inactivity"
+    >
+      <form className="space-y-3" onSubmit={(e) => void handleUnlock(e)}>
+        <Field label="Vault Password" htmlFor="mill-unlock-password">
+          <Input
+            id="mill-unlock-password"
+            type="password"
+            autoComplete="current-password"
+            autoFocus
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            placeholder="Enter password to unlock"
+            disabled={busy}
+            hasError={Boolean(error)}
+          />
+        </Field>
+
+        {error ? <ErrorText>{error}</ErrorText> : null}
+
+        {busy ? (
+          <div className="flex justify-center py-1">
+            <LoadingPill label="Verifying PBKDF2-600k…" />
+          </div>
+        ) : null}
+
+        <Button type="submit" fullWidth size="lg" loading={busy}>
+          <LockOpen className="h-4 w-4" />
+          <span>Unlock Vault</span>
+        </Button>
+      </form>
+
+      <div className="pt-1 text-center">
+        <button
+          type="button"
+          onClick={() => setConfirmResetOpen(true)}
+          className="text-[11px] underline-offset-4 hover:underline cursor-pointer"
+          style={{ color: 'var(--text-subtle)' }}
+        >
+          Forgot password? Reset local vault
+        </button>
+      </div>
+
+      <Modal
+        open={confirmResetOpen}
+        title="Reset Local Vault?"
+        onClose={() => setConfirmResetOpen(false)}
+      >
+        <p className="text-xs leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
+          This permanently erases the encrypted <code className="font-mono">mill-keystore-v1</code>{' '}
+          blob from browser storage. Only continue if you have your 24-word recovery phrase backed up.
+        </p>
+        <div className="flex items-center justify-end gap-2 pt-2">
+          <Button variant="secondary" size="sm" onClick={() => setConfirmResetOpen(false)}>
+            Cancel
+          </Button>
+          <Button
+            variant="danger"
+            size="sm"
+            loading={busy}
+            onClick={() => void handleResetVault()}
+          >
+            <Trash2 className="h-3.5 w-3.5" />
+            <span>Wipe Vault</span>
+          </Button>
+        </div>
+      </Modal>
+    </WelcomeShell>
+  );
+}

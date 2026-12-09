@@ -1,0 +1,529 @@
+import { Check, Copy, X } from 'lucide-react';
+import {
+  forwardRef,
+  useEffect,
+  useState,
+  type ButtonHTMLAttributes,
+  type CSSProperties,
+  type HTMLAttributes,
+  type InputHTMLAttributes,
+  type ReactNode,
+  type TextareaHTMLAttributes,
+} from 'react';
+import { MillLogo } from './MillLogo';
+
+export type ButtonVariant = 'primary' | 'secondary' | 'ghost' | 'danger';
+export type ButtonSize = 'sm' | 'md' | 'lg';
+
+export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
+  variant?: ButtonVariant;
+  size?: ButtonSize;
+  loading?: boolean;
+  fullWidth?: boolean;
+}
+
+const BUTTON_SIZES: Record<ButtonSize, string> = {
+  sm: 'h-8 px-2.5 text-xs rounded-lg gap-1.5',
+  md: 'h-9 px-3.5 text-xs rounded-xl gap-2',
+  lg: 'h-10 px-4 text-[13px] rounded-xl gap-2',
+};
+
+function getButtonStyle(variant: ButtonVariant): CSSProperties {
+  switch (variant) {
+    case 'primary':
+      return {
+        backgroundColor: 'var(--accent)',
+        color: 'var(--accent-fg)',
+        borderColor: 'var(--accent)',
+      };
+    case 'secondary':
+      return {
+        backgroundColor: 'var(--surface-soft)',
+        color: 'var(--text-strong)',
+        borderColor: 'var(--border-default)',
+      };
+    case 'ghost':
+      return {
+        backgroundColor: 'transparent',
+        color: 'var(--text-secondary)',
+        borderColor: 'transparent',
+      };
+    case 'danger':
+      return {
+        backgroundColor: 'var(--danger-soft)',
+        color: 'var(--danger-text)',
+        borderColor: 'var(--danger-text)',
+      };
+  }
+}
+
+export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button(
+  {
+    variant = 'primary',
+    size = 'md',
+    loading = false,
+    fullWidth = false,
+    disabled,
+    className = '',
+    style,
+    children,
+    type = 'button',
+    ...rest
+  },
+  ref,
+) {
+  const isDisabled = disabled || loading;
+  return (
+    <button
+      ref={ref}
+      type={type}
+      disabled={isDisabled}
+      className={[
+        'inline-flex items-center justify-center font-semibold border transition-all duration-150 select-none',
+        isDisabled ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer hover:brightness-105 active:scale-[0.99]',
+        BUTTON_SIZES[size],
+        fullWidth ? 'w-full' : '',
+        className,
+      ]
+        .filter(Boolean)
+        .join(' ')}
+      style={{ ...getButtonStyle(variant), ...style }}
+      {...rest}
+    >
+      {loading ? <Spinner size="sm" /> : null}
+      {children}
+    </button>
+  );
+});
+
+export interface InputProps extends InputHTMLAttributes<HTMLInputElement> {
+  hasError?: boolean;
+}
+
+export const Input = forwardRef<HTMLInputElement, InputProps>(function Input(
+  { hasError = false, className = '', style, ...rest },
+  ref,
+) {
+  return (
+    <input
+      ref={ref}
+      className={[
+        'w-full h-9 px-3 rounded-xl border text-xs transition-colors placeholder:opacity-60',
+        className,
+      ].join(' ')}
+      style={{
+        backgroundColor: 'var(--surface-input)',
+        color: 'var(--text-strong)',
+        borderColor: hasError ? 'var(--danger-text)' : 'var(--border-default)',
+        ...style,
+      }}
+      {...rest}
+    />
+  );
+});
+
+export interface TextareaProps extends TextareaHTMLAttributes<HTMLTextAreaElement> {
+  hasError?: boolean;
+}
+
+export const Textarea = forwardRef<HTMLTextAreaElement, TextareaProps>(function Textarea(
+  { hasError = false, className = '', style, ...rest },
+  ref,
+) {
+  return (
+    <textarea
+      ref={ref}
+      className={[
+        'w-full px-3 py-2.5 rounded-xl border text-xs transition-colors resize-none placeholder:opacity-60',
+        className,
+      ].join(' ')}
+      style={{
+        backgroundColor: 'var(--surface-input)',
+        color: 'var(--text-strong)',
+        borderColor: hasError ? 'var(--danger-text)' : 'var(--border-default)',
+        ...style,
+      }}
+      {...rest}
+    />
+  );
+});
+
+export interface FieldProps {
+  label: string;
+  htmlFor?: string;
+  hint?: string;
+  error?: string | null;
+  trailing?: ReactNode;
+  children: ReactNode;
+}
+
+export function Field({ label, htmlFor, hint, error, trailing, children }: FieldProps) {
+  return (
+    <div className="space-y-1.5">
+      <div className="flex items-center justify-between gap-2">
+        <label
+          htmlFor={htmlFor}
+          className="text-[11px] font-medium tracking-wide uppercase"
+          style={{ color: 'var(--text-secondary)' }}
+        >
+          {label}
+        </label>
+        {trailing}
+      </div>
+      {children}
+      {error ? (
+        <ErrorText>{error}</ErrorText>
+      ) : hint ? (
+        <p className="text-[11px]" style={{ color: 'var(--text-subtle)' }}>
+          {hint}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
+export interface CardProps extends HTMLAttributes<HTMLDivElement> {
+  interactive?: boolean;
+  padded?: boolean;
+}
+
+export function Card({
+  interactive = false,
+  padded = true,
+  className = '',
+  children,
+  ...rest
+}: CardProps) {
+  return (
+    <div
+      className={[
+        'mill-panel',
+        interactive ? 'mill-panel-interactive' : '',
+        padded ? 'p-4' : '',
+        className,
+      ]
+        .filter(Boolean)
+        .join(' ')}
+      {...rest}
+    >
+      {children}
+    </div>
+  );
+}
+
+export function Spinner({
+  size = 'md',
+  className = '',
+}: {
+  size?: 'sm' | 'md' | 'lg';
+  className?: string;
+}) {
+  const dims = size === 'sm' ? 'h-3.5 w-3.5' : size === 'lg' ? 'h-6 w-6' : 'h-4 w-4';
+  return (
+    <svg
+      className={['animate-spin', dims, className].filter(Boolean).join(' ')}
+      viewBox="0 0 24 24"
+      fill="none"
+      aria-hidden="true"
+    >
+      <circle
+        cx="12"
+        cy="12"
+        r="9"
+        stroke="currentColor"
+        strokeOpacity="0.22"
+        strokeWidth="2.5"
+      />
+      <path
+        d="M21 12a9 9 0 0 0-9-9"
+        stroke="currentColor"
+        strokeWidth="2.5"
+        strokeLinecap="round"
+      />
+    </svg>
+  );
+}
+
+export type StatusTone = 'success' | 'warning' | 'danger' | 'accent' | 'neutral';
+
+export function StatusDot({
+  tone = 'neutral',
+  pulse = false,
+  label,
+}: {
+  tone?: StatusTone;
+  pulse?: boolean;
+  label?: string;
+}) {
+  const colorVar =
+    tone === 'success'
+      ? 'var(--success-text)'
+      : tone === 'warning'
+        ? 'var(--warning-text)'
+        : tone === 'danger'
+          ? 'var(--danger-text)'
+          : tone === 'accent'
+            ? 'var(--accent)'
+            : 'var(--text-subtle)';
+
+  return (
+    <span className="relative inline-flex items-center" title={label}>
+      {pulse ? (
+        <span
+          className="absolute inline-flex h-2 w-2 rounded-full opacity-60 animate-ping"
+          style={{ backgroundColor: colorVar }}
+        />
+      ) : null}
+      <span
+        className="relative inline-flex h-2 w-2 rounded-full"
+        style={{ backgroundColor: colorVar }}
+      />
+    </span>
+  );
+}
+
+export interface SwitchProps {
+  checked: boolean;
+  onChange: (checked: boolean) => void;
+  disabled?: boolean;
+  ariaLabel: string;
+}
+
+export function Switch({ checked, onChange, disabled = false, ariaLabel }: SwitchProps) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      aria-label={ariaLabel}
+      disabled={disabled}
+      onClick={() => onChange(!checked)}
+      className={[
+        'relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border transition-colors duration-150',
+        disabled ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer',
+      ].join(' ')}
+      style={{
+        backgroundColor: checked ? 'var(--accent)' : 'var(--surface-soft)',
+        borderColor: checked ? 'var(--accent)' : 'var(--border-default)',
+      }}
+    >
+      <span
+        className="inline-block h-3.5 w-3.5 rounded-full transition-transform duration-150"
+        style={{
+          backgroundColor: checked ? 'var(--accent-fg)' : 'var(--text-secondary)',
+          transform: checked ? 'translateX(17px)' : 'translateX(2px)',
+        }}
+      />
+    </button>
+  );
+}
+
+export function LoadingPill({ label = 'Working…' }: { label?: string }) {
+  return (
+    <span
+      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-[11px] font-medium"
+      style={{
+        backgroundColor: 'var(--accent-soft)',
+        borderColor: 'var(--accent-border)',
+        color: 'var(--accent-strong)',
+      }}
+    >
+      <Spinner size="sm" />
+      <span>{label}</span>
+    </span>
+  );
+}
+
+export function ErrorText({ children }: { children: ReactNode }) {
+  return (
+    <p
+      role="alert"
+      className="text-[11px] leading-snug"
+      style={{ color: 'var(--danger-text)' }}
+    >
+      {children}
+    </p>
+  );
+}
+
+export function TelemetryNumber({
+  value,
+  unit,
+  size = 'md',
+  className = '',
+}: {
+  value: string;
+  unit?: string;
+  size?: 'sm' | 'md' | 'lg' | 'xl';
+  className?: string;
+}) {
+  const sizeClass =
+    size === 'xl'
+      ? 'text-2xl font-semibold tracking-tight'
+      : size === 'lg'
+        ? 'text-lg font-semibold tracking-tight'
+        : size === 'sm'
+          ? 'text-xs font-medium'
+          : 'text-sm font-semibold';
+
+  return (
+    <span className={['mill-telemetry inline-flex items-baseline gap-1', sizeClass, className].join(' ')}>
+      <span>{value}</span>
+      {unit ? (
+        <span className="text-[0.72em] font-normal" style={{ color: 'var(--text-secondary)' }}>
+          {unit}
+        </span>
+      ) : null}
+    </span>
+  );
+}
+
+export function WelcomeShell({
+  subtitle,
+  children,
+  footer,
+}: {
+  subtitle: string;
+  children: ReactNode;
+  footer?: ReactNode;
+}) {
+  return (
+    <div className="relative z-10 flex min-h-full flex-col justify-between px-4 py-6">
+      <div className="my-auto space-y-5">
+        <div className="flex flex-col items-center text-center space-y-2">
+          <MillLogo className="h-9 w-auto" accentStalk />
+          <p className="text-xs max-w-[260px]" style={{ color: 'var(--text-secondary)' }}>
+            {subtitle}
+          </p>
+        </div>
+        <Card className="space-y-4">{children}</Card>
+      </div>
+      {footer ? (
+        <div className="pt-4 text-center text-[11px]" style={{ color: 'var(--text-subtle)' }}>
+          {footer}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+export interface IconButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
+  label: string;
+  active?: boolean;
+}
+
+export const IconButton = forwardRef<HTMLButtonElement, IconButtonProps>(function IconButton(
+  { label, active = false, className = '', style, children, type = 'button', ...rest },
+  ref,
+) {
+  return (
+    <button
+      ref={ref}
+      type={type}
+      aria-label={label}
+      title={label}
+      className={[
+        'inline-flex h-8 w-8 items-center justify-center rounded-lg border transition-colors duration-150 cursor-pointer',
+        className,
+      ].join(' ')}
+      style={{
+        backgroundColor: active ? 'var(--accent-soft)' : 'var(--surface-soft)',
+        borderColor: active ? 'var(--accent-border)' : 'var(--border-default)',
+        color: active ? 'var(--accent-strong)' : 'var(--text-secondary)',
+        ...style,
+      }}
+      {...rest}
+    >
+      {children}
+    </button>
+  );
+});
+
+export function CopyButton({
+  value,
+  label = 'Copy',
+  onCopied,
+  compact = false,
+}: {
+  value: string;
+  label?: string;
+  onCopied?: () => void;
+  compact?: boolean;
+}) {
+  const [copied, setCopied] = useState(false);
+
+  async function handleCopy() {
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopied(true);
+      onCopied?.();
+      window.setTimeout(() => setCopied(false), 1600);
+    } catch {
+      // Clipboard API may be blocked in insecure contexts.
+    }
+  }
+
+  if (compact) {
+    return (
+      <IconButton label={copied ? 'Copied' : label} onClick={() => void handleCopy()} active={copied}>
+        {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+      </IconButton>
+    );
+  }
+
+  return (
+    <Button variant="secondary" size="sm" onClick={() => void handleCopy()}>
+      {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+      <span>{copied ? 'Copied' : label}</span>
+    </Button>
+  );
+}
+
+export function Modal({
+  open,
+  title,
+  onClose,
+  children,
+}: {
+  open: boolean;
+  title: string;
+  onClose: () => void;
+  children: ReactNode;
+}) {
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [open, onClose]);
+
+  if (!open) return null;
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-4"
+      style={{ backgroundColor: 'var(--surface-overlay)' }}
+      role="dialog"
+      aria-modal="true"
+      aria-label={title}
+      onClick={onClose}
+    >
+      <div
+        className="mill-panel w-full max-w-[360px] p-4 space-y-3"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="text-sm font-semibold" style={{ color: 'var(--text-strong)' }}>
+            {title}
+          </h2>
+          <IconButton label="Close dialog" onClick={onClose}>
+            <X className="h-3.5 w-3.5" />
+          </IconButton>
+        </div>
+        {children}
+      </div>
+    </div>
+  );
+}
