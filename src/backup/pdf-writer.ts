@@ -5,24 +5,41 @@ export type PdfFontId = 'F1' | 'F2' | 'F3' | 'F4';
 const PAGE_WIDTH = 612; // US Letter 8.5 in * 72 pt
 const PAGE_HEIGHT = 792; // US Letter 11 in * 72 pt
 
-function sanitizePdfAscii(text: string): string {
-  // Replace common Unicode typography with clean PDF WinAnsi/ASCII equivalents so standard Type 1 fonts render reliably.
-  return text
-    .replace(/\u2014/g, '--')
-    .replace(/\u2013/g, '-')
-    .replace(/\u2018|\u2019/g, "'")
-    .replace(/\u201c|\u201d/g, '"')
-    .replace(/\u2026/g, '...')
-    .replace(/\u00b7/g, ' - ')
-    .replace(/\u2108/g, 'XSL')
-    .replace(/[^\x20-\x7E]/g, ' ');
+const WINANSI_OCTAL: Record<string, string> = {
+  '\u2026': '\\205', // ellipsis
+  '\u2018': '\\221', // left single quote
+  '\u2019': '\\222', // right single quote
+  '\u201c': '\\223', // left double quote
+  '\u201d': '\\224', // right double quote
+  '\u2013': '\\226', // en-dash
+  '\u2014': '\\227', // em-dash
+  '\u00b7': '\\267', // middle dot
+};
+
+function sanitizePdfText(text: string): string {
+  // Preserve ASCII and supported WinAnsi punctuation; replace unsupported code points cleanly.
+  let out = text.replace(/\u2108/g, 'XSL');
+  out = out.replace(/[^\x20-\x7E\u00b7\u2013\u2014\u2018\u2019\u201c\u201d\u2026]/g, ' ');
+  return out;
 }
 
 function escapePdfString(text: string): string {
-  return sanitizePdfAscii(text)
-    .replace(/\\/g, '\\\\')
-    .replace(/\(/g, '\\(')
-    .replace(/\)/g, '\\)');
+  const clean = sanitizePdfText(text);
+  let out = '';
+  for (const ch of clean) {
+    if (ch === '\\') {
+      out += '\\\\';
+    } else if (ch === '(') {
+      out += '\\(';
+    } else if (ch === ')') {
+      out += '\\)';
+    } else if (ch in WINANSI_OCTAL) {
+      out += WINANSI_OCTAL[ch]!;
+    } else {
+      out += ch;
+    }
+  }
+  return out;
 }
 
 function fmt(n: number): string {
@@ -113,7 +130,7 @@ export class SimplePdfWriter {
       breakWords?: boolean;
     },
   ): number {
-    const clean = sanitizePdfAscii(value);
+    const clean = sanitizePdfText(value);
     const lines: string[] = [];
 
     if (options?.breakWords) {
@@ -174,6 +191,59 @@ export class SimplePdfWriter {
     this.commands.push(rects.join(' '));
   }
 
+  /**
+   * Render the finalized Mill wordmark (`viewBox="0 0 229 128"`) as native PDF vector paths
+   * (cubic Beziers + rectangles, crisp at any print DPI).
+   * Returns the rendered width in points for convenient layout alignment.
+   */
+  millLogo(
+    x: number,
+    y: number,
+    heightPt: number,
+    wordmarkRgb: [number, number, number],
+    stalkRgb: [number, number, number],
+  ): number {
+    const scale = heightPt / 128;
+    const s = scale.toFixed(5);
+    const [wr, wg, wb] = wordmarkRgb;
+    const [sr, sg, sb] = stalkRgb;
+
+    // Map SVG top-down viewBox (0..229, 0..128) cleanly into PDF bottom-up user space.
+    this.commands.push(
+      [
+        'q',
+        `${s} 0 0 -${s} ${fmt(x)} ${fmt(this.pdfY(y))} cm`,
+        // Letter 'm'
+        `${fmt(wr)} ${fmt(wg)} ${fmt(wb)} rg`,
+        '12 44 m 25.2 44 l 25.2 53.6 l',
+        '29.4 46.8 36.4 42.8 45.2 42.8 c',
+        '54.8 42.8 61.6 46.9 65.4 54.4 c',
+        '70.2 46.9 77.6 42.8 86.8 42.8 c',
+        '102.6 42.8 112 52.6 112 69.2 c',
+        '112 114 l 98 114 l 98 70.8 l',
+        '98 60.6 92.6 55.2 83.4 55.2 c',
+        '74.4 55.2 69 61 69 71.2 c',
+        '69 114 l 55 114 l 55 70.8 l',
+        '55 60.6 49.6 55.2 40.4 55.2 c',
+        '31.4 55.2 26 61 26 71.2 c',
+        '26 114 l 12 114 l 12 44 l h f',
+        // Two 'l' bars
+        '172 12 14 102 re 203 12 14 102 re f',
+        // Letter 'i' (3-tier grain head + vertical stalk, translate(120.5, 6) scale(0.67))
+        'q 0.67 0 0 0.67 120.5 6 cm',
+        `${fmt(sr)} ${fmt(sg)} ${fmt(sb)} rg`,
+        '32 6 m 43 14.5 43 32.5 32 42 c 21 32.5 21 14.5 32 6 c h f',
+        '8 34 m 8 54 19.5 65 32 65 c 44.5 65 56 54 56 34 c 44.5 34 36.2 44.5 35.2 58.2 c 28.8 58.2 l 27.8 44.5 19.5 34 8 34 c h f',
+        '8 61 m 8 81 19.5 92 32 92 c 44.5 92 56 81 56 61 c 44.5 61 36.2 71.5 35.2 85.2 c 28.8 85.2 l 27.8 71.5 19.5 61 8 61 c h f',
+        '8 88 m 8 104.31 15.65 114.64 25.25 117.89 c 25.25 161.19 l 38.75 161.19 l 38.75 117.89 l 48.35 114.64 56 104.31 56 88 c 44.5 88 36.2 98.5 35.2 112.2 c 28.8 112.2 l 27.8 98.5 19.5 88 8 88 c h f',
+        'Q',
+        'Q',
+      ].join(' '),
+    );
+
+    return 229 * scale;
+  }
+
   build(): Uint8Array {
     const streamBody = `${this.commands.join('\n')}\n`;
     const encoder = new TextEncoder();
@@ -183,10 +253,10 @@ export class SimplePdfWriter {
       '1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n',
       '2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n',
       `3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${PAGE_WIDTH} ${PAGE_HEIGHT}] /Resources << /Font << /F1 4 0 R /F2 5 0 R /F3 6 0 R /F4 7 0 R >> >> /Contents 8 0 R >>\nendobj\n`,
-      '4 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n',
-      '5 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>\nendobj\n',
-      '6 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Courier >>\nendobj\n',
-      '7 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Courier-Bold >>\nendobj\n',
+      '4 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>\nendobj\n',
+      '5 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>\nendobj\n',
+      '6 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Courier /Encoding /WinAnsiEncoding >>\nendobj\n',
+      '7 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Courier-Bold /Encoding /WinAnsiEncoding >>\nendobj\n',
       `8 0 obj\n<< /Length ${streamLen} >>\nstream\n${streamBody}endstream\nendobj\n`,
     ];
 

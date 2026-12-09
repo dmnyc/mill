@@ -13,6 +13,44 @@ function formatDateIso(timestamp: number): string {
   return new Date(timestamp).toISOString().slice(0, 10);
 }
 
+function truncateHeaderLabel(value: string, maxLen: number): string {
+  const trimmed = value.trim();
+  if (trimmed.length <= maxLen) return trimmed;
+  return `${trimmed.slice(0, maxLen - 1).trimEnd()}\u2026`;
+}
+
+function drawHeaderBand(
+  pdf: SimplePdfWriter,
+  margin: number,
+  contentWidth: number,
+  title: string,
+  titleSize: number,
+  subtitle: string,
+): void {
+  const headerTop = 38;
+  const headerHeight = 62;
+  pdf.fillRect(margin, headerTop, contentWidth, headerHeight, PARCHMENT_BG);
+  pdf.strokeRect(margin, headerTop, contentWidth, headerHeight, BORDER_RULE, 0.8);
+  pdf.fillRect(margin, headerTop, 6, headerHeight, OCHRE);
+
+  const logoHeight = 32;
+  const logoWidth = (logoHeight * 229) / 128;
+  const logoX = margin + contentWidth - logoWidth - 14;
+  const logoY = headerTop + (headerHeight - logoHeight) / 2;
+  pdf.millLogo(logoX, logoY, logoHeight, UMBER_INK, OCHRE);
+
+  pdf.text(title, margin + 18, 62, {
+    font: 'F2',
+    size: titleSize,
+    rgb: UMBER_INK,
+  });
+  pdf.text(subtitle, margin + 18, 82, {
+    font: 'F1',
+    size: 8,
+    rgb: MUTED_INK,
+  });
+}
+
 export interface ScruplePaperBackupInput {
   walletName: string;
   network: ScrupleNetwork;
@@ -27,27 +65,20 @@ export function buildScruplePaperBackupPdf(input: ScruplePaperBackupInput): Uint
   const contentWidth = pdf.width - margin * 2;
   const dateStr = formatDateIso(input.createdAt ?? Date.now());
 
-  // Header band
-  pdf.fillRect(margin, 38, contentWidth, 62, PARCHMENT_BG);
-  pdf.strokeRect(margin, 38, contentWidth, 62, BORDER_RULE, 0.8);
-  pdf.fillRect(margin, 38, 6, 62, OCHRE);
-
-  pdf.text('MILL -- SCRUPLE PAPER RECOVERY SHEET', margin + 18, 62, {
-    font: 'F2',
-    size: 14,
-    rgb: UMBER_INK,
-  });
-  pdf.text(
-    `Wallet: ${input.walletName}  |  Network: ${input.network.toUpperCase()}  |  Scheme: scruple-hd-v1 (SQIsign L1)  |  Date: ${dateStr}`,
-    margin + 18,
-    82,
-    { font: 'F1', size: 8.5, rgb: MUTED_INK },
+  // Header band with vector Mill logo
+  drawHeaderBand(
+    pdf,
+    margin,
+    contentWidth,
+    'MILL — SCRUPLE PAPER RECOVERY SHEET',
+    13.5,
+    `Wallet: ${truncateHeaderLabel(input.walletName, 26)}  |  Network: ${input.network.toUpperCase()}  |  Scheme: scruple-hd-v1 (SQIsign L1)  |  Date: ${dateStr}`,
   );
 
   // Direct Security Warning
   pdf.fillRect(margin, 114, contentWidth, 54, WARN_BG);
   pdf.strokeRect(margin, 114, contentWidth, 54, WARN_INK, 0.9);
-  pdf.text('SECURITY WARNING -- KEEP THIS SHEET OFFLINE AND PRIVATE', margin + 14, 132, {
+  pdf.text('SECURITY WARNING — KEEP THIS SHEET OFFLINE AND PRIVATE', margin + 14, 132, {
     font: 'F2',
     size: 9.5,
     rgb: WARN_INK,
@@ -97,7 +128,7 @@ export function buildScruplePaperBackupPdf(input: ScruplePaperBackupInput): Uint
   // Primary Receive Address + Vector QR
   const addrSectionTop = 532;
   pdf.line(margin, addrSectionTop - 12, margin + contentWidth, addrSectionTop - 12, BORDER_RULE, 0.8);
-  pdf.text('PRIMARY RECEIVE ADDRESS (INDEX #0 -- PUBLIC)', margin, addrSectionTop + 4, {
+  pdf.text('PRIMARY RECEIVE ADDRESS (INDEX #0 — PUBLIC)', margin, addrSectionTop + 4, {
     font: 'F2',
     size: 10,
     rgb: UMBER_INK,
@@ -128,7 +159,7 @@ export function buildScruplePaperBackupPdf(input: ScruplePaperBackupInput): Uint
   // Footer
   pdf.line(margin, 742, margin + contentWidth, 742, BORDER_RULE, 0.7);
   pdf.text(
-    'Generated locally by Mill (github.com/dmnyc/mill) -- Zero external network requests',
+    'Generated locally by Mill (github.com/dmnyc/mill) — Zero external network requests',
     margin,
     758,
     { font: 'F1', size: 8, rgb: MUTED_INK },
@@ -152,24 +183,16 @@ export function buildNostrPaperBackupPdf(input: NostrPaperBackupInput): Uint8Arr
   const dateStr = formatDateIso(input.createdAt ?? Date.now());
   const isEncrypted = input.secretKind === 'ncryptsec';
 
-  // Header band
-  pdf.fillRect(margin, 38, contentWidth, 62, PARCHMENT_BG);
-  pdf.strokeRect(margin, 38, contentWidth, 62, BORDER_RULE, 0.8);
-  pdf.fillRect(margin, 38, 6, 62, OCHRE);
-
-  pdf.text(
+  // Header band with vector Mill logo
+  drawHeaderBand(
+    pdf,
+    margin,
+    contentWidth,
     isEncrypted
-      ? 'MILL -- NOSTR ENCRYPTED PAPER BACKUP (NIP-49)'
-      : 'MILL -- NOSTR PLAINTEXT PAPER BACKUP (NSEC)',
-    margin + 18,
-    62,
-    { font: 'F2', size: 13.5, rgb: UMBER_INK },
-  );
-  pdf.text(
-    `Identity: ${input.identityName}  |  Curve: secp256k1 (independent of Scruple)  |  Date: ${dateStr}`,
-    margin + 18,
-    82,
-    { font: 'F1', size: 8.5, rgb: MUTED_INK },
+      ? 'MILL — NOSTR ENCRYPTED PAPER BACKUP (NIP-49)'
+      : 'MILL — NOSTR PLAINTEXT PAPER BACKUP (NSEC)',
+    12.5,
+    `Identity: ${truncateHeaderLabel(input.identityName, 36)}  |  Curve: secp256k1 (independent of Scruple)  |  Date: ${dateStr}`,
   );
 
   // Security Warning
@@ -177,8 +200,8 @@ export function buildNostrPaperBackupPdf(input: NostrPaperBackupInput): Uint8Arr
   pdf.strokeRect(margin, 114, contentWidth, 62, WARN_INK, 0.9);
   pdf.text(
     isEncrypted
-      ? 'ENCRYPTED KEY (NIP-49) -- PASSWORD REQUIRED TO RESTORE'
-      : 'PLAINTEXT SECRET KEY (NSEC) -- TREAT LIKE CASH',
+      ? 'ENCRYPTED KEY (NIP-49) — PASSWORD REQUIRED TO RESTORE'
+      : 'PLAINTEXT SECRET KEY (NSEC) — TREAT LIKE CASH',
     margin + 14,
     132,
     { font: 'F2', size: 9.5, rgb: WARN_INK },
@@ -196,7 +219,7 @@ export function buildNostrPaperBackupPdf(input: NostrPaperBackupInput): Uint8Arr
 
   // Public Key Section (npub)
   const pubTop = 202;
-  pdf.text('PUBLIC IDENTITY (NPUB -- SAFE TO SHARE)', margin, pubTop, {
+  pdf.text('PUBLIC IDENTITY (NPUB — SAFE TO SHARE)', margin, pubTop, {
     font: 'F2',
     size: 10.5,
     rgb: UMBER_INK,
@@ -221,7 +244,7 @@ export function buildNostrPaperBackupPdf(input: NostrPaperBackupInput): Uint8Arr
   pdf.text(
     isEncrypted
       ? 'ENCRYPTED PRIVATE KEY (NIP-49 NCRYPTSEC1)'
-      : 'PRIVATE SIGNING KEY (NIP-19 NSEC1 -- KEEP SECRET)',
+      : 'PRIVATE SIGNING KEY (NIP-19 NSEC1 — KEEP SECRET)',
     margin,
     secTop,
     { font: 'F2', size: 10.5, rgb: WARN_INK },
@@ -266,7 +289,7 @@ export function buildNostrPaperBackupPdf(input: NostrPaperBackupInput): Uint8Arr
   // Footer
   pdf.line(margin, 742, margin + contentWidth, 742, BORDER_RULE, 0.7);
   pdf.text(
-    'Generated locally by Mill (github.com/dmnyc/mill) -- Vector PDF 1.4 with crisp QR modules',
+    'Generated locally by Mill (github.com/dmnyc/mill) — Vector PDF 1.4 with crisp QR modules',
     margin,
     758,
     { font: 'F1', size: 8, rgb: MUTED_INK },

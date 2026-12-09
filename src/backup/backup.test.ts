@@ -83,7 +83,10 @@ describe('Zero-dependency vector PDF 1.4 paper backups', () => {
     const scrupleText = new TextDecoder().decode(scruplePdf);
     expect(scrupleText.startsWith('%PDF-1.4\n')).toBe(true);
     expect(scrupleText.trimEnd().endsWith('%%EOF')).toBe(true);
-    expect(scrupleText).toContain('MILL -- SCRUPLE PAPER RECOVERY SHEET');
+    expect(scrupleText).toContain('/Encoding /WinAnsiEncoding');
+    expect(scrupleText).toContain('MILL \\227 SCRUPLE PAPER RECOVERY SHEET');
+    expect(scrupleText).not.toContain(' -- ');
+    expect(scrupleText).toContain('0.67 0 0 0.67 120.5 6 cm'); // Vector Mill logo grain stalk
     expect(scrupleText).toContain('word24');
     expect(scrupleText).toContain('re f'); // Vector QR modules
 
@@ -96,7 +99,9 @@ describe('Zero-dependency vector PDF 1.4 paper backups', () => {
     });
     const plainText = new TextDecoder().decode(plainPdf);
     expect(plainText.startsWith('%PDF-1.4\n')).toBe(true);
-    expect(plainText).toContain('PLAINTEXT PAPER BACKUP');
+    expect(plainText).toContain('MILL \\227 NOSTR PLAINTEXT PAPER BACKUP \\(NSEC\\)');
+    expect(plainText).not.toContain(' -- ');
+    expect(plainText).toContain('0.67 0 0 0.67 120.5 6 cm');
     expect(plainText).toContain('UNENCRYPTED');
 
     const ncryptsec = await nip49Encrypt(nostr.privkeyHex, 'paper-pass-49', { logN: 12 });
@@ -108,7 +113,9 @@ describe('Zero-dependency vector PDF 1.4 paper backups', () => {
     });
     const encText = new TextDecoder().decode(encPdf);
     expect(encText.startsWith('%PDF-1.4\n')).toBe(true);
-    expect(encText).toContain('ENCRYPTED PAPER BACKUP \\(NIP-49\\)');
+    expect(encText).toContain('MILL \\227 NOSTR ENCRYPTED PAPER BACKUP \\(NIP-49\\)');
+    expect(encText).not.toContain(' -- ');
+    expect(encText).toContain('0.67 0 0 0.67 120.5 6 cm');
     expect(encText).toContain('PASSWORD REQUIRED TO RESTORE');
   });
 });
