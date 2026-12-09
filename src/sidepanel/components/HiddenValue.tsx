@@ -1,6 +1,8 @@
 import type { ReactNode } from 'react';
 import { MillGrain } from './MillLogo';
 
+const GRAIN_ANGLES = [-32, 24, -12, 42, -26, 18, -40] as const;
+
 export interface HiddenValueProps {
   hidden: boolean;
   children: ReactNode;
@@ -11,7 +13,7 @@ export interface HiddenValueProps {
 
 /**
  * Privacy mask component that obscures sensitive balances using compact single
- * Mill grain glyphs when privacy mode is enabled.
+ * Mill grain glyphs scattered at varied angles when privacy mode is enabled.
  */
 export function HiddenValue({
   hidden,
@@ -25,7 +27,8 @@ export function HiddenValue({
   }
 
   const glyphHeight = size === 'lg' ? 'h-3.5' : size === 'sm' ? 'h-2.5' : 'h-3';
-  const rowLayout = size === 'lg' ? 'min-h-8 gap-1.5' : 'gap-1';
+  const rowLayout = size === 'lg' ? 'min-h-8 gap-2' : 'gap-1.5';
+  const angleOffset = size === 'lg' ? 0 : size === 'md' ? 1 : 2;
 
   return (
     <span
@@ -36,9 +39,17 @@ export function HiddenValue({
       aria-label="Hidden balance"
       title="Hidden balance (toggle eye icon to reveal)"
     >
-      {Array.from({ length: grains }, (_, idx) => (
-        <MillGrain key={idx} className={`${glyphHeight} w-auto opacity-85`} aria-hidden="true" />
-      ))}
+      {Array.from({ length: grains }, (_, idx) => {
+        const angle = GRAIN_ANGLES[(idx + angleOffset) % GRAIN_ANGLES.length];
+        return (
+          <MillGrain
+            key={idx}
+            className={`${glyphHeight} w-auto opacity-90`}
+            style={{ transform: `rotate(${angle}deg)` }}
+            aria-hidden="true"
+          />
+        );
+      })}
     </span>
   );
 }
