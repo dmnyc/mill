@@ -1206,7 +1206,7 @@ export function NostrTab({
           </div>
         </Card>
 
-        {/* Key Exports & Backups */}
+        {/* Backups & Export */}
         <Card className="space-y-2.5">
           <div className="flex items-center gap-1.5">
             <KeyRound className="h-3.5 w-3.5" style={{ color: 'var(--accent-strong)' }} />
@@ -1214,7 +1214,7 @@ export function NostrTab({
               className="text-[11px] font-semibold uppercase tracking-wider"
               style={{ color: 'var(--text-secondary)' }}
             >
-              Key Backups &amp; Exports
+              Backups &amp; Export
             </h3>
           </div>
 
@@ -1332,7 +1332,7 @@ export function NostrTab({
           </div>
         </Card>
 
-        {/* Danger Zone */}
+        {/* Remove Identity */}
         <Card
           className="space-y-2.5"
           style={{
@@ -1345,7 +1345,7 @@ export function NostrTab({
               className="text-[11px] font-semibold uppercase tracking-wider"
               style={{ color: 'var(--danger-text)' }}
             >
-              Danger Zone
+              Remove Identity
             </h3>
           </div>
           <p
@@ -2288,7 +2288,7 @@ export function NostrTab({
               />
             </div>
 
-            {/* Clean Stacked Actions: Edit Profile + Key & Backups Second View */}
+            {/* Clean Stacked Actions: Edit Profile + Manage Key Second View */}
             <div className="flex flex-col gap-2">
               <Button variant="secondary" size="md" fullWidth onClick={openProfileEditor}>
                 <UserPen className="h-3.5 w-3.5 shrink-0" />
@@ -2313,13 +2313,13 @@ export function NostrTab({
                       className="text-xs font-semibold leading-snug"
                       style={{ color: 'var(--text-strong)' }}
                     >
-                      Key Backups &amp; Danger Zone
+                      Manage Key
                     </p>
                     <p
                       className="text-[10px] leading-snug"
                       style={{ color: 'var(--text-subtle)' }}
                     >
-                      nsec, NIP-49, PDF paper backup, and delete
+                      Backups, export, and removal
                     </p>
                   </div>
                 </div>

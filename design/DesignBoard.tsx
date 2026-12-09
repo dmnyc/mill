@@ -517,7 +517,7 @@ export function DesignBoard() {
     { id: 'nostr-empty', label: 'Nostr (Empty)' },
     { id: 'nostr-import', label: 'Nostr (Import)' },
     { id: 'nostr-active', label: 'Nostr (Active)' },
-    { id: 'nostr-security', label: 'Nostr (Key & Backups)' },
+    { id: 'nostr-security', label: 'Nostr (Manage Key)' },
     { id: 'nostr-edit-profile', label: 'Nostr (Edit Profile)' },
     { id: 'settings-explorer', label: 'Settings (Explorer)' },
     { id: 'settings-local', label: 'Settings (Local)' },
@@ -771,7 +771,7 @@ export function DesignBoard() {
 
           {show('nostr-security') ? (
             <SidePanelFrame
-              title="04b · Nostr (Key & Backups)"
+              title="04b · Nostr (Manage Key)"
               width={width}
               activeTab="nostr"
               status={nostrActiveStatus}
