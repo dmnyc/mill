@@ -44,11 +44,13 @@
   --focus-ring: rgba(212, 155, 75, 0.45);
   --panel-highlight: inset 0 1px 0 rgba(243, 239, 228, 0.06);
   --panel-shadow: var(--panel-highlight), 0 8px 24px rgba(0, 0, 0, 0.34);
+  --toast-shadow: 0 6px 18px rgba(0, 0, 0, 0.28);
   --tab-shadow: inset 0 1px 0 rgba(243, 239, 228, 0.07), 0 1px 3px rgba(0, 0, 0, 0.32);
   --particle-ochre: rgba(196, 146, 63, 0.32);
   --particle-dust: rgba(243, 239, 228, 0.14);
 
   /* Concentric Geometry Tokens */
+  --header-height: 45px;
   --radius-card: 12px;
   --radius-inset: 10px;
   --radius-control: 8px;
@@ -58,8 +60,11 @@
   --dur-quick: 150ms;
   --dur-fast: 220ms;
   --dur-medium: 320ms;
+  --dur-toast-in: 460ms;
+  --dur-toast-out: 240ms;
   --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
   --ease-spring: cubic-bezier(0.34, 1.36, 0.64, 1);
+  --ease-elastic: cubic-bezier(0.34, 1.56, 0.64, 1);
 }
 
 [data-theme="light"] {
@@ -103,6 +108,7 @@
   --focus-ring: rgba(133, 99, 27, 0.42);
   --panel-highlight: inset 0 1px 0 rgba(255, 253, 247, 0.85);
   --panel-shadow: var(--panel-highlight), 0 6px 20px rgba(23, 20, 13, 0.08);
+  --toast-shadow: 0 6px 18px rgba(23, 20, 13, 0.12);
   --tab-shadow: inset 0 1px 0 rgba(255, 253, 247, 0.9), 0 1px 2px rgba(23, 20, 13, 0.1);
   --particle-ochre: rgba(133, 99, 27, 0.26);
   --particle-dust: rgba(61, 57, 44, 0.12);
@@ -553,24 +559,44 @@
 }
 
 @keyframes mill-toast-in {
-  from {
+  0% {
     opacity: 0;
-    transform: translateY(-8px) scale(0.98);
+    transform: translateY(-100%) scaleY(0.92);
+    animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
   }
-  to {
+  52% {
     opacity: 1;
-    transform: translateY(0) scale(1);
+    transform: translateY(6px) scaleY(1.03);
+    animation-timing-function: cubic-bezier(0.45, 0, 0.55, 1);
+  }
+  74% {
+    transform: translateY(-2.5px) scaleY(0.99);
+    animation-timing-function: cubic-bezier(0.45, 0, 0.55, 1);
+  }
+  89% {
+    transform: translateY(1px) scaleY(1.005);
+    animation-timing-function: cubic-bezier(0.45, 0, 0.55, 1);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scaleY(1);
   }
 }
 
 @keyframes mill-toast-out {
-  from {
+  0% {
     opacity: 1;
-    transform: translateY(0) scale(1);
+    transform: translateY(0) scaleY(1);
+    animation-timing-function: cubic-bezier(0.33, 1, 0.68, 1);
   }
-  to {
+  30% {
+    opacity: 1;
+    transform: translateY(3px) scaleY(1.02);
+    animation-timing-function: cubic-bezier(0.55, 0, 1, 0.45);
+  }
+  100% {
     opacity: 0;
-    transform: translateY(-4px) scale(0.98);
+    transform: translateY(-108%) scaleY(0.94);
   }
 }
 
@@ -628,11 +654,26 @@
 }
 
 .mill-toast {
-  animation: mill-toast-in var(--dur-fast) var(--ease-out) both;
+  position: relative;
+  transform-origin: top center;
+  will-change: transform, opacity;
+  box-shadow: var(--toast-shadow);
+  animation: mill-toast-in var(--dur-toast-in) both;
+}
+
+.mill-toast:first-child::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 100%;
+  height: 16px;
+  background: inherit;
+  pointer-events: none;
 }
 
 .mill-toast[data-state="exiting"] {
-  animation: mill-toast-out var(--dur-quick) var(--ease-out) both;
+  animation: mill-toast-out var(--dur-toast-out) both;
 }
 
 .mill-collapse {

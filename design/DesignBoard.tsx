@@ -328,7 +328,7 @@ function SidePanelFrame({
           {activeTab ? (
             <>
               <header
-                className="mill-chrome relative z-20 flex shrink-0 items-center justify-between gap-2 border-b px-3.5 py-2.5"
+                className="mill-chrome relative z-20 flex h-[var(--header-height)] shrink-0 items-center justify-between gap-2 border-b px-3.5"
                 style={{ borderColor: 'var(--border-default)' }}
               >
                 <div className="flex items-center gap-2 min-w-0">

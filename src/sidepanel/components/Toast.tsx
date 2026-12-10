@@ -13,8 +13,8 @@ interface ToastContextValue {
   pushToast: (message: string, tone?: ToastTone) => void;
 }
 
-const TOAST_VISIBLE_MS = 2450;
-const TOAST_EXIT_MS = 150;
+const TOAST_VISIBLE_MS = 2500;
+const TOAST_EXIT_MS = 240;
 
 const ToastContext = createContext<ToastContextValue | null>(null);
 
@@ -32,31 +32,39 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
-  const pushToast = useCallback((message: string, tone: ToastTone = 'info') => {
-    const id = Date.now() + Math.floor(Math.random() * 1000);
-    setItems((prev) => [{ id, message, tone, exiting: false }, ...prev.slice(0, 2)]);
-
-    const exitTimer = window.setTimeout(() => {
-      timersRef.current.delete(exitTimer);
-      setItems((prev) =>
-        prev.map((item) => (item.id === id ? { ...item, exiting: true } : item)),
-      );
-    }, TOAST_VISIBLE_MS);
-    timersRef.current.add(exitTimer);
-
+  const dismissToast = useCallback((id: number) => {
+    setItems((prev) => {
+      const target = prev.find((item) => item.id === id);
+      if (!target || target.exiting) return prev;
+      return prev.map((item) => (item.id === id ? { ...item, exiting: true } : item));
+    });
     const removeTimer = window.setTimeout(() => {
       timersRef.current.delete(removeTimer);
       setItems((prev) => prev.filter((item) => item.id !== id));
-    }, TOAST_VISIBLE_MS + TOAST_EXIT_MS);
+    }, TOAST_EXIT_MS);
     timersRef.current.add(removeTimer);
   }, []);
+
+  const pushToast = useCallback(
+    (message: string, tone: ToastTone = 'info') => {
+      const id = Date.now() + Math.floor(Math.random() * 1000);
+      setItems((prev) => [{ id, message, tone, exiting: false }, ...prev.slice(0, 2)]);
+
+      const exitTimer = window.setTimeout(() => {
+        timersRef.current.delete(exitTimer);
+        dismissToast(id);
+      }, TOAST_VISIBLE_MS);
+      timersRef.current.add(exitTimer);
+    },
+    [dismissToast],
+  );
 
   return (
     <ToastContext.Provider value={{ pushToast }}>
       {children}
       <div
         aria-live="polite"
-        className="pointer-events-none fixed inset-x-3 top-2 z-50 flex flex-col items-center gap-1.5"
+        className="pointer-events-none fixed inset-x-0 top-0 z-50 flex flex-col"
       >
         {items.map((item) => {
           const borderVar =
@@ -67,6 +75,14 @@ export function ToastProvider({ children }: { children: ReactNode }) {
                 : item.tone === 'danger'
                   ? 'var(--danger-text)'
                   : 'var(--accent-border)';
+          const dotVar =
+            item.tone === 'success'
+              ? 'var(--success-text)'
+              : item.tone === 'warning'
+                ? 'var(--warning-text)'
+                : item.tone === 'danger'
+                  ? 'var(--danger-text)'
+                  : 'var(--accent)';
           const textVar =
             item.tone === 'success'
               ? 'var(--success-text)'
@@ -76,18 +92,25 @@ export function ToastProvider({ children }: { children: ReactNode }) {
                   ? 'var(--danger-text)'
                   : 'var(--text-strong)';
           return (
-            <div
+            <button
               key={item.id}
+              type="button"
               data-state={item.exiting ? 'exiting' : 'visible'}
-              className="mill-toast mill-panel pointer-events-auto max-w-full px-3 py-1.5 text-xs font-medium"
+              onClick={() => dismissToast(item.id)}
+              className="mill-toast pointer-events-auto flex min-h-[var(--header-height)] w-full cursor-pointer items-center justify-center gap-2 border-b px-4 py-2 text-center text-xs font-medium leading-snug"
               style={{
                 borderColor: borderVar,
                 color: textVar,
                 backgroundColor: 'var(--surface-elevated)',
               }}
             >
-              {item.message}
-            </div>
+              <span
+                aria-hidden="true"
+                className="h-1.5 w-1.5 shrink-0 rounded-full"
+                style={{ backgroundColor: dotVar }}
+              />
+              <span className="min-w-0 text-pretty">{item.message}</span>
+            </button>
           );
         })}
       </div>

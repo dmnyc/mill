@@ -249,7 +249,7 @@ function MillSidePanelShell() {
         <>
           {/* Calm Translucent Header */}
           <header
-            className="mill-chrome relative z-20 flex shrink-0 items-center justify-between gap-2 border-b px-3.5 py-2"
+            className="mill-chrome relative z-20 flex h-[var(--header-height)] shrink-0 items-center justify-between gap-2 border-b px-3.5"
             style={{ borderColor: 'var(--border-default)' }}
           >
             <MillLogo className="h-6 w-auto shrink-0" accentStalk />
