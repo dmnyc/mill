@@ -36,6 +36,7 @@ describe('Mill compile-time flavor split (store vs full)', () => {
     }
 
     expect(chrome.minimum_chrome_version).toBe('116');
+    expect(chrome.permissions).toEqual(['sidePanel', 'storage', 'alarms']);
     expect(firefox.browser_specific_settings.gecko.id).toBe('mill@scruple.money');
   });
 

@@ -21,6 +21,7 @@
     "build:firefox:store": "node scripts/check-prebuild.mjs && VITE_MILL_FLAVOR=store tsx scripts/build-firefox.ts && node scripts/check-store-bundle.mjs dist-firefox",
     "build:firefox:full": "node scripts/check-prebuild.mjs && VITE_MILL_FLAVOR=full tsx scripts/build-firefox.ts",
     "build:all": "pnpm build:store && pnpm build:firefox:store",
+    "package:chrome": "pnpm build:store && node scripts/package-chrome-store.mjs",
     "typecheck": "tsc --noEmit",
     "test": "node scripts/check-prebuild.mjs && vitest run",
     "test:watch": "vitest",

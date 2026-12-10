@@ -93,10 +93,13 @@ export function buildSharedManifest(flavor: MillFlavor = resolveMillFlavor()) {
 }
 
 export function buildChromeManifest(flavor: MillFlavor = resolveMillFlavor()) {
+  const mining = isMiningFlavor(flavor);
   return {
     ...buildSharedManifest(flavor),
     minimum_chrome_version: '116',
-    permissions: ['sidePanel', 'offscreen', 'storage', 'alarms'],
+    permissions: mining
+      ? ['sidePanel', 'offscreen', 'storage', 'alarms']
+      : ['sidePanel', 'storage', 'alarms'],
     side_panel: {
       default_path: 'src/sidepanel/index.html',
     },
