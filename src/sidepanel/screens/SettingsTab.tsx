@@ -5,6 +5,7 @@ import {
   ChevronDown,
   ChevronRight,
   ExternalLink,
+  Eclipse,
   Eye,
   FileDown,
   FileKey2,
@@ -425,12 +426,11 @@ export function SettingsTab({
             >
               {(
                 [
-                  { id: 'dark' as ThemeMode, label: 'Umber', Icon: Moon, filled: false },
-                  { id: 'light' as ThemeMode, label: 'Vellum', Icon: Sun, filled: false },
-                  // Pitch is "darker than dark": the Umber moon, drawn solid.
-                  { id: 'pitch' as ThemeMode, label: 'Pitch', Icon: Moon, filled: true },
+                  { id: 'dark' as ThemeMode, label: 'Umber', Icon: Moon },
+                  { id: 'light' as ThemeMode, label: 'Vellum', Icon: Sun },
+                  { id: 'pitch' as ThemeMode, label: 'Pitch', Icon: Eclipse },
                 ] as const
-              ).map(({ id, label, Icon, filled }) => {
+              ).map(({ id, label, Icon }) => {
                 const active = metadata.theme === id;
                 return (
                   <button
@@ -443,7 +443,7 @@ export function SettingsTab({
                       color: active ? 'var(--text-strong)' : 'var(--text-subtle)',
                     }}
                   >
-                    <Icon className="h-3 w-3" fill={filled ? 'currentColor' : 'none'} />
+                    <Icon className="h-3 w-3" />
                     <span>{label}</span>
                   </button>
                 );

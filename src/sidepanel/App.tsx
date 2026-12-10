@@ -3,6 +3,7 @@ import {
   Coins,
   Compass,
   Cpu,
+  Eclipse,
   Eye,
   EyeOff,
   Lock,
@@ -48,7 +49,7 @@ const THEME_FLASH_MS = 1600;
 /** Header quick toggle cycles Umber → Vellum → Pitch → Umber. */
 const THEME_CYCLE: Record<ThemeMode, { next: ThemeMode; label: string }> = {
   dark: { next: 'light', label: 'Light Vellum' },
-  light: { next: 'pitch', label: 'Pitch blackout' },
+  light: { next: 'pitch', label: 'Pitch Black' },
   pitch: { next: 'dark', label: 'Dark Umber' },
 };
 
@@ -358,7 +359,7 @@ function MillSidePanelShell() {
                   {theme === 'dark' ? (
                     <Sun className="h-3.5 w-3.5" />
                   ) : theme === 'light' ? (
-                    <Moon className="h-3.5 w-3.5" fill="currentColor" />
+                    <Eclipse className="h-3.5 w-3.5" />
                   ) : (
                     <Moon className="h-3.5 w-3.5" />
                   )}
