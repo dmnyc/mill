@@ -126,6 +126,17 @@ export interface WalletHistoryRecord {
   coinbase: boolean;
 }
 
+/** Full transaction history for one wallet, fetched on demand for CSV export. */
+export interface WalletHistoryExport {
+  walletId: string;
+  walletName: string;
+  network: ScrupleNetwork;
+  exportedAt: number;
+  entries: WalletHistoryRecord[];
+  /** True when history exceeded the export cap and older entries were left out. */
+  truncated: boolean;
+}
+
 export interface WalletSyncSnapshot {
   walletId: string;
   syncing: boolean;
@@ -355,6 +366,7 @@ export type EngineRequest =
   | { type: 'WALLET_EXPORT_WORDS'; payload?: { walletId?: string } }
   | { type: 'WALLET_MARK_BACKED_UP'; payload?: { walletId?: string } }
   | { type: 'WALLET_RENAME'; payload: { walletId: string; name: string } }
+  | { type: 'WALLET_EXPORT_HISTORY'; payload?: { walletId?: string } }
   | { type: 'WALLET_SYNC'; payload?: { walletId?: string; rescan?: boolean } }
   | {
       type: 'ADDRESS_VALIDATE';
@@ -572,6 +584,7 @@ export interface EngineResponseMap {
   };
   WALLET_MARK_BACKED_UP: EngineStatusSnapshot;
   WALLET_RENAME: EngineStatusSnapshot;
+  WALLET_EXPORT_HISTORY: WalletHistoryExport;
   WALLET_SYNC: EngineStatusSnapshot;
   ADDRESS_VALIDATE: AddressValidationResult;
   MNEMONIC_VALIDATE: {

@@ -1,6 +1,7 @@
 import { ArrowLeft, ArrowRight, CheckCircle2, KeyRound, ShieldCheck } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import type { EngineStatusSnapshot } from '../../engine/protocol';
+import { BlankSheetPrompt } from '../components/BlankSheetPrompt';
 import { RecoveryWords } from '../components/RecoveryWords';
 import { useToast } from '../components/Toast';
 import {
@@ -218,9 +219,10 @@ export function OnboardingScreen({ onComplete }: OnboardingScreenProps) {
 
         <RecoveryWords
           words={createdState.words}
-          defaultRevealed
           onCopied={() => pushToast('Recovery words copied', 'warning')}
         />
+
+        <BlankSheetPrompt />
 
         <label
           className="flex items-start gap-2.5 rounded-xl border p-3 text-[13px] leading-relaxed text-pretty cursor-pointer"

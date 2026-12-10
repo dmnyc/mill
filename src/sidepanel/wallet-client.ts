@@ -504,6 +504,10 @@ class ExtensionWalletClient {
     return this.request({ type: 'WALLET_RENAME', payload: { walletId, name } });
   }
 
+  exportHistory(walletId?: string) {
+    return this.request({ type: 'WALLET_EXPORT_HISTORY', payload: { walletId } });
+  }
+
   renameNostrIdentity(identityId: string, name: string) {
     return this.request({ type: 'NOSTR_RENAME', payload: { identityId, name } });
   }
@@ -1012,6 +1016,19 @@ const previewFallbackClient = (() => {
         };
         return structuredClone(snapshot) as EngineResponseMap[R['type']];
       }
+      case 'WALLET_EXPORT_HISTORY': {
+        const walletId = req.payload?.walletId ?? snapshot.activeWallet?.id ?? '';
+        const wallet = snapshot.wallets.find((w) => w.id === walletId) ?? snapshot.activeWallet;
+        const sync = snapshot.activeWalletSync;
+        return {
+          walletId: wallet?.id ?? walletId,
+          walletName: wallet?.name ?? 'Wallet',
+          network: snapshot.metadata.network,
+          exportedAt: Date.now(),
+          entries: structuredClone(sync?.history ?? []),
+          truncated: false,
+        } as EngineResponseMap[R['type']];
+      }
       case 'WALLET_SYNC':
         return structuredClone(snapshot) as EngineResponseMap[R['type']];
       case 'ADDRESS_VALIDATE': {
@@ -1121,8 +1138,8 @@ const previewFallbackClient = (() => {
           npub: 'npub1u3538rnda4ze2uanytmhzr2vnr39ynpg8rzkn8zpc26rux6y3wzq36x6e0',
           alreadyImported: false,
           profile: {
-            displayName: 'anon',
-            name: 'anon',
+            displayName: 'Riley Mills',
+            name: 'rileymills',
             about: 'Milling grain, signing notes.',
           },
           relays: {

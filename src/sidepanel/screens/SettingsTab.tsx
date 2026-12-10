@@ -1,14 +1,18 @@
 import {
   Archive,
+  Bug,
   Check,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
+  Code,
   ExternalLink,
   Eclipse,
   Eye,
   FileDown,
+  PenLine,
   FileKey2,
+  FileText,
   KeyRound,
   Lock,
   Moon,
@@ -28,6 +32,7 @@ import type {
   ThemeMode,
 } from '../../engine/protocol';
 import { requestHostPermissionForUrl } from '../../lib/ext';
+import { useBlankSheetDownload } from '../components/BlankSheetPrompt';
 import { RecoveryWords } from '../components/RecoveryWords';
 import { useToast } from '../components/Toast';
 import {
@@ -58,7 +63,7 @@ function downloadBase64Pdf(filename: string, base64: string): void {
   for (let i = 0; i < binary.length; i += 1) {
     bytes[i] = binary.charCodeAt(i);
   }
-  downloadBlob(filename, new Blob([bytes], { type: 'application/pdf' }));
+  downloadBlob(filename, new Blob([new Uint8Array(bytes)], { type: 'application/pdf' }));
 }
 
 export interface SettingsTabProps {
@@ -66,6 +71,32 @@ export interface SettingsTabProps {
   onUpdateSettings: (patch: SettingsPatch) => Promise<void>;
   onLock: () => Promise<void>;
   onStatusChange: (next: EngineStatusSnapshot) => void;
+}
+
+const MILL_REPO_URL = 'https://github.com/dmnyc/mill';
+
+/**
+ * New-issue link with the version and browser pre-filled. Only public build info goes
+ * in the URL; the user sees and edits everything before submitting on GitHub.
+ */
+function buildIssueUrl(version: string, target: 'chrome' | 'firefox'): string {
+  const browser = target === 'firefox' ? 'Firefox' : 'Chrome';
+  const body = [
+    '**What happened?**',
+    '',
+    '',
+    '**What did you expect?**',
+    '',
+    '',
+    '**Steps to reproduce**',
+    '1. ',
+    '',
+    '---',
+    `Mill v${version} · ${browser}`,
+    '',
+    '_Please do not paste recovery words, nsec keys, passwords, or RPC tokens._',
+  ].join('\n');
+  return `${MILL_REPO_URL}/issues/new?body=${encodeURIComponent(body)}`;
 }
 
 const AUTO_LOCK_OPTIONS = [
@@ -158,6 +189,8 @@ export function SettingsTab({
   // Scruple Paper PDF Backup modal
   const [pdfModalOpen, setPdfModalOpen] = useState(false);
   const [pdfVaultPass, setPdfVaultPass] = useState('');
+  const [pdfAck, setPdfAck] = useState(false);
+  const blankSheet = useBlankSheetDownload();
   const [pdfError, setPdfError] = useState<string | null>(null);
   const [pdfBusy, setPdfBusy] = useState(false);
 
@@ -370,6 +403,10 @@ export function SettingsTab({
 
   async function handleDownloadScruplePdf(e: FormEvent) {
     e.preventDefault();
+    if (!pdfAck) {
+      setPdfError('Confirm how you will handle the PDF before downloading.');
+      return;
+    }
     if (!pdfVaultPass) {
       setPdfError('Enter your Mill vault password to authorize paper backup export.');
       return;
@@ -626,7 +663,6 @@ export function SettingsTab({
           {activeProfile.mode === 'explorer-readonly' ? (
             <div
               className="mill-notice px-3 py-2.5 space-y-2"
-              style={{ borderLeftColor: 'var(--warning-text)' }}
             >
               <div className="flex items-start gap-2">
                 <Eye
@@ -915,6 +951,7 @@ export function SettingsTab({
             type="button"
             onClick={() => {
               setPdfVaultPass('');
+              setPdfAck(false);
               setPdfError(null);
               setPdfModalOpen(true);
             }}
@@ -932,6 +969,26 @@ export function SettingsTab({
               </span>
             </span>
             <ChevronRight className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--text-subtle)' }} />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => void blankSheet.download()}
+            disabled={blankSheet.busy}
+            className="mill-row-interactive w-full py-2.5 px-1 flex items-center justify-between gap-3 text-left cursor-pointer"
+          >
+            <span className="inline-flex items-center gap-2.5 min-w-0">
+              <PenLine className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--text-subtle)' }} />
+              <span className="min-w-0">
+                <span className="block text-xs font-medium" style={{ color: 'var(--text-strong)' }}>
+                  Blank recovery sheet
+                </span>
+                <span className="block text-[11px]" style={{ color: 'var(--text-subtle)' }}>
+                  Print it and write your 24 words by hand
+                </span>
+              </span>
+            </span>
+            <FileDown className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--text-subtle)' }} />
           </button>
 
           <button
@@ -999,6 +1056,62 @@ export function SettingsTab({
           </Button>
         </div>
 
+      </section>
+
+      {/* Help & feedback */}
+      <section className="space-y-3">
+        <h2 className="mill-section-title px-0.5">Help &amp; feedback</h2>
+
+        <div className="mill-list">
+          {[
+            {
+              href: buildIssueUrl(status.version, status.target),
+              Icon: Bug,
+              title: 'Report an issue',
+              detail: 'Open a GitHub issue with your Mill version filled in',
+            },
+            {
+              href: MILL_REPO_URL,
+              Icon: Code,
+              title: 'Source code',
+              detail: 'github.com/dmnyc/mill',
+            },
+            {
+              href: `${MILL_REPO_URL}/blob/main/PRIVACY.md`,
+              Icon: FileText,
+              title: 'Privacy policy',
+              detail: 'What Mill stores and what it sends',
+            },
+          ].map(({ href, Icon, title, detail }) => (
+            <a
+              key={title}
+              href={href}
+              target="_blank"
+              rel="noreferrer"
+              className="mill-row-interactive w-full py-2.5 px-1 flex items-center justify-between gap-3 text-left"
+            >
+              <span className="inline-flex items-center gap-2.5 min-w-0">
+                <Icon className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--text-subtle)' }} />
+                <span className="min-w-0">
+                  <span
+                    className="block text-xs font-medium"
+                    style={{ color: 'var(--text-strong)' }}
+                  >
+                    {title}
+                  </span>
+                  <span className="block text-[11px]" style={{ color: 'var(--text-subtle)' }}>
+                    {detail}
+                  </span>
+                </span>
+              </span>
+              <ExternalLink
+                className="h-3 w-3 shrink-0"
+                style={{ color: 'var(--text-subtle)' }}
+              />
+            </a>
+          ))}
+        </div>
+
         <div
           className="flex items-center justify-between pt-1 px-0.5 font-mono text-[10px]"
           style={{ color: 'var(--text-subtle)' }}
@@ -1020,7 +1133,6 @@ export function SettingsTab({
       >
         <RecoveryWords
           words={exportedWords}
-          defaultRevealed={false}
           onCopied={() => pushToast('Recovery phrase copied', 'warning')}
         />
       </Modal>
@@ -1222,6 +1334,36 @@ export function SettingsTab({
             </span>{' '}
             with its 24-word recovery grid and primary receive address QR code.
           </p>
+          <div
+            className="rounded-xl border p-3 space-y-1.5 text-[11px] leading-relaxed text-pretty"
+            style={{
+              backgroundColor: 'var(--danger-soft)',
+              borderColor: 'var(--danger-border)',
+              color: 'var(--danger-text)',
+            }}
+          >
+            <p className="font-semibold">This PDF holds your recovery phrase in plain text</p>
+            <p>
+              Anyone with the file or the printed page can take your funds. Print it, then delete
+              the PDF and empty your downloads. Never store it on cloud servers (iCloud, Google
+              Drive, Dropbox) or send it by email or chat.
+            </p>
+          </div>
+          <label className="flex items-start gap-2.5 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={pdfAck}
+              onChange={(e) => setPdfAck(e.target.checked)}
+              className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--accent)]"
+            />
+            <span
+              className="text-[11px] leading-relaxed text-pretty"
+              style={{ color: 'var(--text-secondary)' }}
+            >
+              I will print this PDF, delete the file right after, and never upload it to the cloud
+              or send it by email or chat.
+            </span>
+          </label>
           <Field label="Confirm Mill Vault Password" htmlFor="mill-scruple-pdf-pass">
             <Input
               id="mill-scruple-pdf-pass"
@@ -1236,7 +1378,13 @@ export function SettingsTab({
             <Button variant="secondary" fullWidth onClick={() => setPdfModalOpen(false)}>
               Cancel
             </Button>
-            <Button type="submit" variant="primary" fullWidth loading={pdfBusy}>
+            <Button
+              type="submit"
+              variant="primary"
+              fullWidth
+              disabled={!pdfAck}
+              loading={pdfBusy}
+            >
               <FileDown className="h-3.5 w-3.5" />
               <span>Download PDF</span>
             </Button>

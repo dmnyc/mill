@@ -54,6 +54,7 @@ import {
   signNostrEvent,
 } from '../nostr/crypto';
 import { decodeBase64Bytes, uploadImageToBlossom } from '../nostr/blossom';
+import { pickGrainName } from '../nostr/grain-names';
 import { nip49DecryptOffThread, nip49EncryptOffThread } from '../nostr/nip49';
 import { NostrPermissionsStore } from '../nostr/permissions';
 import {
@@ -101,6 +102,7 @@ import type {
   SignedTxResult,
   VaultRestoreArchiveResult,
   VaultState,
+  WalletHistoryExport,
   WalletSyncSnapshot,
   WalletUtxoRecord,
 } from './protocol';
@@ -121,6 +123,50 @@ const DEFAULT_DUST_FLOOR_GRAINS = 5_000n;
 function isVitestEnv(): boolean {
   const proc = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process;
   return Boolean(proc?.env?.VITEST);
+}
+
+/** Most history entries a CSV export will collect (node pagination stops here). */
+const HISTORY_EXPORT_MAX_ENTRIES = 10_000;
+const HISTORY_EXPORT_PAGE_SIZE = 500;
+
+/**
+ * Merge one per-address history entry into a txid-keyed map. A transaction touching
+ * several wallet addresses appears once per address; net signed amounts are summed.
+ */
+function mergeHistoryEntry(
+  byTxid: Map<string, ScrupleRpcHistoryEntry>,
+  h: ScrupleRpcHistoryEntry,
+): void {
+  const existing = byTxid.get(h.txid);
+  if (!existing) {
+    byTxid.set(h.txid, h);
+    return;
+  }
+  const combinedAmount = BigInt(existing.amountGrains) + BigInt(h.amountGrains);
+  const direction =
+    existing.coinbase || h.coinbase
+      ? 'mined'
+      : combinedAmount > 0n
+        ? 'received'
+        : combinedAmount < 0n
+          ? 'sent'
+          : 'self';
+  byTxid.set(h.txid, {
+    ...existing,
+    direction,
+    amountGrains: combinedAmount.toString(),
+    feeGrains: BigInt(h.feeGrains) > BigInt(existing.feeGrains) ? h.feeGrains : existing.feeGrains,
+  });
+}
+
+/** Pending (mempool) entries first, then by descending block height. */
+function sortHistoryNewestFirst<T extends { blockHeight: number | null }>(entries: T[]): T[] {
+  return entries.sort((a, b) => {
+    const aPending = a.blockHeight === null;
+    const bPending = b.blockHeight === null;
+    if (aPending !== bPending) return aPending ? -1 : 1;
+    return (b.blockHeight ?? 0) - (a.blockHeight ?? 0);
+  });
 }
 
 const OFFLINE_NOSTR_RELAY_CLIENT: NostrRelayNetworkClient = {
@@ -680,30 +726,7 @@ export class MillEngine {
                   utxoByOutpoint.set(u.outpointKey, u);
                 }
                 for (const h of detail.history) {
-                  const existing = historyByTxid.get(h.txid);
-                  if (!existing) {
-                    historyByTxid.set(h.txid, h);
-                  } else {
-                    // Combine net signed amounts across multiple wallet addresses participating in the same tx.
-                    const combinedAmount = BigInt(existing.amountGrains) + BigInt(h.amountGrains);
-                    const direction =
-                      existing.coinbase || h.coinbase
-                        ? 'mined'
-                        : combinedAmount > 0n
-                          ? 'received'
-                          : combinedAmount < 0n
-                            ? 'sent'
-                            : 'self';
-                    historyByTxid.set(h.txid, {
-                      ...existing,
-                      direction,
-                      amountGrains: combinedAmount.toString(),
-                      feeGrains:
-                        BigInt(h.feeGrains) > BigInt(existing.feeGrains)
-                          ? h.feeGrains
-                          : existing.feeGrains,
-                    });
-                  }
+                  mergeHistoryEntry(historyByTxid, h);
                 }
               }
             }
@@ -712,14 +735,7 @@ export class MillEngine {
           }
 
           rawUtxos = Array.from(utxoByOutpoint.values());
-          history = Array.from(historyByTxid.values())
-            .sort((a, b) => {
-              const aPending = a.blockHeight === null;
-              const bPending = b.blockHeight === null;
-              if (aPending !== bPending) return aPending ? -1 : 1;
-              return (b.blockHeight ?? 0) - (a.blockHeight ?? 0);
-            })
-            .slice(0, 50);
+          history = sortHistoryNewestFirst(Array.from(historyByTxid.values())).slice(0, 50);
         } else {
           while (true) {
             const receiveTargetMax = Math.min(
@@ -1461,6 +1477,63 @@ export class MillEngine {
         return status as EngineResponseMap[R['type']];
       }
 
+      case 'WALLET_EXPORT_HISTORY': {
+        if (this.getVaultState() !== 'unlocked' || !this.unlockedPayload) {
+          throw new Error('Vault must be unlocked to export transactions');
+        }
+        await this.touchActivity();
+        const targetId = request.payload?.walletId ?? this.metadata!.activeWalletId;
+        const wallet = this.unlockedPayload.scrupleWallets.find((w) => w.id === targetId);
+        if (!wallet) {
+          throw new Error(`Wallet not found: ${targetId ?? '(none)'}`);
+        }
+        const profile = this.getActiveNodeProfile();
+        const rpcConfig = this.buildRpcConfig(profile);
+        let entries: ScrupleRpcHistoryEntry[] = [];
+        let truncated = false;
+
+        if (this.isReadOnlyProfile(profile)) {
+          // Explorer returns each address's full history; merge across wallet addresses.
+          const byTxid = new Map<string, ScrupleRpcHistoryEntry>();
+          for (let i = 0; i < wallet.addresses.length; i += EXPLORER_MAX_CONCURRENCY) {
+            const slice = wallet.addresses.slice(i, i + EXPLORER_MAX_CONCURRENCY);
+            const details = await Promise.all(
+              slice.map((addr) => explorerGetAddressDetail(rpcConfig, addr.address)),
+            );
+            for (const detail of details) {
+              for (const h of detail.history) mergeHistoryEntry(byTxid, h);
+            }
+          }
+          entries = Array.from(byTxid.values());
+        } else {
+          const hashes = wallet.addresses.map((a) => a.addressHashHex.toLowerCase());
+          for (let offset = 0; offset < HISTORY_EXPORT_MAX_ENTRIES; offset += HISTORY_EXPORT_PAGE_SIZE) {
+            const page = await rpcGetAddressHistory(rpcConfig, hashes, {
+              includeMempool: true,
+              limit: HISTORY_EXPORT_PAGE_SIZE,
+              offset,
+            });
+            entries.push(...page);
+            if (page.length < HISTORY_EXPORT_PAGE_SIZE) break;
+            if (offset + HISTORY_EXPORT_PAGE_SIZE >= HISTORY_EXPORT_MAX_ENTRIES) truncated = true;
+          }
+        }
+
+        if (entries.length > HISTORY_EXPORT_MAX_ENTRIES) {
+          entries = entries.slice(0, HISTORY_EXPORT_MAX_ENTRIES);
+          truncated = true;
+        }
+        const res: WalletHistoryExport = {
+          walletId: wallet.id,
+          walletName: wallet.name,
+          network: this.metadata!.network,
+          exportedAt: this.now(),
+          entries: sortHistoryNewestFirst(entries),
+          truncated,
+        };
+        return res as EngineResponseMap[R['type']];
+      }
+
       case 'WALLET_RENAME': {
         if (this.getVaultState() !== 'unlocked' || !this.unlockedPayload || !this.sessionKey) {
           throw new Error('Vault must be unlocked to rename a wallet');
@@ -1803,7 +1876,7 @@ export class MillEngine {
         await this.touchActivity();
         const ts = this.now();
         const kp = generateNostrKeypair();
-        const defaultName = `Identity ${this.unlockedPayload.nostrIdentities.length + 1}`;
+        const defaultName = pickGrainName(this.unlockedPayload.nostrIdentities.map((n) => n.name));
         const record: NostrIdentitySecretRecord = {
           id: generateNostrId(),
           name: request.payload?.name?.trim() || defaultName,
@@ -1924,7 +1997,7 @@ export class MillEngine {
           }
         }
 
-        const defaultName = `Identity ${this.unlockedPayload.nostrIdentities.length + 1}`;
+        const defaultName = pickGrainName(this.unlockedPayload.nostrIdentities.map((n) => n.name));
         const discoveredName = fetchedProfile?.displayName || fetchedProfile?.name;
         const resolvedName = request.payload.name?.trim() || discoveredName || defaultName;
 

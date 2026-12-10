@@ -39,6 +39,9 @@
   --earth-soft: rgba(216, 118, 79, 0.11);
   --success-soft: rgba(130, 168, 120, 0.14);
   --warning-soft: rgba(212, 155, 75, 0.14);
+  /* .mill-attention pulse: outer glow + tight ring, tuned per theme */
+  --attention-glow: rgba(212, 155, 75, 0.38);
+  --attention-ring: rgba(212, 155, 75, 0.5);
   --danger-soft: rgba(228, 125, 98, 0.12);
   --danger-hover: rgba(228, 125, 98, 0.18);
   --focus-ring: rgba(212, 155, 75, 0.45);
@@ -105,6 +108,8 @@
   --earth-soft: rgba(168, 58, 30, 0.11);
   --success-soft: rgba(89, 97, 63, 0.13);
   --warning-soft: rgba(124, 80, 16, 0.12);
+  --attention-glow: rgba(124, 80, 16, 0.3);
+  --attention-ring: rgba(124, 80, 16, 0.55);
   --danger-soft: rgba(168, 58, 30, 0.12);
   --danger-hover: rgba(168, 58, 30, 0.19);
   --focus-ring: rgba(133, 99, 27, 0.42);
@@ -154,6 +159,8 @@
   --earth-soft: rgba(143, 136, 122, 0.1);
   --success-soft: rgba(127, 154, 136, 0.1);
   --warning-soft: rgba(169, 143, 111, 0.1);
+  --attention-glow: rgba(185, 177, 159, 0.28);
+  --attention-ring: rgba(185, 177, 159, 0.5);
   --danger-soft: rgba(196, 128, 106, 0.1);
   --danger-hover: rgba(196, 128, 106, 0.16);
   --focus-ring: rgba(216, 209, 196, 0.16);
@@ -390,7 +397,6 @@
 .mill-notice {
   background-color: var(--surface-card);
   border: 1px solid var(--border-default);
-  border-left-width: 2px;
   border-radius: var(--radius-control);
   transition:
     background-color var(--dur-quick) var(--ease-out),
@@ -953,6 +959,28 @@
   animation: mill-shake 260ms var(--ease-out);
 }
 
+/* Gentle pulsing glow for something that still needs the user's attention (e.g. an
+   unfinished backup). Add .mill-attention while the task is pending and remove it when
+   done. Colors come from --attention-glow / --attention-ring so each theme can tune them. */
+@keyframes mill-attention-glow {
+  0%,
+  100% {
+    box-shadow:
+      0 0 0 1px var(--attention-ring),
+      0 0 0 0 transparent;
+  }
+  50% {
+    box-shadow:
+      0 0 0 1px var(--attention-ring),
+      0 0 10px 2px var(--attention-glow);
+  }
+}
+
+.mill-attention {
+  /* Static fallback (reduced motion): a steady ring keeps the emphasis without movement. */
+  box-shadow: 0 0 0 1px var(--attention-ring);
+}
+
 /* Motion-enabled spring-bounce entrances & staggered activity cascade */
 @media (prefers-reduced-motion: no-preference) {
   /* Uses backwards fill so finished elements hold no lingering transform layer
@@ -991,6 +1019,16 @@
 
   .mill-notice {
     animation: mill-bounce-in 290ms var(--ease-out) backwards;
+  }
+
+  .mill-attention {
+    animation: mill-attention-glow 2.8s ease-in-out infinite;
+  }
+
+  .mill-notice.mill-attention {
+    animation:
+      mill-bounce-in 290ms var(--ease-out) backwards,
+      mill-attention-glow 2.8s ease-in-out 300ms infinite;
   }
 
   .mill-stagger-item {

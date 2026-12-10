@@ -7,6 +7,7 @@ import {
   ChevronDown,
   ChevronRight,
   Compass,
+  Dices,
   Download,
   Edit3,
   ExternalLink,
@@ -51,6 +52,7 @@ import type {
   NostrRelayMap,
 } from '../../engine/protocol';
 import { openScannerTab, storageSessionGet, storageSessionRemove } from '../../lib/ext';
+import { pickGrainName } from '../../nostr/grain-names';
 import {
   normalizeRelayUrl,
   starterRelayMapFor,
@@ -804,8 +806,13 @@ export function NostrTab({
     runImportKeyPreview,
   ]);
 
+  function suggestIdentityName(): string {
+    return pickGrainName(nostrIdentities.map((n) => n.name));
+  }
+
   function openAddModal(mode: 'create' | 'import') {
     setAddMode(mode);
+    if (mode === 'create') setCreateName(suggestIdentityName());
     setImportError(null);
     setShowImportSecret(false);
     if (mode === 'import' && !importSecret.trim()) {
@@ -1907,51 +1914,57 @@ export function NostrTab({
           {pdfStep === 1 ? (
             <form onSubmit={handlePdfStep1} className="space-y-4">
               <StepIndicator step={1} />
-              <div className="grid grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setPdfMode('ncryptsec');
-                    setPdfPassword('');
-                    setPdfError(null);
-                  }}
-                  className="rounded-xl border p-2.5 text-left cursor-pointer"
+              <div className="space-y-2">
+                <div
+                  className="grid grid-cols-2 gap-1 rounded-xl border p-1"
                   style={{
-                    backgroundColor:
-                      pdfMode === 'ncryptsec' ? 'var(--accent-soft)' : 'var(--surface-soft)',
-                    borderColor:
-                      pdfMode === 'ncryptsec' ? 'var(--accent-border)' : 'var(--border-default)',
+                    backgroundColor: 'var(--surface-soft)',
+                    borderColor: 'var(--border-default)',
                   }}
                 >
-                  <p className="text-xs font-semibold" style={{ color: 'var(--text-strong)' }}>
-                    Encrypted (NIP-49)
-                  </p>
-                  <p className="text-[10px]" style={{ color: 'var(--text-subtle)' }}>
-                    Recommended · passphrase QR
-                  </p>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setPdfMode('nsec');
-                    setPdfPassword('');
-                    setPdfError(null);
-                  }}
-                  className="rounded-xl border p-2.5 text-left cursor-pointer"
+                  {(
+                    [
+                      { mode: 'ncryptsec', label: 'Encrypted', Icon: Lock },
+                      { mode: 'nsec', label: 'Plaintext', Icon: ShieldAlert },
+                    ] as const
+                  ).map(({ mode, label, Icon }) => {
+                    const active = pdfMode === mode;
+                    return (
+                      <button
+                        key={mode}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => {
+                          setPdfMode(mode);
+                          setPdfPassword('');
+                          setPdfError(null);
+                        }}
+                        className="inline-flex items-center justify-center gap-1.5 rounded-lg py-1.5 text-xs font-semibold cursor-pointer transition-colors"
+                        style={{
+                          backgroundColor: active ? 'var(--surface-card)' : 'transparent',
+                          color: active
+                            ? mode === 'nsec'
+                              ? 'var(--danger-text)'
+                              : 'var(--accent-strong)'
+                            : 'var(--text-secondary)',
+                        }}
+                      >
+                        <Icon className="h-3.5 w-3.5" />
+                        <span>{label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+                <p
+                  className="text-[11px] leading-snug text-pretty"
                   style={{
-                    backgroundColor:
-                      pdfMode === 'nsec' ? 'var(--danger-soft)' : 'var(--surface-soft)',
-                    borderColor:
-                      pdfMode === 'nsec' ? 'var(--danger-border)' : 'var(--border-default)',
+                    color: pdfMode === 'nsec' ? 'var(--danger-text)' : 'var(--text-subtle)',
                   }}
                 >
-                  <p className="text-xs font-semibold" style={{ color: 'var(--text-strong)' }}>
-                    Plaintext (nsec)
-                  </p>
-                  <p className="text-[10px]" style={{ color: 'var(--danger-text)' }}>
-                    Unencrypted · high risk
-                  </p>
-                </button>
+                  {pdfMode === 'ncryptsec'
+                    ? 'Recommended. NIP-49 ncryptsec QR, unlocked with a passphrase you choose.'
+                    : 'High risk. Raw nsec QR. Anyone with the page controls your identity.'}
+                </p>
               </div>
 
               <Field
@@ -2018,6 +2031,10 @@ export function NostrTab({
                     ? 'The PDF will contain your npub and scrypt-encrypted ncryptsec QR code.'
                     : 'Anyone holding this printed page or file can take full control of your Nostr identity.'}
                 </p>
+                <p className="text-pretty">
+                  Never store this PDF on cloud servers (iCloud, Google Drive, Dropbox) or send it
+                  by email or chat.
+                </p>
               </div>
               <label className="flex items-start gap-2.5 cursor-pointer">
                 <input
@@ -2030,8 +2047,8 @@ export function NostrTab({
                   className="text-[11px] leading-relaxed text-pretty"
                   style={{ color: 'var(--text-secondary)' }}
                 >
-                  I will print or store this PDF offline and delete the temporary browser download
-                  immediately after.
+                  I will print or store this PDF offline, delete the browser download right after,
+                  and never upload it to the cloud or send it by email or chat.
                 </span>
               </label>
               {pdfError && <ErrorText>{pdfError}</ErrorText>}
@@ -2846,6 +2863,7 @@ export function NostrTab({
               onClick={() => {
                 setAddMode('create');
                 setImportError(null);
+                if (!createName.trim()) setCreateName(suggestIdentityName());
               }}
               className="inline-flex items-center justify-center gap-1.5 rounded-lg py-1.5 text-xs font-semibold cursor-pointer transition-colors"
               style={{
@@ -2879,17 +2897,24 @@ export function NostrTab({
                 label="Identity Name"
                 htmlFor="mill-nostr-create-name"
                 trailing={
-                  <span className="text-[11px]" style={{ color: 'var(--text-subtle)' }}>
-                    Optional
-                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setCreateName(suggestIdentityName())}
+                    className="inline-flex items-center gap-1 text-[11px] font-semibold cursor-pointer"
+                    style={{ color: 'var(--accent-strong)' }}
+                    title="Suggest another grain name"
+                  >
+                    <Dices className="h-3 w-3" aria-hidden />
+                    <span>Shuffle</span>
+                  </button>
                 }
-                hint="You can edit and publish your full kind:0 profile right after creating."
+                hint="A local label only. You can edit and publish your full kind:0 profile right after creating."
               >
                 <Input
                   id="mill-nostr-create-name"
                   value={createName}
                   onChange={(e) => setCreateName(e.target.value)}
-                  placeholder={`Identity ${nostrIdentities.length + 1}`}
+                  placeholder="Leave blank for a grain name"
                   autoFocus
                 />
               </Field>

@@ -3,7 +3,11 @@ import { KeystoreCryptoError } from '../keystore/crypto';
 import { DEFAULT_NOSTR_RELAYS } from '../keystore/migrations';
 import { generateNostrKeypair } from '../nostr/crypto';
 import { nip49Encrypt } from '../nostr/nip49';
-import { buildNostrPaperBackupPdf, buildScruplePaperBackupPdf } from './paper-backup';
+import {
+  buildBlankScrupleRecoverySheetPdf,
+  buildNostrPaperBackupPdf,
+  buildScruplePaperBackupPdf,
+} from './paper-backup';
 import {
   decryptVaultArchive,
   encryptVaultArchive,
@@ -117,5 +121,15 @@ describe('Zero-dependency vector PDF 1.4 paper backups', () => {
     expect(encText).not.toContain(' -- ');
     expect(encText).toContain('0.67 0 0 0.67 120.5 6 cm');
     expect(encText).toContain('PASSWORD REQUIRED TO RESTORE');
+  });
+
+  it('builds a blank handwritten recovery sheet with no secrets', () => {
+    const bytes = buildBlankScrupleRecoverySheetPdf();
+    const text = new TextDecoder('latin1').decode(bytes);
+    expect(text.startsWith('%PDF-')).toBe(true);
+    expect(text).toContain('SCRUPLE RECOVERY SHEET');
+    expect(text).toContain('Contains no keys until you write them in');
+    expect(text).toContain('(24.) Tj');
+    expect(text).not.toContain('(25.) Tj');
   });
 });

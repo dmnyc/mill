@@ -315,7 +315,6 @@ export function ExplorerTab({ status, onStatusChange, onOpenSettings }: Explorer
           onClick={onOpenSettings}
           disabled={!onOpenSettings}
           className="mill-notice w-full px-3 py-2 flex items-center justify-between gap-2 text-left cursor-pointer disabled:cursor-default"
-          style={{ borderLeftColor: noticeColor }}
         >
           <span className="flex min-w-0 items-center gap-2">
             {node.errorCode === 'UNAUTHORIZED' ? (

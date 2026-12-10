@@ -157,7 +157,6 @@ export function CoinsTab({ status, onStatusChange, onOpenSettings }: CoinsTabPro
           onClick={onOpenSettings}
           disabled={!onOpenSettings}
           className="mill-notice w-full px-3 py-2 flex items-center justify-between gap-2 text-left cursor-pointer disabled:cursor-default"
-          style={{ borderLeftColor: 'var(--warning-text)' }}
         >
           <span className="inline-flex items-center gap-2 min-w-0">
             <KeyRound className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--warning-text)' }} />
