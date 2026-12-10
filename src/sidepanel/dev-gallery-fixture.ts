@@ -270,7 +270,8 @@ export function buildDevGalleryState(
     nextChangeIndex: 3,
     balanceGrains: spendableGrains,
     immatureBalanceGrains: immatureGrains,
-    backedUpAt: now - 14 * day,
+    // ?backup=pending shows the not-yet-backed-up state (backup notice with attention glow).
+    backedUpAt: params.get('backup') === 'pending' ? null : now - 14 * day,
   };
 
   const primaryIdentity: NostrIdentitySummary = {
@@ -362,7 +363,8 @@ export function buildDevGalleryState(
       label: 'Local Scruple Node',
       url: 'http://127.0.0.1:18332',
       network: 'mainnet',
-      readOnly: false,
+      // ?node=explorer shows read-only Explorer mode (its notice on the Wallet tab).
+      readOnly: params.get('node') === 'explorer',
       blockHeight: 18_429,
       peerCount: 12,
       mempoolLen: 3,

@@ -1135,14 +1135,13 @@ export function WalletTab({
         node.errorCode === 'NETWORK_MISMATCH' ||
         (node.state === 'error' && node.errorCode === 'OFFLINE') ||
         node.readOnly) && (
-        <div className="space-y-1.5">
+        <div className="space-y-3">
           {needsSeedBackup && activeWallet ? (
             <button
               type="button"
               disabled={backupBusy}
               onClick={() => void handleOpenBackupModal()}
-              className="mill-notice flex w-full items-center justify-between gap-2 px-3 py-2 text-left cursor-pointer disabled:opacity-50"
-              style={{ borderLeftColor: 'var(--warning-text)' }}
+              className="mill-notice mill-attention flex w-full items-center justify-between gap-2 px-3 py-2 text-left cursor-pointer disabled:opacity-50"
             >
               <span className="flex min-w-0 items-center gap-2">
                 <ShieldAlert
@@ -1168,7 +1167,6 @@ export function WalletTab({
               type="button"
               onClick={onOpenSettings}
               className="mill-notice flex w-full items-center justify-between gap-2 px-3 py-2 text-left cursor-pointer"
-              style={{ borderLeftColor: 'var(--warning-text)' }}
             >
               <span className="flex min-w-0 items-center gap-2">
                 <KeyRound
@@ -1189,7 +1187,6 @@ export function WalletTab({
               type="button"
               onClick={onOpenSettings}
               className="mill-notice flex w-full items-center justify-between gap-2 px-3 py-2 text-left cursor-pointer"
-              style={{ borderLeftColor: 'var(--danger-text)' }}
             >
               <span className="flex min-w-0 items-center gap-2">
                 <ShieldAlert
@@ -1208,7 +1205,6 @@ export function WalletTab({
           ) : node.state === 'error' && node.errorCode === 'OFFLINE' ? (
             <div
               className="mill-notice flex w-full items-center justify-between gap-2 px-3 py-1.5"
-              style={{ borderLeftColor: 'var(--danger-text)' }}
             >
               <button
                 type="button"
@@ -1244,7 +1240,6 @@ export function WalletTab({
                 }
               }}
               className="mill-notice flex w-full items-center justify-between gap-2 px-3 py-2 text-left cursor-pointer"
-              style={{ borderLeftColor: 'var(--accent)' }}
             >
               <span className="flex min-w-0 items-center gap-2">
                 <Eye

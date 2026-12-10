@@ -663,7 +663,6 @@ export function SettingsTab({
           {activeProfile.mode === 'explorer-readonly' ? (
             <div
               className="mill-notice px-3 py-2.5 space-y-2"
-              style={{ borderLeftColor: 'var(--warning-text)' }}
             >
               <div className="flex items-start gap-2">
                 <Eye

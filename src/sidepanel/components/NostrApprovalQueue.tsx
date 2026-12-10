@@ -616,7 +616,6 @@ export const NostrApprovalQueue: React.FC<NostrApprovalQueueProps> = ({
             {isBlockedSelection && (
               <section
                 className="mill-notice px-3 py-2.5 space-y-0.5"
-                style={{ borderLeftColor: 'var(--danger-text)' }}
               >
                 <div className="text-xs font-semibold" style={{ color: 'var(--danger-text)' }}>
                   Blocked for {prompt.identity.name}
@@ -637,7 +636,6 @@ export const NostrApprovalQueue: React.FC<NostrApprovalQueueProps> = ({
                       key={`${alert.code}-${alert.title}`}
                       className="mill-notice px-3 py-2.5 space-y-1"
                       style={{
-                        borderLeftColor: isDanger ? 'var(--danger-text)' : 'var(--warning-text)',
                         backgroundColor: isDanger ? 'var(--danger-soft)' : 'var(--warning-soft)',
                       }}
                     >
@@ -666,9 +664,6 @@ export const NostrApprovalQueue: React.FC<NostrApprovalQueueProps> = ({
             {!isBlockedSelection && !hasSecurityAlert && isRelayAuth && classification && (
               <section
                 className="mill-notice px-3 py-2.5 space-y-1"
-                style={{
-                  borderLeftColor: canReadOnlyUpgrade ? 'var(--accent)' : 'var(--warning-text)',
-                }}
               >
                 <div
                   className="flex items-center gap-1.5 text-xs font-semibold"
@@ -693,7 +688,6 @@ export const NostrApprovalQueue: React.FC<NostrApprovalQueueProps> = ({
             {!isBlockedSelection && isHighRisk && !isRelayAuth && classification && (
               <section
                 className="mill-notice px-3 py-2.5 space-y-1"
-                style={{ borderLeftColor: 'var(--warning-text)' }}
               >
                 <div
                   className="flex items-center gap-1.5 text-xs font-semibold"

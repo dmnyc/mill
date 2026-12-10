@@ -30,6 +30,23 @@ collapse into tall, thin columns, and buttons crowd their labels.
 - Text and interactive elements must meet WCAG 2.1 AA contrast (4.5:1 for body text,
   3:1 for large text and UI boundaries) in every theme.
 
+## Notices
+
+- Notices (`.mill-notice`) signal their tone with the **icon color** (and title color for
+  multi-line notices), not a colored edge. Keep the outline even all the way around.
+
+## Drawing attention to unfinished tasks
+
+- Use `.mill-attention` for something the user still needs to do, such as an unfinished
+  backup. It adds a slow, gentle pulsing glow, and becomes a steady ring when the user has
+  reduced motion turned on.
+- Remove the class as soon as the task is done. Use it on **one** element per screen at
+  most; several pulsing elements compete and turn into noise.
+- Leave at least **12 px** (`space-y-3`) between an element with `.mill-attention` and its
+  neighbors so the glow doesn't spill onto them.
+- Glow colors come from `--attention-glow` and `--attention-ring`, defined per theme in
+  `theme.css`. Tune those tokens rather than adding colors on the component.
+
 ## Secrets on screen
 
 - Recovery phrases and private keys start **hidden** (blurred), and the user must choose to
