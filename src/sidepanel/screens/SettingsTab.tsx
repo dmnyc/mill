@@ -2,6 +2,7 @@ import {
   Archive,
   Check,
   CheckCircle2,
+  ChevronDown,
   ChevronRight,
   ExternalLink,
   Eye,
@@ -12,6 +13,7 @@ import {
   Moon,
   RefreshCw,
   ShieldCheck,
+  Sparkles,
   Sun,
   Trash2,
   Upload,
@@ -73,6 +75,38 @@ const AUTO_LOCK_OPTIONS = [
   { minutes: 0, label: 'Never' },
 ] as const;
 
+const DEFAULT_RPC_PORTS: Record<ScrupleNetwork, number> = {
+  mainnet: 18332,
+  testnet: 28332,
+  devnet: 38332,
+};
+
+function buildLocalNodeLlmPrompt(network: ScrupleNetwork, rpcUrl: string): string {
+  const port = DEFAULT_RPC_PORTS[network];
+  const targetUrl = rpcUrl.trim() || `http://127.0.0.1:${port}`;
+  const macCookiePath =
+    network === 'mainnet'
+      ? '~/Library/Application Support/Scruple/.cookie'
+      : `~/Library/Application Support/Scruple/${network}/.cookie`;
+
+  return [
+    `Help me set up a local Scruple (${network}) full node and find the RPC details to connect my Mill browser wallet.`,
+    '',
+    'Node repository: https://github.com/scruple-money/scruple',
+    `Target network: ${network}`,
+    `Expected RPC endpoint URL: ${targetUrl} (default ${network} port: ${port})`,
+    '',
+    'Please walk me through this step by step:',
+    '1. Ask my operating system (macOS, Linux, or Windows) if needed, and check whether a Scruple node is already installed or running.',
+    `2. If it is not installed or running yet, help me download or build and start the Scruple node on ${network} with local RPC enabled.`,
+    `3. Help me find the node RPC endpoint URL and auth secret: either the 64-character hex inside its .cookie file (for example on macOS: ${macCookiePath}) or a static --rpc-token.`,
+    `4. Give me a curl command to verify the RPC works using POST ${targetUrl} with headers "Content-Type: application/json" and "X-Scruple-Cookie: <token>" and body {"method":"info","params":{}}, confirming it returns "${network}".`,
+    '5. Print the final RPC endpoint URL and RPC cookie/token so I can paste them into Mill (Settings -> Scruple node -> Save & Sync).',
+    '',
+    'Note: Do not ask for my wallet recovery phrase, private keys, or vault password. I only need help running the local node and finding its RPC URL and .cookie token.',
+  ].join('\n');
+}
+
 export function SettingsTab({
   status,
   onUpdateSettings,
@@ -88,6 +122,7 @@ export function SettingsTab({
   const [nodeUrlInput, setNodeUrlInput] = useState(activeProfile.url);
   const [rpcTokenInput, setRpcTokenInput] = useState(activeProfile.rpcToken ?? '');
   const [syncBusy, setSyncBusy] = useState(false);
+  const [llmPromptExpanded, setLlmPromptExpanded] = useState(false);
   const [wordsModalOpen, setWordsModalOpen] = useState(false);
   const [exportedWords, setExportedWords] = useState<string[]>([]);
   const [resetModalOpen, setResetModalOpen] = useState(false);
@@ -356,6 +391,8 @@ export function SettingsTab({
     metadata.network === 'mainnet'
       ? 'cat ~/Library/Application\\ Support/Scruple/.cookie | pbcopy'
       : `cat ~/Library/Application\\ Support/Scruple/${metadata.network}/.cookie | pbcopy`;
+
+  const llmSetupPrompt = buildLocalNodeLlmPrompt(activeProfile.network, nodeUrlInput);
 
   const hasLocalMainnet = metadata.nodeProfiles.some((p) => p.id === 'local-mainnet');
 
@@ -704,6 +741,63 @@ export function SettingsTab({
                     pushToast('Terminal command copied. Run it, then paste above.', 'info')
                   }
                 />
+              </div>
+
+              <div
+                className="rounded-[var(--radius-control)] border overflow-hidden"
+                style={{
+                  backgroundColor: 'var(--surface-soft)',
+                  borderColor: 'var(--border-default)',
+                }}
+              >
+                <div className="flex items-center justify-between gap-2 px-2.5 py-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setLlmPromptExpanded((prev) => !prev)}
+                    aria-expanded={llmPromptExpanded}
+                    className="flex min-w-0 flex-1 items-center gap-1.5 text-left cursor-pointer"
+                  >
+                    <Sparkles
+                      className="h-3 w-3 shrink-0"
+                      style={{ color: 'var(--accent-strong)' }}
+                    />
+                    <span
+                      className="truncate text-[11px] font-medium"
+                      style={{ color: 'var(--text-strong)' }}
+                    >
+                      LLM setup prompt
+                    </span>
+                    <ChevronDown
+                      className={[
+                        'h-3 w-3 shrink-0 transition-transform duration-200',
+                        llmPromptExpanded ? 'rotate-180' : '',
+                      ].join(' ')}
+                      style={{ color: 'var(--text-subtle)' }}
+                    />
+                  </button>
+                  <CopyButton
+                    value={llmSetupPrompt}
+                    label="Copy prompt"
+                    compact
+                    onCopied={() =>
+                      pushToast('LLM setup prompt copied. Paste it into your AI assistant.', 'info')
+                    }
+                  />
+                </div>
+                <div
+                  className="border-t px-2.5 py-2"
+                  style={{ borderColor: 'var(--divider)' }}
+                >
+                  <pre
+                    className={[
+                      'overflow-y-auto whitespace-pre-wrap break-words font-mono text-[10px] leading-relaxed select-all cursor-text transition-[max-height] duration-200',
+                      llmPromptExpanded ? 'max-h-60' : 'max-h-[4.25rem]',
+                    ].join(' ')}
+                    style={{ color: 'var(--text-subtle)' }}
+                  >
+                    {llmSetupPrompt}
+                  </pre>
+                </div>
               </div>
             </>
           ) : null}
