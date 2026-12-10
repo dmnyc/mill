@@ -209,6 +209,19 @@ export function getExtensionUrl(relPath: string): string {
   return relPath.startsWith('/') ? relPath : `/${relPath}`;
 }
 
+/** Open the dice-roller tab, where a new recovery phrase is made from physical dice or coins. */
+export async function openDiceTab(): Promise<void> {
+  const url = getExtensionUrl('src/dice/dice.html');
+  const tabs = getTabs();
+  if (tabs?.create) {
+    await tabs.create({ url });
+    return;
+  }
+  if (typeof window !== 'undefined') {
+    window.open(url, '_blank', 'noopener,noreferrer');
+  }
+}
+
 export type ScannerPurpose = 'scruple-address' | 'nostr-secret' | 'seed-phrase';
 
 export async function openScannerTab(purpose: ScannerPurpose = 'scruple-address'): Promise<void> {

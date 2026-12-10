@@ -428,6 +428,7 @@ export class MillEngine {
     network: ScrupleNetwork,
     ts: number,
     suppliedWords?: string[],
+    needsBackup = false,
   ): Promise<{ record: WalletSecretRecord; words: string[] }> {
     let words: string[];
     if (suppliedWords && suppliedWords.length > 0) {
@@ -455,7 +456,9 @@ export class MillEngine {
       createdAt: ts,
     };
 
-    const isImported = Boolean(suppliedWords && suppliedWords.length > 0);
+    // A restored phrase is already written down somewhere; a new one (generated here,
+    // or from the user's own dice rolls) still has to go through the backup check.
+    const isImported = Boolean(suppliedWords && suppliedWords.length > 0) && !needsBackup;
     const record: WalletSecretRecord = {
       id: generateWalletId(),
       name: name.trim() || 'Primary Stash',
@@ -1079,7 +1082,7 @@ export class MillEngine {
       }
 
       case 'VAULT_CREATE': {
-        const { password, walletName, recoveryWords } = request.payload;
+        const { password, walletName, recoveryWords, needsBackup } = request.payload;
         if (password.length < 8) {
           throw new KeystoreCryptoError(
             'WEAK_PARAMETERS',
@@ -1094,6 +1097,7 @@ export class MillEngine {
           network,
           ts,
           recoveryWords,
+          needsBackup,
         );
 
         const payload: VaultPayloadV2 = {
@@ -1384,6 +1388,7 @@ export class MillEngine {
           network,
           ts,
           request.payload.recoveryWords,
+          request.payload.needsBackup,
         );
 
         this.unlockedPayload.scrupleWallets.push(record);

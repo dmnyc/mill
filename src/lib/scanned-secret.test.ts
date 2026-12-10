@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { MemoryStorageArea } from './ext';
 import {
   claimScannedSecret,
+  DICE_PHRASE_TTL_MS,
   discardScannedSecret,
   parkScannedSecret,
   SCANNED_SECRET_TTL_MS,
@@ -22,6 +23,16 @@ describe('scanned secret handoff', () => {
     await parkScannedSecret('nostr-secret', 'nsec1example', 1_000, area);
     expect(await claimScannedSecret('seed-phrase', 2_000, area)).toBeNull();
     expect(await claimScannedSecret('nostr-secret', 2_000, area)).toBe('nsec1example');
+  });
+
+  it('gives a dice phrase longer to be picked up than a scan', async () => {
+    const area = new MemoryStorageArea();
+    await parkScannedSecret('dice-phrase', 'words', 1_000, area);
+    expect(await claimScannedSecret('dice-phrase', 1_000 + SCANNED_SECRET_TTL_MS + 1, area)).toBe(
+      'words',
+    );
+    await parkScannedSecret('dice-phrase', 'words', 1_000, area);
+    expect(await claimScannedSecret('dice-phrase', 1_000 + DICE_PHRASE_TTL_MS + 1, area)).toBeNull();
   });
 
   it('discards an expired secret unread', async () => {

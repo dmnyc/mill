@@ -20,7 +20,18 @@ import {
 export const STORAGE_KEY_SCANNED_SECRET = 'mill:scanned_secret';
 export const SCANNED_SECRET_TTL_MS = 90_000;
 
-export type ScannedSecretPurpose = 'seed-phrase' | 'nostr-secret';
+export type ScannedSecretPurpose = 'seed-phrase' | 'nostr-secret' | 'dice-phrase';
+
+/**
+ * A dice phrase takes minutes of rolling to produce, so it waits longer for the side
+ * panel than a scan (which can simply be repeated). The dice tab also keeps the rolls
+ * until it is closed, so an expired handoff can be sent again.
+ */
+export const DICE_PHRASE_TTL_MS = 10 * 60_000;
+
+function ttlFor(purpose: ScannedSecretPurpose): number {
+  return purpose === 'dice-phrase' ? DICE_PHRASE_TTL_MS : SCANNED_SECRET_TTL_MS;
+}
 
 export interface ScannedSecretRecord {
   purpose: ScannedSecretPurpose;
@@ -50,7 +61,8 @@ export async function claimScannedSecret(
 ): Promise<string | null> {
   const record = await storageSessionGet<ScannedSecretRecord>(STORAGE_KEY_SCANNED_SECRET, area);
   if (!record || typeof record.payload !== 'string') return null;
-  const expired = !(now - record.detectedAt >= 0 && now - record.detectedAt <= SCANNED_SECRET_TTL_MS);
+  const age = now - record.detectedAt;
+  const expired = !(age >= 0 && age <= ttlFor(record.purpose));
   if (expired) {
     await storageSessionRemove(STORAGE_KEY_SCANNED_SECRET, area);
     return null;
