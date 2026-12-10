@@ -1,5 +1,5 @@
 import { LockOpen, Trash2 } from 'lucide-react';
-import { useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import type { EngineStatusSnapshot } from '../../engine/protocol';
 import { useToast } from '../components/Toast';
 import {
@@ -30,12 +30,40 @@ export function UnlockScreen({
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [shaking, setShaking] = useState(false);
   const [confirmResetOpen, setConfirmResetOpen] = useState(false);
+  const shakeRef = useRef<HTMLDivElement | null>(null);
+  const rafRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (rafRef.current !== null) {
+        window.cancelAnimationFrame(rafRef.current);
+      }
+    };
+  }, []);
+
+  const triggerShake = useCallback(() => {
+    if (rafRef.current !== null) {
+      window.cancelAnimationFrame(rafRef.current);
+    }
+    const el = shakeRef.current;
+    if (el) {
+      el.classList.remove('mill-shake');
+      void el.offsetWidth;
+    }
+    setShaking(false);
+    rafRef.current = window.requestAnimationFrame(() => {
+      rafRef.current = null;
+      setShaking(true);
+    });
+  }, []);
 
   async function handleUnlock(event: FormEvent) {
     event.preventDefault();
     if (!password) {
       setError('Enter your vault password.');
+      triggerShake();
       return;
     }
     setBusy(true);
@@ -47,6 +75,7 @@ export function UnlockScreen({
       onUnlocked(status);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to unlock vault');
+      triggerShake();
     } finally {
       setBusy(false);
     }
@@ -86,17 +115,26 @@ export function UnlockScreen({
     >
       <form className="space-y-4" onSubmit={(e) => void handleUnlock(e)}>
         <Field label="Vault Password" htmlFor="mill-unlock-password">
-          <Input
-            id="mill-unlock-password"
-            type="password"
-            autoComplete="current-password"
-            autoFocus={autoFocus}
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            placeholder="Enter password to unlock"
-            disabled={busy}
-            hasError={Boolean(error)}
-          />
+          <div
+            ref={shakeRef}
+            className={shaking ? 'mill-shake' : undefined}
+            onAnimationEnd={() => setShaking(false)}
+          >
+            <Input
+              id="mill-unlock-password"
+              type="password"
+              autoComplete="current-password"
+              autoFocus={autoFocus}
+              value={password}
+              onChange={(e) => {
+                setPassword(e.target.value);
+                if (error) setError(null);
+              }}
+              placeholder="Enter password to unlock"
+              disabled={busy}
+              hasError={Boolean(error)}
+            />
+          </div>
         </Field>
 
         {error ? <ErrorText>{error}</ErrorText> : null}

@@ -1,6 +1,7 @@
 import { MineTabView } from '@mill/mine-ui';
 import {
   Coins,
+  Compass,
   Cpu,
   Eye,
   EyeOff,
@@ -11,15 +12,22 @@ import {
   Sun,
   Wallet,
 } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
-import type { EngineStatusSnapshot, SettingsPatch } from '../engine/protocol';
-import { ConnectionBar } from './components/ConnectionBar';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type {
+  EngineStatusSnapshot,
+  NodeStatusSnapshot,
+  NostrApprovalGrant,
+  SettingsPatch,
+} from '../engine/protocol';
+import type { PendingNostrPromptView } from '../provider/prompt-protocol';
 import { MillLogo } from './components/MillLogo';
 import { MillScene } from './components/MillScene';
+import { NostrApprovalQueue } from './components/NostrApprovalQueue';
 import { ToastProvider, useToast } from './components/Toast';
-import { IconButton, Spinner } from './components/ui';
+import { IconButton, Spinner, StatusDot } from './components/ui';
 import { getMainTabs, type MainTabId } from './navigation';
 import { CoinsTab } from './screens/CoinsTab';
+import { ExplorerTab, getNodeStatusTone } from './screens/ExplorerTab';
 import { NostrTab } from './screens/NostrTab';
 import { OnboardingScreen } from './screens/Onboarding';
 import { SettingsTab } from './screens/SettingsTab';
@@ -27,18 +35,29 @@ import { UnlockScreen } from './screens/Unlock';
 import { WalletTab } from './screens/WalletTab';
 import { walletClient } from './wallet-client';
 
-function renderTabIcon(id: MainTabId) {
+function renderTabIcon(id: MainTabId, node: NodeStatusSnapshot) {
   switch (id) {
     case 'wallet':
-      return <Wallet className="h-3.5 w-3.5" />;
+      return <Wallet className="h-4 w-4" />;
+    case 'explorer': {
+      const tone = getNodeStatusTone(node);
+      return (
+        <span className="relative inline-flex">
+          <Compass className="h-4 w-4" />
+          <span className="pointer-events-none absolute -top-0.5 -right-1 inline-flex">
+            <StatusDot tone={tone} pulse={node.state === 'connecting'} size="sm" />
+          </span>
+        </span>
+      );
+    }
     case 'mine':
-      return __MILL_MINING__ ? <Cpu className="h-3.5 w-3.5" /> : null;
+      return __MILL_MINING__ ? <Cpu className="h-4 w-4" /> : null;
     case 'coins':
-      return <Coins className="h-3.5 w-3.5" />;
+      return <Coins className="h-4 w-4" />;
     case 'nostr':
-      return <Radio className="h-3.5 w-3.5" />;
+      return <Radio className="h-4 w-4" />;
     case 'settings':
-      return <Settings className="h-3.5 w-3.5" />;
+      return <Settings className="h-4 w-4" />;
   }
 }
 
@@ -47,6 +66,9 @@ function MillSidePanelShell() {
   const [status, setStatus] = useState<EngineStatusSnapshot | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<MainTabId>('wallet');
+  const [pendingPrompts, setPendingPrompts] = useState<PendingNostrPromptView[]>([]);
+  const [promptsMinimized, setPromptsMinimized] = useState(false);
+  const seenPromptIdsRef = useRef<Set<string>>(new Set());
 
   const tabs = getMainTabs(__MILL_MINING__);
 
@@ -69,7 +91,19 @@ function MillSidePanelShell() {
         pushToast('Vault auto-locked due to inactivity', 'info');
       }
     });
-    return unsubscribe;
+    const unsubscribePrompts = walletClient.subscribePrompts((nextPrompts) => {
+      const prevSeen = seenPromptIdsRef.current;
+      const hasNewPrompt = nextPrompts.some((p) => !prevSeen.has(p.promptId));
+      seenPromptIdsRef.current = new Set(nextPrompts.map((p) => p.promptId));
+      setPendingPrompts(nextPrompts);
+      if (nextPrompts.length === 0 || hasNewPrompt) {
+        setPromptsMinimized(false);
+      }
+    });
+    return () => {
+      unsubscribe();
+      unsubscribePrompts();
+    };
   }, [refreshStatus, pushToast]);
 
   const theme = status?.metadata.theme ?? 'dark';
@@ -116,6 +150,37 @@ function MillSidePanelShell() {
     }
   }, [pushToast]);
 
+  const handlePromptUnlock = useCallback(async (password: string) => {
+    const remaining = await walletClient.unlockNostrPrompts(password);
+    setPendingPrompts(remaining);
+  }, []);
+
+  const handlePromptSelectIdentity = useCallback(async (promptId: string, pubkey: string) => {
+    const updated = await walletClient.setNostrPromptIdentity(promptId, pubkey);
+    setPendingPrompts(updated);
+  }, []);
+
+  const handlePromptDecide = useCallback(
+    async (promptId: string, decision: 'approve' | 'deny' | 'block', grant?: NostrApprovalGrant) => {
+      const remaining = await walletClient.decideNostrPrompt(promptId, decision, grant);
+      setPendingPrompts(remaining);
+    },
+    [],
+  );
+
+  const handlePromptDecideBulk = useCallback(
+    async (params: {
+      scope: 'all' | 'host';
+      host?: string;
+      decision: 'deny' | 'block';
+      pubkey?: string;
+    }) => {
+      const remaining = await walletClient.decideNostrPromptsBulk(params);
+      setPendingPrompts(remaining);
+    },
+    [],
+  );
+
   if (!status) {
     return (
       <div className="relative flex h-full w-full flex-col items-center justify-center p-6 text-center">
@@ -138,8 +203,35 @@ function MillSidePanelShell() {
   }
 
   return (
-    <div className="relative mx-auto flex h-full min-h-screen w-full max-w-[440px] flex-col">
+    <div className="relative mx-auto flex h-screen w-full max-w-[440px] flex-col overflow-hidden">
       <MillScene enabled={ambientScene} theme={theme} />
+
+      {/* Minimized Pending Nostr Approval Banner */}
+      {pendingPrompts.length > 0 && promptsMinimized && (
+        <button
+          type="button"
+          onClick={() => setPromptsMinimized(false)}
+          className="mill-banner-interactive relative z-30 flex shrink-0 items-center justify-between gap-2 border-b px-3.5 py-2 text-left cursor-pointer"
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            <Radio className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--accent-strong)' }} />
+            <span className="truncate text-xs font-semibold">
+              {pendingPrompts.length === 1
+                ? `Nostr request from ${pendingPrompts[0]!.host}`
+                : `${pendingPrompts.length} Nostr signing requests pending`}
+            </span>
+          </div>
+          <span
+            className="shrink-0 rounded-[var(--radius-chip)] px-2 py-0.5 text-[11px] font-semibold"
+            style={{
+              backgroundColor: 'var(--accent)',
+              color: 'var(--accent-fg)',
+            }}
+          >
+            Review
+          </span>
+        </button>
+      )}
 
       {status.vaultState === 'uninitialized' ? (
         <div className="relative z-10 flex-1 overflow-y-auto">
@@ -155,29 +247,16 @@ function MillSidePanelShell() {
         </div>
       ) : (
         <>
-          {/* Header */}
+          {/* Calm Translucent Header */}
           <header
-            className="relative z-20 flex items-center justify-between gap-2 border-b px-3.5 py-2.5"
-            style={{
-              backgroundColor: 'var(--surface-card)',
-              borderColor: 'var(--border-default)',
-            }}
+            className="mill-chrome relative z-20 flex shrink-0 items-center justify-between gap-2 border-b px-3.5 py-2"
+            style={{ borderColor: 'var(--border-default)' }}
           >
-            <div className="flex items-center gap-2">
-              <MillLogo className="h-6 w-auto" accentStalk />
-              <span
-                className="rounded-md px-1.5 py-0.5 font-mono text-[10px] uppercase"
-                style={{
-                  backgroundColor: 'var(--accent-soft)',
-                  color: 'var(--accent-strong)',
-                }}
-              >
-                ℈ XSL
-              </span>
-            </div>
+            <MillLogo className="h-6 w-auto shrink-0" accentStalk />
 
-            <div className="flex items-center gap-1.5">
+            <div className="flex shrink-0 items-center gap-0.5">
               <IconButton
+                quiet
                 label={
                   status.metadata.hideBalances
                     ? 'Show balances and addresses'
@@ -196,6 +275,7 @@ function MillSidePanelShell() {
               </IconButton>
 
               <IconButton
+                quiet
                 label={theme === 'dark' ? 'Switch to Light Parchment' : 'Switch to Dark Umber'}
                 onClick={() =>
                   void handleUpdateSettings({ theme: theme === 'dark' ? 'light' : 'dark' })
@@ -208,51 +288,25 @@ function MillSidePanelShell() {
                 )}
               </IconButton>
 
-              <IconButton label="Lock vault" onClick={() => void handleLock()}>
+              <IconButton quiet label="Lock vault" onClick={() => void handleLock()}>
                 <Lock className="h-3.5 w-3.5" />
               </IconButton>
             </div>
           </header>
 
-          {/* Flavor-Aware Tab Navigation (4 tabs in store, 5 tabs in full) */}
-          <nav
-            aria-label="Mill sections"
-            className={[
-              'relative z-20 grid gap-1 border-b px-2 py-1.5',
-              __MILL_MINING__ ? 'grid-cols-5' : 'grid-cols-4',
-            ].join(' ')}
-            style={{
-              backgroundColor: 'var(--surface-soft)',
-              borderColor: 'var(--border-default)',
-            }}
-          >
-            {tabs.map(({ id, label }) => {
-              const active = activeTab === id;
-              return (
-                <button
-                  key={id}
-                  type="button"
-                  onClick={() => setActiveTab(id)}
-                  className="flex items-center justify-center gap-1 rounded-lg py-1.5 text-[11px] font-semibold transition-colors cursor-pointer"
-                  style={{
-                    backgroundColor: active ? 'var(--surface-card)' : 'transparent',
-                    color: active ? 'var(--accent-strong)' : 'var(--text-secondary)',
-                    boxShadow: active ? '0 1px 2px rgba(0, 0, 0, 0.12)' : 'none',
-                  }}
-                >
-                  {renderTabIcon(id)}
-                  <span className="truncate">{label}</span>
-                </button>
-              );
-            })}
-          </nav>
-
           {/* Main Tab Content */}
-          <main className="relative z-10 flex-1 overflow-y-auto px-3 py-3">
+          <main className="relative z-10 flex-1 overflow-y-auto px-3.5 py-3.5">
             {activeTab === 'wallet' ? (
               <WalletTab
                 status={status}
                 onToggleUnit={(unit) => void handleUpdateSettings({ unit })}
+                onStatusChange={setStatus}
+                onOpenSettings={() => setActiveTab('settings')}
+                onOpenExplorer={!__MILL_MINING__ ? () => setActiveTab('explorer') : undefined}
+              />
+            ) : !__MILL_MINING__ && activeTab === 'explorer' ? (
+              <ExplorerTab
+                status={status}
                 onStatusChange={setStatus}
                 onOpenSettings={() => setActiveTab('settings')}
               />
@@ -275,17 +329,67 @@ function MillSidePanelShell() {
               />
             )}
           </main>
+
+          {/* Bottom-Docked Tab Bar (5 tabs in both store and full) */}
+          <nav
+            aria-label="Mill sections"
+            className="mill-nav mill-chrome relative z-20 shrink-0 border-t px-2 py-1.5"
+            style={{ borderColor: 'var(--border-default)' }}
+          >
+            <div
+              className={[
+                'relative grid',
+                tabs.length >= 5 ? 'grid-cols-5' : 'grid-cols-4',
+              ].join(' ')}
+            >
+              <span
+                aria-hidden="true"
+                className="mill-nav-indicator pointer-events-none absolute inset-y-0 left-0"
+                style={{
+                  width: `calc(100% / ${tabs.length})`,
+                  transform: `translateX(calc(${Math.max(
+                    0,
+                    tabs.findIndex((t) => t.id === activeTab),
+                  )} * 100%))`,
+                }}
+              />
+              {tabs.map(({ id, label }) => {
+                const active = activeTab === id;
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    aria-current={active ? 'page' : undefined}
+                    data-active={active ? 'true' : undefined}
+                    onClick={() => setActiveTab(id)}
+                    className="mill-tab min-w-0 cursor-pointer select-none"
+                  >
+                    <span className="inline-flex shrink-0">
+                      {renderTabIcon(id, status.node)}
+                    </span>
+                    <span className="truncate">{label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </nav>
         </>
       )}
 
-      {/* Persistent Footer */}
-      <ConnectionBar
-        node={status.node}
-        miner={__MILL_MINING__ ? status.miner : undefined}
-        onOpenSettings={
-          status.vaultState === 'unlocked' ? () => setActiveTab('settings') : undefined
-        }
-      />
+      {/* Full-panel Stacked Nostr Approval Overlay */}
+      {pendingPrompts.length > 0 && !promptsMinimized && (
+        <div className="mill-overlay-enter absolute inset-0 z-40 flex flex-col">
+          <NostrApprovalQueue
+            mode="panel"
+            prompts={pendingPrompts}
+            onUnlock={handlePromptUnlock}
+            onSelectIdentity={handlePromptSelectIdentity}
+            onDecide={handlePromptDecide}
+            onDecideBulk={handlePromptDecideBulk}
+            onMinimize={() => setPromptsMinimized(true)}
+          />
+        </div>
+      )}
     </div>
   );
 }

@@ -58,10 +58,16 @@ describe('Mill compile-time flavor split (store vs full)', () => {
     }
   });
 
-  it('exposes 4 tabs in store flavor (no Mine tab) and 5 tabs in full flavor', () => {
+  it('exposes 5 tabs in store flavor (Explorer in place of Mine) and 5 tabs in full flavor', () => {
     const storeTabs = getMainTabs(false);
-    expect(storeTabs.map((t) => t.id)).toEqual(['wallet', 'coins', 'nostr', 'settings']);
-    expect(storeTabs.map((t) => t.label)).toEqual(['Wallet', 'Coins', 'Nostr', 'Settings']);
+    expect(storeTabs.map((t) => t.id)).toEqual(['wallet', 'explorer', 'coins', 'nostr', 'settings']);
+    expect(storeTabs.map((t) => t.label)).toEqual([
+      'Wallet',
+      'Explorer',
+      'Coins',
+      'Nostr',
+      'Settings',
+    ]);
     expect(storeTabs.some((t) => t.id === 'mine')).toBe(false);
 
     const fullTabs = getMainTabs(true);

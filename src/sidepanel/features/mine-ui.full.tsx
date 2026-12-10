@@ -14,19 +14,19 @@ export function MineTabView({
 }
 
 export function ConnectionBarMinerBadge({ miner }: { miner?: MinerStatusSnapshot }) {
-  if (!miner) return null;
-  const active = miner.state === 'mining';
+  if (!miner || miner.state !== 'mining') return null;
   return (
     <span
-      className="inline-flex items-center gap-1 rounded-full border px-2 py-0.5 font-mono text-[10px]"
+      className="inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 font-mono text-[10px] leading-none"
       style={{
-        backgroundColor: active ? 'var(--accent-soft)' : 'var(--surface-soft)',
-        borderColor: active ? 'var(--accent-border)' : 'var(--border-default)',
-        color: active ? 'var(--telemetry-fg)' : 'var(--text-subtle)',
+        backgroundColor: 'var(--accent-soft)',
+        borderColor: 'var(--accent-border)',
+        color: 'var(--telemetry-fg)',
       }}
+      title={`Mining · ${formatHashrate(miner.hashrateHps)}`}
     >
-      <Cpu className="h-3 w-3" />
-      <span>{active ? formatHashrate(miner.hashrateHps) : 'Idle'}</span>
+      <Cpu className="h-2.5 w-2.5" />
+      <span>{formatHashrate(miner.hashrateHps)}</span>
     </span>
   );
 }

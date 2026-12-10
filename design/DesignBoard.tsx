@@ -1,12 +1,13 @@
-import { Coins, Eye, EyeOff, Lock, Moon, Radio, Settings, Sun, Wallet } from 'lucide-react';
+import { Coins, Compass, Eye, EyeOff, Lock, Moon, Radio, Settings, Sun, Wallet } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
 import type { EngineStatusSnapshot, SettingsPatch, ThemeMode } from '../src/engine/protocol';
-import { ConnectionBar } from '../src/sidepanel/components/ConnectionBar';
+import { StatusDot } from '../src/sidepanel/components/ConnectionBar';
 import { MillLogo } from '../src/sidepanel/components/MillLogo';
 import { ToastProvider } from '../src/sidepanel/components/Toast';
 import { IconButton, ModalPortalContext } from '../src/sidepanel/components/ui';
 import type { MainTabId } from '../src/sidepanel/navigation';
 import { CoinsTab } from '../src/sidepanel/screens/CoinsTab';
+import { ExplorerTab } from '../src/sidepanel/screens/ExplorerTab';
 import { NostrTab } from '../src/sidepanel/screens/NostrTab';
 import { OnboardingScreen } from '../src/sidepanel/screens/Onboarding';
 import { SettingsTab } from '../src/sidepanel/screens/SettingsTab';
@@ -16,6 +17,7 @@ import { WalletTab } from '../src/sidepanel/screens/WalletTab';
 type ScreenKey =
   | 'board'
   | 'wallet'
+  | 'explorer'
   | 'coins'
   | 'nostr-empty'
   | 'nostr-import'
@@ -286,6 +288,7 @@ function SidePanelFrame({
 }) {
   const tabs: Array<{ id: MainTabId; label: string; Icon: typeof Wallet }> = [
     { id: 'wallet', label: 'Wallet', Icon: Wallet },
+    { id: 'explorer', label: 'Explorer', Icon: Compass },
     { id: 'coins', label: 'Coins', Icon: Coins },
     { id: 'nostr', label: 'Nostr', Icon: Radio },
     { id: 'settings', label: 'Settings', Icon: Settings },
@@ -325,26 +328,15 @@ function SidePanelFrame({
           {activeTab ? (
             <>
               <header
-                className="flex items-center justify-between gap-2 border-b px-3.5 py-2.5"
-                style={{
-                  backgroundColor: 'var(--surface-card)',
-                  borderColor: 'var(--border-default)',
-                }}
+                className="mill-chrome relative z-20 flex shrink-0 items-center justify-between gap-2 border-b px-3.5 py-2.5"
+                style={{ borderColor: 'var(--border-default)' }}
               >
-                <div className="flex items-center gap-2">
-                  <MillLogo className="h-6 w-auto" accentStalk />
-                  <span
-                    className="rounded-md px-1.5 py-0.5 font-mono text-[10px] uppercase"
-                    style={{
-                      backgroundColor: 'var(--accent-soft)',
-                      color: 'var(--accent-strong)',
-                    }}
-                  >
-                    ℈ XSL
-                  </span>
+                <div className="flex items-center gap-2 min-w-0">
+                  <MillLogo className="h-6 w-auto shrink-0" accentStalk />
                 </div>
-                <div className="flex items-center gap-1.5">
+                <div className="flex items-center gap-0.5 shrink-0">
                   <IconButton
+                    quiet
                     label={
                       status.metadata.hideBalances
                         ? 'Show balances and addresses'
@@ -359,47 +351,64 @@ function SidePanelFrame({
                       <Eye className="h-3.5 w-3.5" />
                     )}
                   </IconButton>
-                  <IconButton label="Toggle theme">
+                  <IconButton quiet label="Toggle theme">
                     {theme === 'dark' ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
                   </IconButton>
-                  <IconButton label="Lock vault">
+                  <IconButton quiet label="Lock vault">
                     <Lock className="h-3.5 w-3.5" />
                   </IconButton>
                 </div>
               </header>
 
-              <nav
-                className="grid grid-cols-4 gap-1 border-b px-2 py-1.5"
-                style={{
-                  backgroundColor: 'var(--surface-soft)',
-                  borderColor: 'var(--border-default)',
-                }}
-              >
-                {tabs.map(({ id, label, Icon }) => {
-                  const active = id === activeTab;
-                  return (
-                    <div
-                      key={id}
-                      className="flex items-center justify-center gap-1 rounded-lg py-1.5 text-[11px] font-semibold"
-                      style={{
-                        backgroundColor: active ? 'var(--surface-card)' : 'transparent',
-                        color: active ? 'var(--accent-strong)' : 'var(--text-secondary)',
-                      }}
-                    >
-                      <Icon className="h-3.5 w-3.5" />
-                      <span className="truncate">{label}</span>
-                    </div>
-                  );
-                })}
-              </nav>
+              <main className="relative z-10 flex-1 overflow-y-auto px-3.5 py-3.5">{children}</main>
 
-              <main className="flex-1 overflow-y-auto px-3 py-3">{children}</main>
+              <nav
+                aria-label="Mill sections"
+                className="mill-nav mill-chrome relative z-20 shrink-0 border-t px-2 py-1.5"
+                style={{ borderColor: 'var(--border-default)' }}
+              >
+                <div className="relative grid grid-cols-5">
+                  <span
+                    aria-hidden="true"
+                    className="mill-nav-indicator pointer-events-none absolute inset-y-0 left-0"
+                    style={{
+                      width: `calc(100% / ${tabs.length})`,
+                      transform: `translateX(calc(${Math.max(
+                        0,
+                        tabs.findIndex((t) => t.id === activeTab),
+                      )} * 100%))`,
+                    }}
+                  />
+                  {tabs.map(({ id, label, Icon }) => {
+                    const active = id === activeTab;
+                    return (
+                      <div
+                        key={id}
+                        data-active={active ? 'true' : undefined}
+                        className="mill-tab min-w-0 select-none"
+                      >
+                        <span className="inline-flex shrink-0">
+                          {id === 'explorer' ? (
+                            <span className="relative inline-flex">
+                              <Icon className="h-3.5 w-3.5" />
+                              <span className="absolute -right-0.5 -top-0.5 flex">
+                                <StatusDot state={status.node.state} size="xs" />
+                              </span>
+                            </span>
+                          ) : (
+                            <Icon className="h-3.5 w-3.5" />
+                          )}
+                        </span>
+                        <span className="truncate">{label}</span>
+                      </div>
+                    );
+                  })}
+                </div>
+              </nav>
             </>
           ) : (
             <div className="flex-1 overflow-y-auto">{children}</div>
           )}
-
-          <ConnectionBar node={status.node} />
         </ModalPortalContext.Provider>
       </div>
     </section>
@@ -422,6 +431,7 @@ function initialScreenFromUrl(): ScreenKey {
   const valid: ScreenKey[] = [
     'board',
     'wallet',
+    'explorer',
     'coins',
     'nostr-empty',
     'nostr-import',
@@ -518,6 +528,7 @@ export function DesignBoard() {
   const navItems: Array<{ id: ScreenKey; label: string }> = [
     { id: 'board', label: 'All Artboards' },
     { id: 'wallet', label: 'Wallet' },
+    { id: 'explorer', label: 'Explorer' },
     { id: 'coins', label: 'Coins' },
     { id: 'nostr-empty', label: 'Nostr (Empty)' },
     { id: 'nostr-import', label: 'Nostr (Import)' },
@@ -690,6 +701,24 @@ export function DesignBoard() {
               <WalletTab
                 status={walletStatus}
                 onToggleUnit={(unit) => void patchStatus(setWalletStatus, { unit })}
+                onStatusChange={setWalletStatus}
+                onOpenSettings={() => setScreen('settings-explorer')}
+                onOpenExplorer={() => setScreen('explorer')}
+              />
+            </SidePanelFrame>
+          ) : null}
+
+          {show('explorer') ? (
+            <SidePanelFrame
+              title="01b · Explorer (Chain & Lookup)"
+              width={width}
+              activeTab="explorer"
+              status={walletStatus}
+              theme={theme}
+              onTogglePrivacy={() => setHideBalances((v) => !v)}
+            >
+              <ExplorerTab
+                status={walletStatus}
                 onStatusChange={setWalletStatus}
                 onOpenSettings={() => setScreen('settings-explorer')}
               />

@@ -1,6 +1,8 @@
 import {
   Archive,
+  Check,
   CheckCircle2,
+  ChevronRight,
   ExternalLink,
   Eye,
   FileDown,
@@ -9,7 +11,6 @@ import {
   Lock,
   Moon,
   RefreshCw,
-  Server,
   ShieldCheck,
   Sun,
   Trash2,
@@ -28,7 +29,6 @@ import { RecoveryWords } from '../components/RecoveryWords';
 import { useToast } from '../components/Toast';
 import {
   Button,
-  Card,
   CopyButton,
   ErrorText,
   Field,
@@ -176,10 +176,7 @@ export function SettingsTab({
       if (synced.node.state === 'connected') {
         const heightText =
           synced.node.blockHeight !== null ? `#${synced.node.blockHeight.toLocaleString()}` : '';
-        pushToast(
-          `Synced with ${synced.node.label} ${heightText}`.trim(),
-          'success',
-        );
+        pushToast(`Synced with ${synced.node.label} ${heightText}`.trim(), 'success');
       } else {
         pushToast(synced.node.errorMessage ?? 'Unable to reach Scruple node', 'warning');
       }
@@ -360,165 +357,150 @@ export function SettingsTab({
       ? 'cat ~/Library/Application\\ Support/Scruple/.cookie | pbcopy'
       : `cat ~/Library/Application\\ Support/Scruple/${metadata.network}/.cookie | pbcopy`;
 
+  const hasLocalMainnet = metadata.nodeProfiles.some((p) => p.id === 'local-mainnet');
+
   return (
-    <div className="space-y-3">
-      {/* Appearance & Display */}
-      <Card className="space-y-3">
-        <h2
-          className="text-[11px] font-semibold uppercase tracking-wider"
-          style={{ color: 'var(--text-secondary)' }}
-        >
-          Appearance &amp; Units
-        </h2>
+    <div className="space-y-6">
+      {/* Display */}
+      <section className="space-y-2">
+        <h2 className="mill-section-title px-0.5">Display</h2>
 
-        <div className="flex items-center justify-between gap-2">
-          <div>
-            <p className="text-xs font-medium" style={{ color: 'var(--text-strong)' }}>
-              Theme
-            </p>
-            <p className="text-[11px]" style={{ color: 'var(--text-subtle)' }}>
-              Dark Umber default or Light Parchment
-            </p>
-          </div>
-          <div
-            className="inline-flex rounded-lg border p-0.5"
-            style={{
-              backgroundColor: 'var(--surface-soft)',
-              borderColor: 'var(--border-default)',
-            }}
-          >
-            {(
-              [
-                { id: 'dark' as ThemeMode, label: 'Umber', Icon: Moon },
-                { id: 'light' as ThemeMode, label: 'Parchment', Icon: Sun },
-              ] as const
-            ).map(({ id, label, Icon }) => {
-              const active = metadata.theme === id;
-              return (
-                <button
-                  key={id}
-                  type="button"
-                  onClick={() => void onUpdateSettings({ theme: id })}
-                  className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium cursor-pointer transition-colors"
-                  style={{
-                    backgroundColor: active ? 'var(--surface-card)' : 'transparent',
-                    color: active ? 'var(--text-strong)' : 'var(--text-subtle)',
-                  }}
-                >
-                  <Icon className="h-3 w-3" />
-                  <span>{label}</span>
-                </button>
-              );
-            })}
-          </div>
-        </div>
-
-        <div className="flex items-center justify-between gap-2">
-          <div>
-            <p className="text-xs font-medium" style={{ color: 'var(--text-strong)' }}>
-              Display Unit
-            </p>
-            <p className="text-[11px]" style={{ color: 'var(--text-subtle)' }}>
-              1 ℈ = 100,000,000 grains
-            </p>
-          </div>
-          <div
-            className="inline-flex rounded-lg border p-0.5"
-            style={{
-              backgroundColor: 'var(--surface-soft)',
-              borderColor: 'var(--border-default)',
-            }}
-          >
-            {(
-              [
-                { id: 'xsl' as DisplayUnit, label: '℈ XSL' },
-                { id: 'grains' as DisplayUnit, label: 'grains' },
-              ] as const
-            ).map(({ id, label }) => {
-              const active = metadata.unit === id;
-              return (
-                <button
-                  key={id}
-                  type="button"
-                  onClick={() => void onUpdateSettings({ unit: id })}
-                  className="rounded-md px-2.5 py-1 font-mono text-[11px] font-medium cursor-pointer transition-colors"
-                  style={{
-                    backgroundColor: active ? 'var(--surface-card)' : 'transparent',
-                    color: active ? 'var(--text-strong)' : 'var(--text-subtle)',
-                  }}
-                >
-                  {label}
-                </button>
-              );
-            })}
-          </div>
-        </div>
-
-        <div className="flex items-center justify-between gap-2 pt-0.5">
-          <div>
-            <p className="text-xs font-medium" style={{ color: 'var(--text-strong)' }}>
-              Privacy Mask
-            </p>
-            <p className="text-[11px]" style={{ color: 'var(--text-subtle)' }}>
-              Hide balances and receive addresses
-            </p>
-          </div>
-          <Switch
-            checked={metadata.hideBalances}
-            onChange={(checked) => void onUpdateSettings({ hideBalances: checked })}
-            ariaLabel="Toggle balance and address privacy mask"
-          />
-        </div>
-
-        <div className="flex items-center justify-between gap-2 pt-0.5">
-          <div>
-            <p className="text-xs font-medium" style={{ color: 'var(--text-strong)' }}>
-              Ambient Mill Scene
-            </p>
-            <p className="text-[11px]" style={{ color: 'var(--text-subtle)' }}>
-              Subtle chaff particles (honors reduced motion)
-            </p>
-          </div>
-          <Switch
-            checked={metadata.ambientScene}
-            onChange={(checked) => void onUpdateSettings({ ambientScene: checked })}
-            ariaLabel="Toggle ambient mill canvas"
-          />
-        </div>
-      </Card>
-
-      {/* Node & Network */}
-      <Card className="space-y-3">
-        <div className="space-y-1">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-1.5">
-              <Server className="h-3.5 w-3.5" style={{ color: 'var(--text-subtle)' }} />
-              <h2
-                className="text-[11px] font-semibold uppercase tracking-wider"
-                style={{ color: 'var(--text-secondary)' }}
-              >
-                Scruple Node &amp; Network
-              </h2>
+        <div className="mill-list">
+          <div className="py-2.5 px-0.5 flex items-center justify-between gap-3">
+            <div className="min-w-0">
+              <p className="text-xs font-medium" style={{ color: 'var(--text-strong)' }}>
+                Theme
+              </p>
+              <p className="text-[11px]" style={{ color: 'var(--text-subtle)' }}>
+                Dark Umber or Light Parchment
+              </p>
             </div>
-            <a
-              href="https://github.com/scruple-money/scruple"
-              target="_blank"
-              rel="noreferrer"
-              className="inline-flex items-center gap-1 text-[11px] font-medium whitespace-nowrap hover:underline"
-              style={{ color: 'var(--accent-strong)' }}
+            <div
+              className="inline-flex shrink-0 rounded-[var(--radius-control)] border p-0.5"
+              style={{
+                backgroundColor: 'var(--surface-soft)',
+                borderColor: 'var(--border-default)',
+              }}
             >
-              <span>Get node</span>
-              <ExternalLink className="h-2.5 w-2.5 shrink-0" />
-            </a>
+              {(
+                [
+                  { id: 'dark' as ThemeMode, label: 'Umber', Icon: Moon },
+                  { id: 'light' as ThemeMode, label: 'Parchment', Icon: Sun },
+                ] as const
+              ).map(({ id, label, Icon }) => {
+                const active = metadata.theme === id;
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => void onUpdateSettings({ theme: id })}
+                    className="mill-tactile inline-flex items-center gap-1 rounded-[var(--radius-chip)] px-2 py-1 text-[11px] font-medium cursor-pointer transition-colors"
+                    style={{
+                      backgroundColor: active ? 'var(--surface-card)' : 'transparent',
+                      color: active ? 'var(--text-strong)' : 'var(--text-subtle)',
+                    }}
+                  >
+                    <Icon className="h-3 w-3" />
+                    <span>{label}</span>
+                  </button>
+                );
+              })}
+            </div>
           </div>
-          <p className="text-[11px] leading-relaxed text-pretty" style={{ color: 'var(--text-subtle)' }}>
-            Run your own Scruple full node for private queries, sending XSL, and lower shared RPC
-            load.
-          </p>
+
+          <div className="py-2.5 px-0.5 flex items-center justify-between gap-3">
+            <div className="min-w-0">
+              <p className="text-xs font-medium" style={{ color: 'var(--text-strong)' }}>
+                Display unit
+              </p>
+              <p className="text-[11px]" style={{ color: 'var(--text-subtle)' }}>
+                1 ℈ = 100,000,000 grains
+              </p>
+            </div>
+            <div
+              className="inline-flex shrink-0 rounded-[var(--radius-control)] border p-0.5"
+              style={{
+                backgroundColor: 'var(--surface-soft)',
+                borderColor: 'var(--border-default)',
+              }}
+            >
+              {(
+                [
+                  { id: 'xsl' as DisplayUnit, label: '℈ XSL' },
+                  { id: 'grains' as DisplayUnit, label: 'grains' },
+                ] as const
+              ).map(({ id, label }) => {
+                const active = metadata.unit === id;
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => void onUpdateSettings({ unit: id })}
+                    className="mill-tactile rounded-[var(--radius-chip)] px-2.5 py-1 font-mono text-[11px] font-medium cursor-pointer transition-colors"
+                    style={{
+                      backgroundColor: active ? 'var(--surface-card)' : 'transparent',
+                      color: active ? 'var(--text-strong)' : 'var(--text-subtle)',
+                    }}
+                  >
+                    {label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="py-2.5 px-0.5 flex items-center justify-between gap-3">
+            <div className="min-w-0">
+              <p className="text-xs font-medium" style={{ color: 'var(--text-strong)' }}>
+                Privacy mask
+              </p>
+              <p className="text-[11px]" style={{ color: 'var(--text-subtle)' }}>
+                Hide balances and receive addresses
+              </p>
+            </div>
+            <Switch
+              checked={metadata.hideBalances}
+              onChange={(checked) => void onUpdateSettings({ hideBalances: checked })}
+              ariaLabel="Toggle balance and address privacy mask"
+            />
+          </div>
+
+          <div className="py-2.5 px-0.5 flex items-center justify-between gap-3">
+            <div className="min-w-0">
+              <p className="text-xs font-medium" style={{ color: 'var(--text-strong)' }}>
+                Ambient mill scene
+              </p>
+              <p className="text-[11px]" style={{ color: 'var(--text-subtle)' }}>
+                Subtle background particles
+              </p>
+            </div>
+            <Switch
+              checked={metadata.ambientScene}
+              onChange={(checked) => void onUpdateSettings({ ambientScene: checked })}
+              ariaLabel="Toggle ambient mill canvas"
+            />
+          </div>
+        </div>
+      </section>
+
+      {/* Scruple node */}
+      <section className="space-y-3">
+        <div className="flex items-center justify-between gap-2 px-0.5">
+          <h2 className="mill-section-title">Scruple node</h2>
+          <a
+            href="https://github.com/scruple-money/scruple"
+            target="_blank"
+            rel="noreferrer"
+            className="inline-flex items-center gap-1 text-[11px] font-medium whitespace-nowrap hover:underline"
+            style={{ color: 'var(--accent-strong)' }}
+          >
+            <span>Get node</span>
+            <ExternalLink className="h-2.5 w-2.5 shrink-0" />
+          </a>
         </div>
 
         <div
-          className="grid grid-cols-3 gap-1 rounded-xl border p-1"
+          className="grid grid-cols-3 gap-1 rounded-[var(--radius-control)] border p-0.5"
           style={{
             backgroundColor: 'var(--surface-soft)',
             borderColor: 'var(--border-default)',
@@ -531,7 +513,7 @@ export function SettingsTab({
                 key={net}
                 type="button"
                 onClick={() => void onUpdateSettings({ network: net })}
-                className="h-7 rounded-lg font-mono text-[11px] capitalize cursor-pointer transition-colors"
+                className="mill-tactile h-7 rounded-[var(--radius-chip)] font-mono text-[11px] capitalize cursor-pointer transition-colors"
                 style={{
                   backgroundColor: active ? 'var(--surface-card)' : 'transparent',
                   color: active ? 'var(--text-strong)' : 'var(--text-subtle)',
@@ -543,7 +525,8 @@ export function SettingsTab({
           })}
         </div>
 
-        <div className="space-y-1.5">
+        {/* Hairline-divided Node Profiles */}
+        <div className="mill-list">
           {metadata.nodeProfiles.map((profile) => {
             const selected = profile.id === metadata.activeNodeId;
             const isReadOnlyProfile = profile.mode === 'explorer-readonly';
@@ -555,122 +538,84 @@ export function SettingsTab({
                 key={profile.id}
                 type="button"
                 onClick={() => void onUpdateSettings({ activeNodeId: profile.id })}
-                className="w-full rounded-xl border px-3 py-2.5 text-left space-y-1 cursor-pointer transition-colors"
+                className="mill-row-interactive w-full py-2.5 px-1.5 text-left flex items-center justify-between gap-3 cursor-pointer"
                 style={{
-                  backgroundColor: selected ? 'var(--accent-soft)' : 'var(--surface-soft)',
-                  borderColor: selected ? 'var(--accent-border)' : 'var(--border-default)',
+                  backgroundColor: selected ? 'var(--accent-soft)' : 'transparent',
                 }}
               >
-                <div className="flex items-center justify-between gap-2">
-                  <p
-                    className="min-w-0 truncate text-xs font-semibold"
-                    style={{ color: 'var(--text-strong)' }}
-                  >
-                    {displayLabel}
-                  </p>
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    {isReadOnlyProfile ? (
-                      <span
-                        className="rounded-md px-1.5 py-0.5 font-mono text-[9px] font-semibold uppercase leading-none"
-                        style={{
-                          backgroundColor: 'var(--warning-soft)',
-                          color: 'var(--warning-text)',
-                        }}
-                      >
-                        Read-only
-                      </span>
-                    ) : profile.rpcToken ? (
-                      <span
-                        className="rounded-md px-1.5 py-0.5 font-mono text-[9px] font-semibold uppercase leading-none"
-                        style={{
-                          backgroundColor: 'var(--success-soft)',
-                          color: 'var(--success-text)',
-                        }}
-                      >
-                        Auth
-                      </span>
-                    ) : null}
+                <div className="min-w-0 flex-1 space-y-0.5">
+                  <div className="flex items-center gap-1.5 min-w-0">
                     <span
-                      className="rounded-md px-1.5 py-0.5 font-mono text-[9px] font-medium uppercase leading-none"
-                      style={{
-                        backgroundColor: 'var(--surface-card)',
-                        color: 'var(--text-secondary)',
-                      }}
+                      className="truncate text-xs font-semibold"
+                      style={{ color: 'var(--text-strong)' }}
                     >
-                      {profile.network}
+                      {displayLabel}
+                    </span>
+                    <span
+                      className="font-mono text-[10px] shrink-0"
+                      style={{ color: 'var(--text-subtle)' }}
+                    >
+                      · {profile.network}
+                      {isReadOnlyProfile ? (
+                        <span style={{ color: 'var(--warning-text)' }}> · read-only</span>
+                      ) : profile.rpcToken ? (
+                        <span style={{ color: 'var(--success-text)' }}> · auth</span>
+                      ) : null}
                     </span>
                   </div>
+                  <p
+                    className="truncate font-mono text-[10px]"
+                    style={{ color: 'var(--text-subtle)' }}
+                  >
+                    {profile.url}
+                  </p>
                 </div>
-                <p
-                  className="truncate font-mono text-[10px]"
-                  style={{ color: 'var(--text-subtle)' }}
-                >
-                  {profile.url}
-                </p>
+                {selected ? (
+                  <Check
+                    className="h-3.5 w-3.5 shrink-0"
+                    style={{ color: 'var(--accent-strong)' }}
+                  />
+                ) : null}
               </button>
             );
           })}
         </div>
 
-        {/* Active Node Endpoint & RPC Auth Editor */}
-        <div
-          className="space-y-3 rounded-xl border p-3.5"
-          style={{
-            backgroundColor: 'var(--surface-soft)',
-            borderColor: 'var(--border-default)',
-          }}
-        >
+        {/* Active Node Endpoint & Auth (flat, separated by hairline) */}
+        <div className="space-y-3 pt-1">
           {activeProfile.mode === 'explorer-readonly' ? (
             <div
-              className="space-y-2.5 rounded-xl border p-3"
-              style={{
-                backgroundColor: 'var(--warning-soft)',
-                borderColor: 'var(--accent-border)',
-              }}
+              className="mill-notice px-3 py-2.5 space-y-2"
+              style={{ borderLeftColor: 'var(--warning-text)' }}
             >
-              <div className="space-y-1">
-                <div className="flex items-center gap-1.5">
-                  <Eye
-                    className="h-3.5 w-3.5 shrink-0"
-                    style={{ color: 'var(--warning-text)' }}
-                  />
-                  <p className="text-xs font-semibold" style={{ color: 'var(--text-strong)' }}>
-                    Read-only bootstrap
-                  </p>
-                </div>
-                <p
-                  className="text-[11px] leading-relaxed text-pretty"
-                  style={{ color: 'var(--text-secondary)' }}
-                >
-                  Views balances, UTXOs, and history only. Run your own Scruple full node to
-                  broadcast transactions and send XSL.
+              <div className="flex items-start gap-2">
+                <Eye
+                  className="h-3.5 w-3.5 shrink-0 mt-0.5"
+                  style={{ color: 'var(--warning-text)' }}
+                />
+                <p className="text-[11px] leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
+                  Read-only mode shows balances and history, but cannot broadcast transactions.
                 </p>
               </div>
-              <div className="flex flex-col gap-2">
+              <div className="flex items-center gap-2">
                 <a
                   href="https://github.com/scruple-money/scruple"
                   target="_blank"
                   rel="noreferrer"
-                  className="inline-flex h-9 w-full items-center justify-center gap-2 rounded-xl border px-3.5 text-[13px] font-semibold whitespace-nowrap transition-opacity hover:opacity-90"
-                  style={{
-                    backgroundColor: 'var(--accent)',
-                    borderColor: 'var(--accent)',
-                    color: 'var(--accent-fg)',
-                  }}
+                  className="mill-btn-primary inline-flex h-8 flex-1 items-center justify-center gap-1.5 rounded-[var(--radius-control)] border px-2.5 text-xs font-semibold whitespace-nowrap"
                 >
-                  <span>Download Full Node</span>
-                  <ExternalLink className="h-3.5 w-3.5 shrink-0" />
+                  <span>Download node</span>
+                  <ExternalLink className="h-3 w-3 shrink-0" />
                 </a>
-                {metadata.nodeProfiles.some((p) => p.id === 'local-mainnet') ? (
+                {hasLocalMainnet ? (
                   <Button
                     type="button"
                     variant="secondary"
-                    size="md"
-                    fullWidth
+                    size="sm"
+                    className="flex-1"
                     onClick={() => void onUpdateSettings({ activeNodeId: 'local-mainnet' })}
                   >
-                    <Server className="h-3.5 w-3.5 shrink-0" />
-                    <span>Switch to Local Node</span>
+                    <span>Use local node</span>
                   </Button>
                 ) : null}
               </div>
@@ -680,8 +625,8 @@ export function SettingsTab({
           <Field
             label={
               activeProfile.mode === 'explorer-readonly'
-                ? 'Explorer API Base URL'
-                : 'RPC Endpoint URL'
+                ? 'Explorer API base URL'
+                : 'RPC endpoint URL'
             }
             htmlFor="mill-node-url"
           >
@@ -702,7 +647,7 @@ export function SettingsTab({
           {activeProfile.mode !== 'explorer-readonly' ? (
             <>
               <Field
-                label="RPC Cookie / Token"
+                label="RPC cookie / token"
                 htmlFor="mill-node-token"
                 trailing={
                   <button
@@ -716,14 +661,14 @@ export function SettingsTab({
                     <span>Load .cookie</span>
                   </button>
                 }
-                hint="Required by Scruple node RPC (X-Scruple-Cookie). Paste your .cookie hex or static --rpc-token."
+                hint="Paste your node's .cookie hex or --rpc-token."
               >
                 <Input
                   id="mill-node-token"
                   type="password"
                   value={rpcTokenInput}
                   onChange={(e) => setRpcTokenInput(e.target.value)}
-                  placeholder="Paste 64-char .cookie hex or RPC token"
+                  placeholder="64-char .cookie hex or RPC token"
                   className="font-mono text-xs"
                   autoComplete="off"
                   spellCheck={false}
@@ -740,9 +685,9 @@ export function SettingsTab({
               />
 
               <div
-                className="flex items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5"
+                className="flex items-center justify-between gap-2 rounded-[var(--radius-control)] border px-2.5 py-1.5"
                 style={{
-                  backgroundColor: 'var(--surface-card)',
+                  backgroundColor: 'var(--surface-soft)',
                   borderColor: 'var(--border-default)',
                 }}
               >
@@ -757,15 +702,17 @@ export function SettingsTab({
                   value={cookieCopyCmd}
                   label="Copy"
                   compact
-                  onCopied={() => pushToast('Terminal command copied. Run it, then paste above.', 'info')}
+                  onCopied={() =>
+                    pushToast('Terminal command copied. Run it, then paste above.', 'info')
+                  }
                 />
               </div>
             </>
           ) : null}
 
           <div
-            className="flex items-center justify-between gap-2 pt-2 border-t"
-            style={{ borderColor: 'var(--border-default)' }}
+            className="flex items-center justify-between gap-2 pt-2.5 border-t"
+            style={{ borderColor: 'var(--divider)' }}
           >
             {node.state === 'connected' ? (
               <span
@@ -807,27 +754,22 @@ export function SettingsTab({
               className="shrink-0"
               onClick={() => void handleSaveAndSyncNode()}
             >
-              <RefreshCw className="h-3 w-3 shrink-0" />
+              {!syncBusy ? <RefreshCw className="h-3 w-3 shrink-0" /> : null}
               <span>
                 {activeProfile.mode === 'explorer-readonly' ? 'Sync Explorer' : 'Save & Sync'}
               </span>
             </Button>
           </div>
         </div>
-      </Card>
+      </section>
 
-      {/* Vault Security */}
-      <Card className="space-y-3">
-        <h2
-          className="text-[11px] font-semibold uppercase tracking-wider"
-          style={{ color: 'var(--text-secondary)' }}
-        >
-          Vault &amp; Security
-        </h2>
+      {/* Vault & security */}
+      <section className="space-y-3">
+        <h2 className="mill-section-title px-0.5">Vault &amp; security</h2>
 
         <div className="space-y-1.5">
-          <p className="text-xs font-medium" style={{ color: 'var(--text-strong)' }}>
-            Auto-Lock Timer
+          <p className="text-xs font-medium px-0.5" style={{ color: 'var(--text-secondary)' }}>
+            Auto-lock timer
           </p>
           <div className="grid grid-cols-5 gap-1">
             {AUTO_LOCK_OPTIONS.map((opt) => {
@@ -837,7 +779,7 @@ export function SettingsTab({
                   key={opt.minutes}
                   type="button"
                   onClick={() => void onUpdateSettings({ autoLockMinutes: opt.minutes })}
-                  className="h-7 rounded-lg border font-mono text-[10px] cursor-pointer transition-colors"
+                  className="mill-tactile h-7 rounded-[var(--radius-control)] border font-mono text-[10px] cursor-pointer transition-colors"
                   style={{
                     backgroundColor: active ? 'var(--accent-soft)' : 'var(--surface-soft)',
                     borderColor: active ? 'var(--accent-border)' : 'var(--border-default)',
@@ -851,28 +793,52 @@ export function SettingsTab({
           </div>
         </div>
 
-        <div className="flex flex-col gap-2 pt-1">
-          <Button variant="secondary" size="md" fullWidth onClick={() => void handleOpenWords()}>
-            <KeyRound className="h-3.5 w-3.5 shrink-0" />
-            <span>Recovery Words</span>
-          </Button>
-          <Button
-            variant="secondary"
-            size="md"
-            fullWidth
+        {/* Hairline-divided Security & Backup Navigation Rows */}
+        <div className="mill-list">
+          <button
+            type="button"
+            onClick={() => void handleOpenWords()}
+            className="mill-row-interactive w-full py-2.5 px-1 flex items-center justify-between gap-3 text-left cursor-pointer"
+          >
+            <span className="inline-flex items-center gap-2.5 min-w-0">
+              <KeyRound className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--text-subtle)' }} />
+              <span className="min-w-0">
+                <span className="block text-xs font-medium" style={{ color: 'var(--text-strong)' }}>
+                  Recovery phrase
+                </span>
+                <span className="block text-[11px]" style={{ color: 'var(--text-subtle)' }}>
+                  View 24-word Scruple backup
+                </span>
+              </span>
+            </span>
+            <ChevronRight className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--text-subtle)' }} />
+          </button>
+
+          <button
+            type="button"
             onClick={() => {
               setPdfVaultPass('');
               setPdfError(null);
               setPdfModalOpen(true);
             }}
+            className="mill-row-interactive w-full py-2.5 px-1 flex items-center justify-between gap-3 text-left cursor-pointer"
           >
-            <FileDown className="h-3.5 w-3.5 shrink-0" />
-            <span>Scruple PDF</span>
-          </Button>
-          <Button
-            variant="secondary"
-            size="md"
-            fullWidth
+            <span className="inline-flex items-center gap-2.5 min-w-0">
+              <FileDown className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--text-subtle)' }} />
+              <span className="min-w-0">
+                <span className="block text-xs font-medium" style={{ color: 'var(--text-strong)' }}>
+                  Paper backup PDF
+                </span>
+                <span className="block text-[11px]" style={{ color: 'var(--text-subtle)' }}>
+                  Printable vector seed &amp; address QR
+                </span>
+              </span>
+            </span>
+            <ChevronRight className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--text-subtle)' }} />
+          </button>
+
+          <button
+            type="button"
             onClick={() => {
               setArchiveMode('export');
               setArchivePass('');
@@ -880,14 +846,24 @@ export function SettingsTab({
               setArchiveError(null);
               setArchiveModalOpen(true);
             }}
+            className="mill-row-interactive w-full py-2.5 px-1 flex items-center justify-between gap-3 text-left cursor-pointer"
           >
-            <Archive className="h-3.5 w-3.5 shrink-0" />
-            <span>Vault Archive</span>
-          </Button>
-          <Button
-            variant="secondary"
-            size="md"
-            fullWidth
+            <span className="inline-flex items-center gap-2.5 min-w-0">
+              <Archive className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--text-subtle)' }} />
+              <span className="min-w-0">
+                <span className="block text-xs font-medium" style={{ color: 'var(--text-strong)' }}>
+                  Vault archive
+                </span>
+                <span className="block text-[11px]" style={{ color: 'var(--text-subtle)' }}>
+                  Export or restore .mill-vault.json
+                </span>
+              </span>
+            </span>
+            <ChevronRight className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--text-subtle)' }} />
+          </button>
+
+          <button
+            type="button"
             onClick={() => {
               setCurrentPw('');
               setNewPw('');
@@ -895,31 +871,47 @@ export function SettingsTab({
               setPwError(null);
               setPwModalOpen(true);
             }}
+            className="mill-row-interactive w-full py-2.5 px-1 flex items-center justify-between gap-3 text-left cursor-pointer"
           >
-            <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
-            <span>Change Password</span>
-          </Button>
+            <span className="inline-flex items-center gap-2.5 min-w-0">
+              <ShieldCheck
+                className="h-3.5 w-3.5 shrink-0"
+                style={{ color: 'var(--text-subtle)' }}
+              />
+              <span className="min-w-0">
+                <span className="block text-xs font-medium" style={{ color: 'var(--text-strong)' }}>
+                  Change password
+                </span>
+                <span className="block text-[11px]" style={{ color: 'var(--text-subtle)' }}>
+                  Re-wrap vault encryption key
+                </span>
+              </span>
+            </span>
+            <ChevronRight className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--text-subtle)' }} />
+          </button>
         </div>
 
-        <div className="grid grid-cols-2 gap-2">
+        <div className="grid grid-cols-2 gap-2 pt-0.5">
           <Button variant="secondary" size="sm" onClick={() => void onLock()}>
             <Lock className="h-3.5 w-3.5" />
-            <span>Lock Now</span>
+            <span>Lock now</span>
           </Button>
           <Button variant="danger" size="sm" onClick={() => setResetModalOpen(true)}>
             <Trash2 className="h-3.5 w-3.5" />
-            <span>Reset Vault</span>
+            <span>Reset vault</span>
           </Button>
         </div>
 
         <div
-          className="flex items-center justify-between pt-1 font-mono text-[10px]"
+          className="flex items-center justify-between pt-1 px-0.5 font-mono text-[10px]"
           style={{ color: 'var(--text-subtle)' }}
         >
-          <span>Mill v{status.version} ({status.target})</span>
+          <span>
+            Mill v{status.version} ({status.target})
+          </span>
           <span>mill-keystore-v2</span>
         </div>
-      </Card>
+      </section>
 
       <Modal
         open={wordsModalOpen}
@@ -1007,7 +999,7 @@ export function SettingsTab({
                     setArchiveMode(opt.id);
                     setArchiveError(null);
                   }}
-                  className="h-8 rounded-xl border text-xs font-semibold cursor-pointer"
+                  className="mill-tactile h-8 rounded-[var(--radius-control)] border text-xs font-semibold cursor-pointer"
                   style={{
                     backgroundColor: active ? 'var(--accent-soft)' : 'var(--surface-soft)',
                     borderColor: active ? 'var(--accent-border)' : 'var(--border-default)',

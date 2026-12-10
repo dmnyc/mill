@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { MillGrain } from './MillLogo';
 
 const GRAIN_ANGLES = [-32, 24, -12, 42, -26, 18, -40] as const;
@@ -24,8 +24,25 @@ export function HiddenValue({
   label = 'Hidden balance',
   className = '',
 }: HiddenValueProps) {
+  const [prevHidden, setPrevHidden] = useState(hidden);
+  const [hasToggled, setHasToggled] = useState(false);
+
+  if (prevHidden !== hidden) {
+    setPrevHidden(hidden);
+    setHasToggled(true);
+  }
+
+  const morphClass = hasToggled ? 'mill-pop' : '';
+
   if (!hidden) {
-    return <span className={className}>{children}</span>;
+    return (
+      <span
+        key="revealed"
+        className={['inline-flex items-center', morphClass, className].filter(Boolean).join(' ')}
+      >
+        {children}
+      </span>
+    );
   }
 
   const glyphHeight = size === 'lg' ? 'h-3.5' : size === 'sm' ? 'h-2.5' : 'h-3';
@@ -34,7 +51,8 @@ export function HiddenValue({
 
   return (
     <span
-      className={['inline-flex items-center select-none', rowLayout, className]
+      key="masked"
+      className={['inline-flex items-center select-none', rowLayout, morphClass, className]
         .filter(Boolean)
         .join(' ')}
       style={{ color: 'var(--accent)' }}

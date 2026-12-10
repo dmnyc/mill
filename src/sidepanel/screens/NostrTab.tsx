@@ -6,7 +6,6 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
-  Clock,
   Compass,
   Download,
   Edit3,
@@ -48,10 +47,8 @@ import {
 import type {
   EngineResponseMap,
   EngineStatusSnapshot,
-  IdentityPermissionsSnapshot,
   NostrProfileMetadata,
   NostrRelayMap,
-  NostrTrustLevel,
 } from '../../engine/protocol';
 import { openScannerTab, storageSessionGet, storageSessionRemove } from '../../lib/ext';
 import {
@@ -60,6 +57,8 @@ import {
   SUGGESTED_RELAYS,
   type SuggestedRelayInfo,
 } from '../../nostr/relays';
+import { NostrAccessAndHistory } from '../components/NostrAccessAndHistory';
+import { NostrAvatar } from '../components/NostrAvatar';
 import { useToast } from '../components/Toast';
 import {
   Button,
@@ -68,9 +67,11 @@ import {
   ErrorText,
   Field,
   IconButton,
+  InlineCopyText,
   Input,
   Modal,
   Spinner,
+  StatusDot,
   Textarea,
 } from '../components/ui';
 import { walletClient } from '../wallet-client';
@@ -162,13 +163,6 @@ function downloadBase64Pdf(filename: string, base64: string): void {
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
-
-const TRUST_LEVEL_LABELS: Record<NostrTrustLevel, string> = {
-  ask: 'Ask every time',
-  readonly: 'Read-only',
-  trusted: 'Trusted (non-high-risk)',
-  blocked: 'Blocked',
-};
 
 const BLOSSOM_ALLOWED_MIME_TYPES = new Set([
   'image/jpeg',
@@ -294,13 +288,15 @@ async function prepareImageForBlossom(
 }
 
 function IdentityAvatar({
+  pubkey,
   picture,
   label,
   size = 'md',
 }: {
+  pubkey: string;
   picture?: string;
   label: string;
-  size?: 'sm' | 'md' | 'lg';
+  size?: 'xs' | 'sm' | 'md' | 'lg';
 }) {
   const [imgFailed, setImgFailed] = useState(false);
 
@@ -308,36 +304,36 @@ function IdentityAvatar({
     setImgFailed(false);
   }, [picture]);
 
-  const dims =
-    size === 'sm'
-      ? 'h-7 w-7 text-[11px]'
-      : size === 'lg'
-        ? 'h-12 w-12 text-base'
-        : 'h-10 w-10 text-sm';
-
-  const initial = (label.trim().charAt(0) || 'N').toUpperCase();
   const safeSrc = picture && picture.startsWith('https://') && !imgFailed ? picture : null;
+
+  if (!safeSrc) {
+    return <NostrAvatar pubkey={pubkey} size={size} />;
+  }
+
+  const dims =
+    size === 'xs'
+      ? 'h-6 w-6'
+      : size === 'sm'
+        ? 'h-7 w-7'
+        : size === 'lg'
+          ? 'h-11 w-11'
+          : 'h-9 w-9';
 
   return (
     <div
-      className={`relative flex shrink-0 items-center justify-center overflow-hidden rounded-full border font-semibold ${dims}`}
+      className={`relative flex shrink-0 items-center justify-center overflow-hidden rounded-full border ${dims}`}
       style={{
         backgroundColor: 'var(--accent-soft)',
         borderColor: 'var(--accent-border)',
-        color: 'var(--accent-strong)',
       }}
     >
-      {safeSrc ? (
-        <img
-          src={safeSrc}
-          alt={label}
-          className="h-full w-full object-cover"
-          referrerPolicy="no-referrer"
-          onError={() => setImgFailed(true)}
-        />
-      ) : (
-        <span>{initial}</span>
-      )}
+      <img
+        src={safeSrc}
+        alt={label}
+        className="h-full w-full object-cover"
+        referrerPolicy="no-referrer"
+        onError={() => setImgFailed(true)}
+      />
     </div>
   );
 }
@@ -353,8 +349,8 @@ function ProfileBannerImage({ banner, alt }: { banner?: string; alt: string }) {
 
   return (
     <div
-      className="-mx-4 -mt-4 mb-2.5 h-20 overflow-hidden rounded-t-[13px] border-b"
-      style={{ borderColor: 'var(--border-default)', backgroundColor: 'var(--surface-soft)' }}
+      className="-mx-4 -mt-4 mb-2.5 h-20 overflow-hidden rounded-t-[calc(var(--radius-card)-1px)] border-b"
+      style={{ borderColor: 'var(--divider)', backgroundColor: 'var(--surface-soft)' }}
     >
       <img
         src={banner}
@@ -460,125 +456,81 @@ function RelayCurationInfo({ defaultOpen = false }: { defaultOpen?: boolean }) {
   );
 }
 
-function NostrExplainerCard({ defaultOpen }: { defaultOpen: boolean }) {
-  const [open, setOpen] = useState(defaultOpen);
-
-  useEffect(() => {
-    setOpen(defaultOpen);
-  }, [defaultOpen]);
-
+function NostrExplainerContent() {
   return (
-    <Card className="space-y-2.5">
-      <button
-        type="button"
-        onClick={() => setOpen((v) => !v)}
-        aria-expanded={open}
-        className="flex w-full items-center justify-between gap-2 text-left cursor-pointer"
+    <div className="space-y-2.5">
+      <p
+        className="text-xs leading-relaxed text-pretty"
+        style={{ color: 'var(--text-secondary)' }}
       >
-        <div className="flex items-center gap-1.5">
-          <HelpCircle className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--accent-strong)' }} />
-          <h3
-            className="text-[11px] font-semibold uppercase tracking-wider"
-            style={{ color: 'var(--text-secondary)' }}
-          >
-            What is Nostr?
-          </h3>
-        </div>
-        <ChevronDown
-          className={`h-3.5 w-3.5 shrink-0 transition-transform duration-150 ${open ? 'rotate-180' : ''}`}
-          style={{ color: 'var(--text-subtle)' }}
-        />
-      </button>
+        <strong style={{ color: 'var(--text-strong)' }}>Nostr</strong> is an open protocol for
+        censorship-resistant social apps, messaging, and portable identity. Your account is a
+        cryptographic keypair (<code className="font-mono">npub</code> public ID +{' '}
+        <code className="font-mono">nsec</code> private key) that works across any Nostr app, so
+        no company can lock you out.
+      </p>
 
-      {open ? (
-        <div className="space-y-2.5 pt-0.5">
-          <p
-            className="text-[11px] leading-relaxed text-pretty"
-            style={{ color: 'var(--text-secondary)' }}
-          >
-            <strong style={{ color: 'var(--text-strong)' }}>Nostr</strong> is an open protocol for
-            censorship-resistant social apps, messaging, and portable identity. Your account is a
-            cryptographic keypair (<code className="font-mono">npub</code> public ID +{' '}
-            <code className="font-mono">nsec</code> private key) that works across any Nostr app, so
-            no company can lock you out.
-          </p>
-
-          <div
-            className="space-y-2 rounded-xl border p-2.5"
-            style={{
-              backgroundColor: 'var(--surface-soft)',
-              borderColor: 'var(--border-default)',
-            }}
-          >
-            <div className="flex items-start gap-2">
-              <Shield
-                className="mt-0.5 h-3.5 w-3.5 shrink-0"
-                style={{ color: 'var(--accent-strong)' }}
-              />
-              <div className="min-w-0 space-y-0.5">
-                <p className="text-[11px] font-semibold" style={{ color: 'var(--text-strong)' }}>
-                  Why sign through Mill?
-                </p>
-                <p
-                  className="text-[11px] leading-relaxed text-pretty"
-                  style={{ color: 'var(--text-subtle)' }}
-                >
-                  Mill exposes <code className="font-mono">window.nostr</code> (NIP-07 &amp; NIP-44)
-                  with per-site approval rules so web apps can request signatures without ever
-                  seeing your private key.
-                </p>
-              </div>
-            </div>
-
-            <div
-              className="flex items-start gap-2 pt-2 border-t"
-              style={{ borderColor: 'var(--border-default)' }}
+      <div className="mill-list">
+        <div className="flex items-start gap-2.5 py-2.5">
+          <Shield
+            className="mt-0.5 h-3.5 w-3.5 shrink-0"
+            style={{ color: 'var(--accent-strong)' }}
+          />
+          <div className="min-w-0 space-y-0.5">
+            <p className="text-xs font-semibold" style={{ color: 'var(--text-strong)' }}>
+              Why sign through Mill?
+            </p>
+            <p
+              className="text-[11px] leading-relaxed text-pretty"
+              style={{ color: 'var(--text-subtle)' }}
             >
-              <Globe
-                className="mt-0.5 h-3.5 w-3.5 shrink-0"
-                style={{ color: 'var(--accent-strong)' }}
-              />
-              <div className="min-w-0 space-y-0.5">
-                <p className="text-[11px] font-semibold" style={{ color: 'var(--text-strong)' }}>
-                  Curate your own relay set
-                </p>
-                <p
-                  className="text-[11px] leading-relaxed text-pretty"
-                  style={{ color: 'var(--text-subtle)' }}
-                >
-                  Relays store and forward your profile and notes. Curating 3 to 5 reliable relays
-                  of your own keeps your account reachable, avoids mega-hub throttling, and lets you
-                  leave any relay that censors or breaks.
-                </p>
-              </div>
-            </div>
-
-            <div
-              className="flex items-start gap-2 pt-2 border-t"
-              style={{ borderColor: 'var(--border-default)' }}
-            >
-              <Lock
-                className="mt-0.5 h-3.5 w-3.5 shrink-0"
-                style={{ color: 'var(--success-text)' }}
-              />
-              <div className="min-w-0 space-y-0.5">
-                <p className="text-[11px] font-semibold" style={{ color: 'var(--text-strong)' }}>
-                  Isolated from your Scruple wallet
-                </p>
-                <p
-                  className="text-[11px] leading-relaxed text-pretty"
-                  style={{ color: 'var(--text-subtle)' }}
-                >
-                  Nostr <code className="font-mono">secp256k1</code> keys are stored encrypted in
-                  your Mill vault, completely independent of your post-quantum Scruple recovery
-                  phrase.
-                </p>
-              </div>
-            </div>
+              Mill exposes <code className="font-mono">window.nostr</code> (NIP-07 &amp; NIP-44)
+              with per-site approval rules so web apps can request signatures without ever seeing
+              your private key.
+            </p>
           </div>
         </div>
-      ) : null}
-    </Card>
+
+        <div className="flex items-start gap-2.5 py-2.5">
+          <Globe
+            className="mt-0.5 h-3.5 w-3.5 shrink-0"
+            style={{ color: 'var(--accent-strong)' }}
+          />
+          <div className="min-w-0 space-y-0.5">
+            <p className="text-xs font-semibold" style={{ color: 'var(--text-strong)' }}>
+              Curate your own relay set
+            </p>
+            <p
+              className="text-[11px] leading-relaxed text-pretty"
+              style={{ color: 'var(--text-subtle)' }}
+            >
+              Relays store and forward your profile and notes. Curating 3 to 5 reliable relays of
+              your own keeps your account reachable, avoids mega-hub throttling, and lets you leave
+              any relay that censors or breaks.
+            </p>
+          </div>
+        </div>
+
+        <div className="flex items-start gap-2.5 py-2.5">
+          <Lock
+            className="mt-0.5 h-3.5 w-3.5 shrink-0"
+            style={{ color: 'var(--success-text)' }}
+          />
+          <div className="min-w-0 space-y-0.5">
+            <p className="text-xs font-semibold" style={{ color: 'var(--text-strong)' }}>
+              Isolated from your Scruple wallet
+            </p>
+            <p
+              className="text-[11px] leading-relaxed text-pretty"
+              style={{ color: 'var(--text-subtle)' }}
+            >
+              Nostr <code className="font-mono">secp256k1</code> keys are stored encrypted in your
+              Mill vault, completely independent of your post-quantum Scruple recovery phrase.
+            </p>
+          </div>
+        </div>
+      </div>
+    </div>
   );
 }
 
@@ -595,7 +547,9 @@ export function NostrTab({
   const { nostrIdentities, activeNostrIdentity, metadata } = status;
 
   const [subview, setSubview] = useState<NostrTabSubview>(initialSubview);
-  const [perms, setPerms] = useState<IdentityPermissionsSnapshot | null>(null);
+  const [switcherOpen, setSwitcherOpen] = useState(false);
+  const [relaysModalOpen, setRelaysModalOpen] = useState(false);
+  const [explainerModalOpen, setExplainerModalOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [refreshingProfile, setRefreshingProfile] = useState(false);
   const [publishingRelays, setPublishingRelays] = useState(false);
@@ -743,23 +697,6 @@ export function NostrTab({
       openProfileEditor();
     }
   }, [initialEditProfileOpen, activeNostrIdentity, openProfileEditor]);
-
-  const refreshPermissions = useCallback(async () => {
-    if (!activeNostrIdentity?.pubkey) {
-      setPerms(null);
-      return;
-    }
-    try {
-      const next = await walletClient.getNostrPermissions(activeNostrIdentity.pubkey);
-      setPerms(next);
-    } catch {
-      // Ignore transient permission load errors.
-    }
-  }, [activeNostrIdentity?.pubkey]);
-
-  useEffect(() => {
-    void refreshPermissions();
-  }, [refreshPermissions]);
 
   // Auto-hide revealed nsec after 45 seconds for shoulder-surfing safety
   useEffect(() => {
@@ -1392,6 +1329,7 @@ export function NostrTab({
         <Card className="space-y-3">
           <div className="flex items-center gap-2.5">
             <IdentityAvatar
+              pubkey={activeNostrIdentity.pubkey}
               picture={activeProfile?.picture}
               label={activeDisplayTitle}
               size="md"
@@ -2220,69 +2158,41 @@ export function NostrTab({
   }
 
   // =========================================================================
-  // MAIN VIEW: Identities, Kind 0 Profile, Sidecar Relays, Site Permissions
+  // MAIN VIEW: Option 2 Identity Hero, Kind 0 Profile, Relays, Access & History
   // =========================================================================
   return (
-    <div className="space-y-3">
-      {/* Uncramped Header & Identity Switcher */}
-      <Card className="space-y-3">
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-1.5">
-            <Radio className="h-3.5 w-3.5" style={{ color: 'var(--accent-strong)' }} />
-            <h2
-              className="text-[11px] font-semibold uppercase tracking-wider"
-              style={{ color: 'var(--text-secondary)' }}
-            >
-              {nostrIdentities.length > 0 ? 'Nostr Identities' : 'Nostr Identity'}
-            </h2>
-          </div>
-          {nostrIdentities.length > 0 ? (
-            <span
-              className="rounded-md border px-1.5 py-0.5 font-mono text-[10px] leading-none"
-              style={{
-                backgroundColor: 'var(--surface-soft)',
-                borderColor: 'var(--border-default)',
-                color: 'var(--text-subtle)',
-              }}
-            >
-              {nostrIdentities.length} {nostrIdentities.length === 1 ? 'key' : 'keys'}
-            </span>
-          ) : null}
-        </div>
-
-        {nostrIdentities.length === 0 ? (
-          <div
-            className="rounded-xl border p-4 text-center space-y-3.5"
-            style={{
-              backgroundColor: 'var(--surface-soft)',
-              borderColor: 'var(--border-default)',
-            }}
-          >
+    <div className="space-y-5">
+      {nostrIdentities.length === 0 || !activeNostrIdentity ? (
+        <>
+          {/* Empty State Hero */}
+          <section className="mill-hero p-5 text-center space-y-4">
             <div
-              className="mx-auto flex h-10 w-10 items-center justify-center rounded-xl border"
+              className="mx-auto flex h-11 w-11 items-center justify-center rounded-[var(--radius-inset)] border"
               style={{
                 backgroundColor: 'var(--accent-soft)',
                 borderColor: 'var(--accent-border)',
                 color: 'var(--accent-strong)',
               }}
             >
-              <Radio className="h-4 w-4" />
+              <Radio className="h-5 w-5" />
             </div>
             <div className="space-y-1">
-              <p className="text-sm font-semibold" style={{ color: 'var(--text-strong)' }}>
-                Set up a Nostr Identity
-              </p>
+              <h2
+                className="text-base font-semibold tracking-tight"
+                style={{ color: 'var(--text-strong)' }}
+              >
+                Set up a Nostr identity
+              </h2>
               <p
-                className="text-[11px] leading-relaxed text-pretty"
+                className="text-xs leading-relaxed text-pretty"
                 style={{ color: 'var(--text-subtle)' }}
               >
                 Create a fresh keypair or import an existing <code className="font-mono">nsec</code>{' '}
-                / NIP-49 key to automatically sync your <code className="font-mono">kind:0</code>{' '}
-                profile.
+                or NIP-49 key to sync your profile and relays automatically.
               </p>
             </div>
-            <div className="flex flex-col gap-2 pt-1">
-              <Button variant="primary" size="md" fullWidth onClick={() => openAddModal('create')}>
+            <div className="flex flex-col gap-2 pt-0.5">
+              <Button variant="primary" size="lg" fullWidth onClick={() => openAddModal('create')}>
                 <Plus className="h-4 w-4 shrink-0" />
                 <span>Create Identity</span>
               </Button>
@@ -2296,157 +2206,46 @@ export function NostrTab({
                 <span>Import Key</span>
               </Button>
             </div>
-          </div>
-        ) : (
-          <div className="space-y-2.5">
-            <div className="space-y-1.5">
-              {nostrIdentities.map((idItem, index) => {
-                const selected = idItem.id === activeNostrIdentity?.id;
-                const rowLabel =
-                  idItem.profile?.displayName || idItem.profile?.name || idItem.name;
-                return (
-                  <div
-                    key={idItem.id}
-                    className="flex items-center justify-between gap-2.5 rounded-xl border px-3 py-2 transition-colors"
-                    style={{
-                      backgroundColor: selected ? 'var(--accent-soft)' : 'var(--surface-soft)',
-                      borderColor: selected ? 'var(--accent-border)' : 'var(--border-default)',
-                    }}
-                  >
-                    <button
-                      type="button"
-                      onClick={() => void handleSelectIdentity(idItem.id)}
-                      className="flex min-w-0 flex-1 items-center gap-2.5 text-left cursor-pointer"
-                    >
-                      <IdentityAvatar
-                        picture={idItem.profile?.picture}
-                        label={rowLabel}
-                        size="sm"
-                      />
-                      <div className="min-w-0 flex-1 space-y-0.5">
-                        <div className="flex items-center gap-1.5">
-                          <span
-                            className="truncate text-xs font-semibold"
-                            style={{ color: 'var(--text-strong)' }}
-                          >
-                            {rowLabel}
-                          </span>
-                          {selected && (
-                            <span
-                              className="shrink-0 rounded-md border px-1.5 py-0.5 font-mono text-[9px] font-semibold uppercase leading-none"
-                              style={{
-                                backgroundColor: 'var(--surface-card)',
-                                borderColor: 'var(--accent-border)',
-                                color: 'var(--accent-strong)',
-                              }}
-                            >
-                              Active
-                            </span>
-                          )}
-                        </div>
-                        <p
-                          className="truncate font-mono text-[10px]"
-                          style={{ color: 'var(--text-subtle)' }}
-                        >
-                          {idItem.profile?.nip05 || shortenKey(idItem.npub, 12, 8)}
-                        </p>
-                      </div>
-                    </button>
+          </section>
 
-                    {nostrIdentities.length > 1 && (
-                      <div className="flex items-center gap-0.5 shrink-0">
-                        <button
-                          type="button"
-                          disabled={index === 0}
-                          aria-label="Move identity up"
-                          title="Move up"
-                          onClick={() => void handleMoveIdentity(idItem.id, -1)}
-                          className="p-1 rounded hover:opacity-80 disabled:opacity-30 cursor-pointer"
-                          style={{ color: 'var(--text-secondary)' }}
-                        >
-                          <ArrowUp className="h-3 w-3" />
-                        </button>
-                        <button
-                          type="button"
-                          disabled={index === nostrIdentities.length - 1}
-                          aria-label="Move identity down"
-                          title="Move down"
-                          onClick={() => void handleMoveIdentity(idItem.id, 1)}
-                          className="p-1 rounded hover:opacity-80 disabled:opacity-30 cursor-pointer"
-                          style={{ color: 'var(--text-secondary)' }}
-                        >
-                          <ArrowDown className="h-3 w-3" />
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-
-            <Button
-              variant="secondary"
-              size="sm"
-              fullWidth
-              onClick={() => openAddModal('create')}
-            >
-              <Plus className="h-3.5 w-3.5 shrink-0" />
-              <span>Add or Import Identity</span>
-            </Button>
-          </div>
-        )}
-      </Card>
-
-      {/* Active Identity Profile Card */}
-      {activeNostrIdentity && (
+          {/* Inline Explainer ONLY in 0-identity empty state */}
+          <section className="space-y-2">
+            <h3 className="mill-section-title">What is Nostr?</h3>
+            <NostrExplainerContent />
+          </section>
+        </>
+      ) : (
         <>
-          <Card className="space-y-3 overflow-hidden">
+          {/* Single Focal Identity Hero Card */}
+          <section className="mill-hero overflow-hidden p-4 space-y-3.5">
             <ProfileBannerImage
               banner={activeProfile?.banner}
               alt={`${activeDisplayTitle} banner`}
             />
-            <div className="flex items-start justify-between gap-2.5">
-              <div className="flex min-w-0 items-start gap-2.5">
-                <IdentityAvatar
-                  picture={activeProfile?.picture}
-                  label={activeDisplayTitle}
-                  size="md"
-                />
-                <div className="min-w-0 space-y-1">
-                  <p
-                    className="truncate text-sm font-semibold leading-snug"
-                    style={{ color: 'var(--text-strong)' }}
-                  >
-                    {activeDisplayTitle}
-                  </p>
-                  {activeHandle || activeProfile?.nip05 ? (
-                    <p
-                      className="truncate font-mono text-[10px]"
-                      style={{ color: 'var(--text-subtle)' }}
-                    >
-                      {[activeHandle, activeProfile?.nip05].filter(Boolean).join(' \u00b7 ')}
-                    </p>
-                  ) : null}
-                  <span
-                    className="inline-flex items-center rounded-md px-1.5 py-0.5 text-[10px] font-medium leading-none"
-                    style={{
-                      backgroundColor: activeNostrIdentity.backedUpAt
-                        ? 'var(--success-soft)'
-                        : 'var(--warning-soft)',
-                      color: activeNostrIdentity.backedUpAt
-                        ? 'var(--success-text)'
-                        : 'var(--warning-text)',
-                    }}
-                  >
-                    {activeNostrIdentity.backedUpAt
-                      ? `Backed up ${new Date(activeNostrIdentity.backedUpAt).toLocaleDateString()}`
-                      : 'Not backed up yet'}
-                  </span>
-                </div>
-              </div>
 
-              <div className="flex items-center gap-1.5 shrink-0">
+            {/* Top utility bar: quiet identity switcher + compact actions */}
+            <div className="flex items-center justify-between gap-2">
+              {nostrIdentities.length > 1 ? (
+                <button
+                  type="button"
+                  aria-expanded={switcherOpen}
+                  onClick={() => setSwitcherOpen((v) => !v)}
+                  className="mill-status-trigger -ml-1.5 inline-flex h-6 items-center gap-1 px-1.5 text-xs font-medium cursor-pointer"
+                >
+                  <span>{nostrIdentities.length} identities</span>
+                  <ChevronDown
+                    className={`h-3 w-3 transition-transform duration-200 ${switcherOpen ? 'rotate-180' : ''}`}
+                  />
+                </button>
+              ) : (
+                <span className="text-xs font-medium" style={{ color: 'var(--text-subtle)' }}>
+                  Nostr identity
+                </span>
+              )}
+
+              <div className="flex items-center gap-0.5 shrink-0">
                 <IconButton
+                  quiet
                   label="Refresh profile from relays"
                   disabled={refreshingProfile}
                   onClick={() => void handleRefreshProfile()}
@@ -2455,12 +2254,80 @@ export function NostrTab({
                     className={`h-3.5 w-3.5 ${refreshingProfile ? 'animate-spin' : ''}`}
                   />
                 </IconButton>
-                <IconButton label="Show npub QR code" onClick={() => setQrOpen(true)}>
-                  <QrCode className="h-3.5 w-3.5" />
+                <IconButton
+                  quiet
+                  label="Import Nostr key"
+                  onClick={() => openAddModal('import')}
+                >
+                  <Download className="h-3.5 w-3.5" />
+                </IconButton>
+                <IconButton
+                  quiet
+                  label="New Nostr identity"
+                  onClick={() => openAddModal('create')}
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                </IconButton>
+                <IconButton
+                  quiet
+                  label="What is Nostr?"
+                  onClick={() => setExplainerModalOpen(true)}
+                >
+                  <HelpCircle className="h-3.5 w-3.5" />
                 </IconButton>
               </div>
             </div>
 
+            {/* Active Identity Focal Display */}
+            <div className="flex items-center gap-3">
+              <IdentityAvatar
+                pubkey={activeNostrIdentity.pubkey}
+                picture={activeProfile?.picture}
+                label={activeDisplayTitle}
+                size="lg"
+              />
+
+              <div className="min-w-0 flex-1 space-y-0.5">
+                <div className="flex items-center gap-2 min-w-0">
+                  <h2
+                    className="truncate text-base font-semibold leading-snug tracking-tight"
+                    style={{ color: 'var(--text-strong)' }}
+                  >
+                    {activeDisplayTitle}
+                  </h2>
+                  <StatusDot
+                    tone={activeNostrIdentity.backedUpAt ? 'success' : 'warning'}
+                    label={
+                      activeNostrIdentity.backedUpAt
+                        ? `Backed up ${new Date(activeNostrIdentity.backedUpAt).toLocaleDateString()}`
+                        : 'Not backed up yet'
+                    }
+                  />
+                </div>
+                {activeHandle || activeProfile?.nip05 ? (
+                  <p
+                    className="truncate font-mono text-[10px]"
+                    style={{ color: 'var(--text-subtle)' }}
+                  >
+                    {[activeHandle, activeProfile?.nip05].filter(Boolean).join(' · ')}
+                  </p>
+                ) : null}
+                <div className="flex items-center">
+                  <InlineCopyText
+                    value={activeNostrIdentity.npub}
+                    display={shortenKey(activeNostrIdentity.npub, 12, 8)}
+                    label="Copy npub"
+                    onCopied={() => pushToast('npub copied to clipboard', 'success')}
+                  />
+                </div>
+              </div>
+
+              <IconButton quiet label="Show npub QR code" onClick={() => setQrOpen(true)}>
+                <QrCode className="h-4 w-4" />
+              </IconButton>
+            </div>
+
+            {/* Bio + Lightning / Website metadata */}
             {activeProfile?.about ? (
               <p
                 className="text-[11px] leading-relaxed text-pretty"
@@ -2482,7 +2349,7 @@ export function NostrTab({
               <div className="flex flex-wrap items-center gap-1.5">
                 {activeProfile.lud16 && (
                   <span
-                    className="inline-flex items-center gap-1 rounded-md border px-2 py-0.5 font-mono text-[10px]"
+                    className="inline-flex items-center gap-1 rounded-[var(--radius-chip)] border px-2 py-0.5 font-mono text-[10px]"
                     style={{
                       backgroundColor: 'var(--surface-soft)',
                       borderColor: 'var(--border-default)',
@@ -2498,7 +2365,7 @@ export function NostrTab({
                     href={activeProfile.website}
                     target="_blank"
                     rel="noreferrer"
-                    className="inline-flex items-center gap-1 rounded-md border px-2 py-0.5 font-mono text-[10px] hover:underline"
+                    className="inline-flex items-center gap-1 rounded-[var(--radius-chip)] border px-2 py-0.5 font-mono text-[10px] hover:underline"
                     style={{
                       backgroundColor: 'var(--surface-soft)',
                       borderColor: 'var(--border-default)',
@@ -2514,506 +2381,434 @@ export function NostrTab({
               </div>
             )}
 
-            {/* Public Key Row */}
-            <div
-              className="flex items-center justify-between gap-2 rounded-xl border px-3 py-2"
-              style={{
-                backgroundColor: 'var(--surface-soft)',
-                borderColor: 'var(--border-default)',
-              }}
-            >
-              <code
-                className="min-w-0 flex-1 truncate font-mono text-[11px]"
-                style={{ color: 'var(--text-strong)' }}
-                title={activeNostrIdentity.npub}
+            <Button variant="secondary" size="md" fullWidth onClick={openProfileEditor}>
+              <UserPen className="h-3.5 w-3.5 shrink-0" />
+              <span>Edit Profile</span>
+            </Button>
+
+            {/* Collapsible Multi-Identity Switcher & Reorder Drawer */}
+            {nostrIdentities.length > 1 && (
+              <div
+                className="mill-collapse"
+                data-open={switcherOpen ? 'true' : 'false'}
+                aria-hidden={!switcherOpen}
+                inert={!switcherOpen}
               >
-                {activeNostrIdentity.npub}
-              </code>
-              <CopyButton
-                value={activeNostrIdentity.npub}
-                label="Copy npub"
-                compact
-                onCopied={() => pushToast('npub copied to clipboard', 'success')}
-              />
-            </div>
-
-            {/* Clean Stacked Actions: Edit Profile + Manage Key Second View */}
-            <div className="flex flex-col gap-2">
-              <Button variant="secondary" size="md" fullWidth onClick={openProfileEditor}>
-                <UserPen className="h-3.5 w-3.5 shrink-0" />
-                <span>Edit Profile</span>
-              </Button>
-              <button
-                type="button"
-                onClick={() => setSubview('security')}
-                className="flex w-full items-center justify-between gap-2 rounded-xl border px-3 py-2.5 text-left transition-colors cursor-pointer hover:brightness-110"
-                style={{
-                  backgroundColor: 'var(--surface-soft)',
-                  borderColor: 'var(--border-default)',
-                }}
-              >
-                <div className="flex items-center gap-2 min-w-0">
-                  <KeyRound
-                    className="h-3.5 w-3.5 shrink-0"
-                    style={{ color: 'var(--text-secondary)' }}
-                  />
-                  <div className="min-w-0">
-                    <p
-                      className="text-xs font-semibold leading-snug"
-                      style={{ color: 'var(--text-strong)' }}
-                    >
-                      Manage Key
-                    </p>
-                    <p
-                      className="text-[10px] leading-snug"
-                      style={{ color: 'var(--text-subtle)' }}
-                    >
-                      Backups, export, and removal
-                    </p>
-                  </div>
-                </div>
-                <ChevronRight
-                  className="h-4 w-4 shrink-0"
-                  style={{ color: 'var(--text-subtle)' }}
-                />
-              </button>
-            </div>
-          </Card>
-
-          {/* Relay Preferences (Sidecar-aligned + Suggestions + Curation Info) */}
-          <Card className="space-y-3">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5">
-                <Globe className="h-3.5 w-3.5" style={{ color: 'var(--text-subtle)' }} />
-                <h3
-                  className="text-[11px] font-semibold uppercase tracking-wider"
-                  style={{ color: 'var(--text-secondary)' }}
-                >
-                  Relays
-                </h3>
-              </div>
-              <span className="font-mono text-[10px]" style={{ color: 'var(--text-subtle)' }}>
-                {relayEntries.length} configured
-              </span>
-            </div>
-
-            {relayEntries.length === 0 ? (
-              <p className="text-[11px] leading-relaxed" style={{ color: 'var(--text-subtle)' }}>
-                No relays configured yet. Pick from suggested relays below or enter a custom{' '}
-                <code className="font-mono">wss://</code> relay URL.
-              </p>
-            ) : (
-              <div className="space-y-1.5">
-                {relayEntries.map(([url, policy]) => (
-                  <div
-                    key={url}
-                    className="flex items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5"
-                    style={{
-                      backgroundColor: 'var(--surface-soft)',
-                      borderColor: 'var(--border-default)',
-                    }}
-                  >
-                    <span
-                      className="min-w-0 flex-1 truncate font-mono text-[11px]"
-                      style={{ color: 'var(--text-strong)' }}
-                      title={url}
-                    >
-                      {url}
-                    </span>
-                    <div className="flex items-center gap-1 shrink-0">
-                      <button
-                        type="button"
-                        aria-label={`Toggle read for ${url}`}
-                        aria-pressed={policy.read}
-                        title={policy.read ? 'Read enabled' : 'Read disabled'}
-                        onClick={() => handleToggleRelay(url, 'read')}
-                        className="rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold border cursor-pointer"
-                        style={{
-                          backgroundColor: policy.read ? 'var(--accent-soft)' : 'transparent',
-                          borderColor: policy.read
-                            ? 'var(--accent-border)'
-                            : 'var(--border-default)',
-                          color: policy.read ? 'var(--accent-strong)' : 'var(--text-subtle)',
-                        }}
-                      >
-                        R
-                      </button>
-                      <button
-                        type="button"
-                        aria-label={`Toggle write for ${url}`}
-                        aria-pressed={policy.write}
-                        title={policy.write ? 'Write enabled' : 'Write disabled'}
-                        onClick={() => handleToggleRelay(url, 'write')}
-                        className="rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold border cursor-pointer"
-                        style={{
-                          backgroundColor: policy.write ? 'var(--accent-soft)' : 'transparent',
-                          borderColor: policy.write
-                            ? 'var(--accent-border)'
-                            : 'var(--border-default)',
-                          color: policy.write ? 'var(--accent-strong)' : 'var(--text-subtle)',
-                        }}
-                      >
-                        W
-                      </button>
-                      <button
-                        type="button"
-                        aria-label={`Remove ${url}`}
-                        title={`Remove ${url}`}
-                        onClick={() => handleRemoveRelay(url)}
-                        className="p-0.5 cursor-pointer hover:opacity-80"
-                        style={{ color: 'var(--text-subtle)' }}
-                      >
-                        <X className="h-3 w-3" />
-                      </button>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-
-            {/* Add custom relay */}
-            <div className="flex gap-1.5">
-              <Input
-                value={newRelayUrl}
-                onChange={(e) => setNewRelayUrl(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') {
-                    e.preventDefault();
-                    handleAddRelay();
-                  }
-                }}
-                placeholder="wss://relay.example.com"
-                className="h-8 font-mono text-xs"
-              />
-              <Button variant="secondary" size="sm" onClick={handleAddRelay}>
-                Add
-              </Button>
-            </div>
-
-            {/* Save & Publish Relay List actions (stacked cleanly) */}
-            <div className="flex flex-col gap-2">
-              {relaysDirty && (
-                <Button
-                  variant="primary"
-                  size="md"
-                  fullWidth
-                  loading={busy}
-                  onClick={() => void handleSaveRelays()}
-                >
-                  <Check className="h-3.5 w-3.5 shrink-0" />
-                  <span>Save Relays Locally</span>
-                </Button>
-              )}
-              <Button
-                variant="secondary"
-                size="md"
-                fullWidth
-                loading={publishingRelays}
-                disabled={relayEntries.length === 0}
-                onClick={() => void handlePublishRelays()}
-              >
-                <Send className="h-3.5 w-3.5 shrink-0" />
-                <span>Publish Relay List (NIP-65)</span>
-              </Button>
-            </div>
-
-            {/* Suggested Relays (Sidecar Pool) */}
-            <div
-              className="rounded-xl border p-2.5 space-y-2"
-              style={{
-                backgroundColor: 'var(--surface-soft)',
-                borderColor: 'var(--border-default)',
-              }}
-            >
-              <button
-                type="button"
-                onClick={() => setSuggestionsOpen((v) => !v)}
-                aria-expanded={suggestionsOpen}
-                className="flex w-full items-center justify-between gap-2 text-left cursor-pointer"
-              >
-                <div className="flex items-center gap-1.5 min-w-0">
-                  <Compass
-                    className="h-3.5 w-3.5 shrink-0"
-                    style={{ color: 'var(--accent-strong)' }}
-                  />
-                  <span
-                    className="text-[11px] font-semibold"
-                    style={{ color: 'var(--text-strong)' }}
-                  >
-                    Suggested Relays ({availableSuggestions.length} more)
-                  </span>
-                </div>
-                <ChevronDown
-                  className={`h-3.5 w-3.5 shrink-0 transition-transform duration-150 ${suggestionsOpen ? 'rotate-180' : ''}`}
-                  style={{ color: 'var(--text-subtle)' }}
-                />
-              </button>
-
-              {suggestionsOpen ? (
-                <div
-                  className="space-y-2 pt-1.5 border-t"
-                  style={{ borderColor: 'var(--border-default)' }}
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-[10px]" style={{ color: 'var(--text-subtle)' }}>
-                      Curated from Sidecar&apos;s tested open relay pool
-                    </span>
-                    <button
-                      type="button"
-                      onClick={handleResetStarterRelays}
-                      className="inline-flex items-center gap-1 text-[10px] font-semibold cursor-pointer hover:underline shrink-0"
-                      style={{ color: 'var(--accent-strong)' }}
-                    >
-                      <RotateCcw className="h-2.5 w-2.5" />
-                      <span>Starter set</span>
-                    </button>
-                  </div>
-
-                  {availableSuggestions.length === 0 ? (
-                    <p className="text-[11px]" style={{ color: 'var(--text-subtle)' }}>
-                      All suggested relays are already in your list.
-                    </p>
-                  ) : (
-                    <div className="space-y-1.5">
-                      {availableSuggestions.map((item) => (
+                <div className="mill-collapse-inner">
+                  <div className="mill-list pt-1">
+                    {nostrIdentities.map((idItem, index) => {
+                      const selected = idItem.id === activeNostrIdentity.id;
+                      const rowLabel =
+                        idItem.profile?.displayName || idItem.profile?.name || idItem.name;
+                      return (
                         <div
-                          key={item.url}
-                          className="flex items-start justify-between gap-2 rounded-lg border px-2.5 py-2"
-                          style={{
-                            backgroundColor: 'var(--surface-card)',
-                            borderColor: 'var(--border-default)',
-                          }}
+                          key={idItem.id}
+                          className="flex items-center justify-between gap-2 py-2"
                         >
-                          <div className="min-w-0 flex-1 space-y-0.5">
-                            <div className="flex items-center gap-1.5 flex-wrap">
-                              <span
-                                className="truncate font-mono text-[11px] font-semibold"
-                                style={{ color: 'var(--text-strong)' }}
-                              >
-                                {item.url.replace(/^wss:\/\//, '')}
-                              </span>
-                              <span
-                                className="rounded px-1.5 py-0.5 text-[9px] font-semibold uppercase leading-none border"
-                                style={{
-                                  backgroundColor:
-                                    item.tier === 'starter' || item.tier === 'reach'
-                                      ? 'var(--accent-soft)'
-                                      : 'var(--surface-soft)',
-                                  borderColor:
-                                    item.tier === 'starter' || item.tier === 'reach'
-                                      ? 'var(--accent-border)'
-                                      : 'var(--border-default)',
-                                  color:
-                                    item.tier === 'starter' || item.tier === 'reach'
-                                      ? 'var(--accent-strong)'
-                                      : 'var(--text-subtle)',
-                                }}
-                              >
-                                {item.tierLabel}
-                              </span>
-                            </div>
-                            <p
-                              className="text-[10px] leading-snug text-pretty"
-                              style={{ color: 'var(--text-subtle)' }}
-                            >
-                              {item.description}
-                            </p>
-                          </div>
                           <button
                             type="button"
-                            onClick={() => handleAddSuggestedRelay(item)}
-                            className="inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[10px] font-semibold shrink-0 cursor-pointer hover:brightness-110"
-                            style={{
-                              backgroundColor: 'var(--surface-soft)',
-                              borderColor: 'var(--border-default)',
-                              color: 'var(--text-strong)',
-                            }}
+                            onClick={() => void handleSelectIdentity(idItem.id)}
+                            className="flex min-w-0 flex-1 items-center gap-2 text-left cursor-pointer"
                           >
-                            <Plus className="h-3 w-3" />
-                            <span>Add</span>
+                            <IdentityAvatar
+                              pubkey={idItem.pubkey}
+                              picture={idItem.profile?.picture}
+                              label={rowLabel}
+                              size="xs"
+                            />
+                            <div className="min-w-0 flex-1">
+                              <p
+                                className="truncate text-xs font-semibold"
+                                style={{
+                                  color: selected ? 'var(--accent-strong)' : 'var(--text-strong)',
+                                }}
+                              >
+                                {rowLabel}
+                                {selected ? ' · Active' : ''}
+                              </p>
+                              <p
+                                className="truncate font-mono text-[10px]"
+                                style={{ color: 'var(--text-subtle)' }}
+                              >
+                                {idItem.profile?.nip05 || shortenKey(idItem.npub, 10, 6)}
+                              </p>
+                            </div>
                           </button>
+
+                          <div className="flex items-center gap-0.5 shrink-0">
+                            <button
+                              type="button"
+                              disabled={index === 0}
+                              aria-label="Move identity up"
+                              title="Move up"
+                              onClick={() => void handleMoveIdentity(idItem.id, -1)}
+                              className="p-1 rounded hover:opacity-80 disabled:opacity-30 cursor-pointer"
+                              style={{ color: 'var(--text-secondary)' }}
+                            >
+                              <ArrowUp className="h-3 w-3" />
+                            </button>
+                            <button
+                              type="button"
+                              disabled={index === nostrIdentities.length - 1}
+                              aria-label="Move identity down"
+                              title="Move down"
+                              onClick={() => void handleMoveIdentity(idItem.id, 1)}
+                              className="p-1 rounded hover:opacity-80 disabled:opacity-30 cursor-pointer"
+                              style={{ color: 'var(--text-secondary)' }}
+                            >
+                              <ArrowDown className="h-3 w-3" />
+                            </button>
+                          </div>
                         </div>
-                      ))}
-                    </div>
-                  )}
+                      );
+                    })}
+                  </div>
                 </div>
-              ) : null}
-            </div>
-
-            {/* Relay Curation Explainer */}
-            <RelayCurationInfo />
-          </Card>
-
-          {/* Connected Sites & Signing Policy */}
-          <Card className="space-y-2.5">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5">
-                <Shield className="h-3.5 w-3.5" style={{ color: 'var(--text-subtle)' }} />
-                <h3
-                  className="text-[11px] font-semibold uppercase tracking-wider"
-                  style={{ color: 'var(--text-secondary)' }}
-                >
-                  Site Permissions
-                </h3>
               </div>
-              <span className="font-mono text-[10px]" style={{ color: 'var(--text-subtle)' }}>
-                {perms?.hosts.length ?? 0} sites
-              </span>
-            </div>
+            )}
+          </section>
 
-            {!perms || perms.hosts.length === 0 ? (
-              <p
-                className="text-[11px] leading-relaxed text-pretty"
+          {/* Progressive Disclosure Navigation Rows (flat hairline canvas) */}
+          <section className="mill-list">
+            <button
+              type="button"
+              onClick={() => setSubview('security')}
+              className="mill-row-interactive -mx-1.5 flex w-[calc(100%+12px)] items-center justify-between gap-2.5 rounded-[var(--radius-control)] px-1.5 py-2.5 text-left cursor-pointer"
+            >
+              <div className="flex min-w-0 items-center gap-2.5">
+                <KeyRound
+                  className="h-3.5 w-3.5 shrink-0"
+                  style={{ color: 'var(--text-secondary)' }}
+                />
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-xs font-semibold" style={{ color: 'var(--text-strong)' }}>
+                      Manage Key
+                    </span>
+                    {!activeNostrIdentity.backedUpAt && (
+                      <span
+                        className="text-[10px] font-medium"
+                        style={{ color: 'var(--warning-text)' }}
+                      >
+                        · Action needed
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-[11px]" style={{ color: 'var(--text-subtle)' }}>
+                    Backups, export, and removal
+                  </p>
+                </div>
+              </div>
+              <ChevronRight
+                className="h-3.5 w-3.5 shrink-0"
                 style={{ color: 'var(--text-subtle)' }}
-              >
-                No websites have been granted permissions for{' '}
-                <span className="font-semibold" style={{ color: 'var(--text-secondary)' }}>
-                  {activeDisplayTitle}
-                </span>{' '}
-                yet. Visit any Nostr web app and Mill will prompt you before signing.
-              </p>
-            ) : (
-              <div className="space-y-2">
-                {perms.hosts.map((hostEntry) => {
-                  const relaxMinsLeft = hostEntry.relaxExpiresAt
-                    ? Math.max(1, Math.ceil((hostEntry.relaxExpiresAt - Date.now()) / 60_000))
-                    : null;
-                  return (
-                    <div
-                      key={hostEntry.host}
-                      className="rounded-xl border p-2.5 space-y-2"
+              />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setRelaysModalOpen(true)}
+              className="mill-row-interactive -mx-1.5 flex w-[calc(100%+12px)] items-center justify-between gap-2.5 rounded-[var(--radius-control)] px-1.5 py-2.5 text-left cursor-pointer"
+            >
+              <div className="flex min-w-0 items-center gap-2.5">
+                <Globe
+                  className="h-3.5 w-3.5 shrink-0"
+                  style={{ color: 'var(--text-secondary)' }}
+                />
+                <div className="min-w-0">
+                  <p className="text-xs font-semibold" style={{ color: 'var(--text-strong)' }}>
+                    Relays
+                  </p>
+                  <p className="text-[11px]" style={{ color: 'var(--text-subtle)' }}>
+                    {relayEntries.length === 0
+                      ? 'No relays configured'
+                      : `${relayEntries.length} ${relayEntries.length === 1 ? 'relay' : 'relays'} configured`}
+                  </p>
+                </div>
+              </div>
+              <ChevronRight
+                className="h-3.5 w-3.5 shrink-0"
+                style={{ color: 'var(--text-subtle)' }}
+              />
+            </button>
+          </section>
+
+          {/* Authorized Apps & Recent Signing History */}
+          <NostrAccessAndHistory
+            identities={nostrIdentities}
+            activeIdentity={activeNostrIdentity}
+          />
+        </>
+      )}
+
+      {/* What is Nostr? Info Modal */}
+      <Modal
+        open={explainerModalOpen}
+        onClose={() => setExplainerModalOpen(false)}
+        title="What is Nostr?"
+      >
+        <NostrExplainerContent />
+      </Modal>
+
+      {/* Sidecar-Aligned Relays Modal (with Suggestions & Curation Guide) */}
+      <Modal
+        open={relaysModalOpen}
+        onClose={() => setRelaysModalOpen(false)}
+        title="Relays"
+        subtitle={
+          activeNostrIdentity
+            ? `${relayEntries.length} configured for ${activeDisplayTitle}`
+            : undefined
+        }
+      >
+        <div className="space-y-3">
+          {relayEntries.length === 0 ? (
+            <p className="text-[11px] leading-relaxed" style={{ color: 'var(--text-subtle)' }}>
+              No relays configured yet. Pick from suggested relays below or enter a custom{' '}
+              <code className="font-mono">wss://</code> relay URL.
+            </p>
+          ) : (
+            <div className="space-y-1.5">
+              {relayEntries.map(([url, policy]) => (
+                <div
+                  key={url}
+                  className="flex items-center justify-between gap-2 rounded-[var(--radius-control)] border px-2.5 py-1.5"
+                  style={{
+                    backgroundColor: 'var(--surface-soft)',
+                    borderColor: 'var(--border-default)',
+                  }}
+                >
+                  <span
+                    className="min-w-0 flex-1 truncate font-mono text-[11px]"
+                    style={{ color: 'var(--text-strong)' }}
+                    title={url}
+                  >
+                    {url}
+                  </span>
+                  <div className="flex items-center gap-1 shrink-0">
+                    <button
+                      type="button"
+                      aria-label={`Toggle read for ${url}`}
+                      aria-pressed={policy.read}
+                      title={policy.read ? 'Read enabled' : 'Read disabled'}
+                      onClick={() => handleToggleRelay(url, 'read')}
+                      className="rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold border cursor-pointer"
                       style={{
-                        backgroundColor: 'var(--surface-soft)',
-                        borderColor: 'var(--border-default)',
+                        backgroundColor: policy.read ? 'var(--accent-soft)' : 'transparent',
+                        borderColor: policy.read
+                          ? 'var(--accent-border)'
+                          : 'var(--border-default)',
+                        color: policy.read ? 'var(--accent-strong)' : 'var(--text-subtle)',
                       }}
                     >
-                      <div className="flex items-center justify-between gap-2">
-                        <span
-                          className="truncate font-mono text-xs font-semibold"
-                          style={{ color: 'var(--text-strong)' }}
-                        >
-                          {hostEntry.host}
-                        </span>
+                      R
+                    </button>
+                    <button
+                      type="button"
+                      aria-label={`Toggle write for ${url}`}
+                      aria-pressed={policy.write}
+                      title={policy.write ? 'Write enabled' : 'Write disabled'}
+                      onClick={() => handleToggleRelay(url, 'write')}
+                      className="rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold border cursor-pointer"
+                      style={{
+                        backgroundColor: policy.write ? 'var(--accent-soft)' : 'transparent',
+                        borderColor: policy.write
+                          ? 'var(--accent-border)'
+                          : 'var(--border-default)',
+                        color: policy.write ? 'var(--accent-strong)' : 'var(--text-subtle)',
+                      }}
+                    >
+                      W
+                    </button>
+                    <button
+                      type="button"
+                      aria-label={`Remove ${url}`}
+                      title={`Remove ${url}`}
+                      onClick={() => handleRemoveRelay(url)}
+                      className="p-0.5 cursor-pointer hover:opacity-80"
+                      style={{ color: 'var(--text-subtle)' }}
+                    >
+                      <X className="h-3 w-3" />
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {/* Add custom relay */}
+          <div className="flex gap-1.5">
+            <Input
+              value={newRelayUrl}
+              onChange={(e) => setNewRelayUrl(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  handleAddRelay();
+                }
+              }}
+              placeholder="wss://relay.example.com"
+              className="h-8 font-mono text-xs"
+            />
+            <Button variant="secondary" size="sm" onClick={handleAddRelay}>
+              Add
+            </Button>
+          </div>
+
+          {/* Save & Publish Relay List actions */}
+          <div className="flex flex-col gap-2">
+            {relaysDirty && (
+              <Button
+                variant="primary"
+                size="md"
+                fullWidth
+                loading={busy}
+                onClick={() => void handleSaveRelays()}
+              >
+                <Check className="h-3.5 w-3.5 shrink-0" />
+                <span>Save Relays Locally</span>
+              </Button>
+            )}
+            <Button
+              variant="secondary"
+              size="md"
+              fullWidth
+              loading={publishingRelays}
+              disabled={relayEntries.length === 0}
+              onClick={() => void handlePublishRelays()}
+            >
+              <Send className="h-3.5 w-3.5 shrink-0" />
+              <span>Publish Relay List (NIP-65)</span>
+            </Button>
+          </div>
+
+          {/* Suggested Relays (Sidecar Pool) */}
+          <div
+            className="rounded-[var(--radius-inset)] border p-2.5 space-y-2"
+            style={{
+              backgroundColor: 'var(--surface-soft)',
+              borderColor: 'var(--border-default)',
+            }}
+          >
+            <button
+              type="button"
+              onClick={() => setSuggestionsOpen((v) => !v)}
+              aria-expanded={suggestionsOpen}
+              className="flex w-full items-center justify-between gap-2 text-left cursor-pointer"
+            >
+              <div className="flex items-center gap-1.5 min-w-0">
+                <Compass
+                  className="h-3.5 w-3.5 shrink-0"
+                  style={{ color: 'var(--accent-strong)' }}
+                />
+                <span
+                  className="text-[11px] font-semibold"
+                  style={{ color: 'var(--text-strong)' }}
+                >
+                  Suggested Relays ({availableSuggestions.length} more)
+                </span>
+              </div>
+              <ChevronDown
+                className={`h-3.5 w-3.5 shrink-0 transition-transform duration-150 ${suggestionsOpen ? 'rotate-180' : ''}`}
+                style={{ color: 'var(--text-subtle)' }}
+              />
+            </button>
+
+            {suggestionsOpen ? (
+              <div
+                className="space-y-2 pt-1.5 border-t"
+                style={{ borderColor: 'var(--border-default)' }}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[10px]" style={{ color: 'var(--text-subtle)' }}>
+                    Curated from Sidecar&apos;s tested open relay pool
+                  </span>
+                  <button
+                    type="button"
+                    onClick={handleResetStarterRelays}
+                    className="inline-flex items-center gap-1 text-[10px] font-semibold cursor-pointer hover:underline shrink-0"
+                    style={{ color: 'var(--accent-strong)' }}
+                  >
+                    <RotateCcw className="h-2.5 w-2.5" />
+                    <span>Starter set</span>
+                  </button>
+                </div>
+
+                {availableSuggestions.length === 0 ? (
+                  <p className="text-[11px]" style={{ color: 'var(--text-subtle)' }}>
+                    All suggested relays are already in your list.
+                  </p>
+                ) : (
+                  <div className="space-y-1.5">
+                    {availableSuggestions.map((item) => (
+                      <div
+                        key={item.url}
+                        className="flex items-start justify-between gap-2 rounded-[var(--radius-control)] border px-2.5 py-2"
+                        style={{
+                          backgroundColor: 'var(--surface-card)',
+                          borderColor: 'var(--border-default)',
+                        }}
+                      >
+                        <div className="min-w-0 flex-1 space-y-0.5">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span
+                              className="truncate font-mono text-[11px] font-semibold"
+                              style={{ color: 'var(--text-strong)' }}
+                            >
+                              {item.url.replace(/^wss:\/\//, '')}
+                            </span>
+                            <span
+                              className="rounded px-1.5 py-0.5 text-[9px] font-semibold uppercase leading-none border"
+                              style={{
+                                backgroundColor:
+                                  item.tier === 'starter' || item.tier === 'reach'
+                                    ? 'var(--accent-soft)'
+                                    : 'var(--surface-soft)',
+                                borderColor:
+                                  item.tier === 'starter' || item.tier === 'reach'
+                                    ? 'var(--accent-border)'
+                                    : 'var(--border-default)',
+                                color:
+                                  item.tier === 'starter' || item.tier === 'reach'
+                                    ? 'var(--accent-strong)'
+                                    : 'var(--text-subtle)',
+                              }}
+                            >
+                              {item.tierLabel}
+                            </span>
+                          </div>
+                          <p
+                            className="text-[10px] leading-snug text-pretty"
+                            style={{ color: 'var(--text-subtle)' }}
+                          >
+                            {item.description}
+                          </p>
+                        </div>
                         <button
                           type="button"
-                          aria-label={`Remove ${hostEntry.host}`}
-                          onClick={() =>
-                            void walletClient
-                              .removeNostrHostPermission(activeNostrIdentity.pubkey, hostEntry.host)
-                              .then(setPerms)
-                          }
-                          className="text-[11px] cursor-pointer hover:underline"
-                          style={{ color: 'var(--danger-text)' }}
-                        >
-                          Remove
-                        </button>
-                      </div>
-
-                      <div className="flex items-center gap-1.5">
-                        <select
-                          aria-label={`Trust level for ${hostEntry.host}`}
-                          value={hostEntry.level}
-                          onChange={(e) =>
-                            void walletClient
-                              .setNostrHostTrust(
-                                activeNostrIdentity.pubkey,
-                                hostEntry.host,
-                                e.target.value as NostrTrustLevel,
-                              )
-                              .then(setPerms)
-                          }
-                          className="flex-1 h-7 rounded-lg border px-2 text-[11px]"
+                          onClick={() => handleAddSuggestedRelay(item)}
+                          className="inline-flex items-center gap-1 rounded-[var(--radius-control)] border px-2 py-1 text-[10px] font-semibold shrink-0 cursor-pointer hover:brightness-110"
                           style={{
-                            backgroundColor: 'var(--surface-card)',
+                            backgroundColor: 'var(--surface-soft)',
                             borderColor: 'var(--border-default)',
                             color: 'var(--text-strong)',
                           }}
                         >
-                          {(Object.keys(TRUST_LEVEL_LABELS) as NostrTrustLevel[]).map((lvl) => (
-                            <option key={lvl} value={lvl}>
-                              {TRUST_LEVEL_LABELS[lvl]}
-                            </option>
-                          ))}
-                        </select>
-
-                        {relaxMinsLeft !== null ? (
-                          <Button
-                            variant="secondary"
-                            size="sm"
-                            onClick={() =>
-                              void walletClient
-                                .clearNostrRelaxWindow(activeNostrIdentity.pubkey, hostEntry.host)
-                                .then(setPerms)
-                            }
-                          >
-                            <Clock className="h-3 w-3" />
-                            <span>{relaxMinsLeft}m · Stop</span>
-                          </Button>
-                        ) : (
-                          hostEntry.level !== 'blocked' && (
-                            <Button
-                              variant="secondary"
-                              size="sm"
-                              onClick={() =>
-                                void walletClient
-                                  .startNostrRelaxWindow(
-                                    activeNostrIdentity.pubkey,
-                                    hostEntry.host,
-                                    15,
-                                  )
-                                  .then(setPerms)
-                              }
-                            >
-                              <Clock className="h-3 w-3" />
-                              <span>Relax 15m</span>
-                            </Button>
-                          )
-                        )}
+                          <Plus className="h-3 w-3" />
+                          <span>Add</span>
+                        </button>
                       </div>
-
-                      {hostEntry.allowedKinds.length > 0 && (
-                        <div className="flex flex-wrap items-center gap-1">
-                          <span className="text-[10px]" style={{ color: 'var(--text-subtle)' }}>
-                            Standing kinds:
-                          </span>
-                          {hostEntry.allowedKinds.map((kind) => (
-                            <button
-                              key={kind}
-                              type="button"
-                              onClick={() =>
-                                void walletClient
-                                  .revokeNostrStandingKind(
-                                    activeNostrIdentity.pubkey,
-                                    hostEntry.host,
-                                    kind,
-                                  )
-                                  .then(setPerms)
-                              }
-                              className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-mono text-[10px] border cursor-pointer"
-                              style={{
-                                backgroundColor: 'var(--surface-card)',
-                                borderColor: 'var(--border-default)',
-                                color: 'var(--text-secondary)',
-                              }}
-                              title={`Revoke standing grant for kind ${kind}`}
-                            >
-                              <span>kind {kind}</span>
-                              <X className="h-2.5 w-2.5" />
-                            </button>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
+                    ))}
+                  </div>
+                )}
               </div>
-            )}
-          </Card>
-        </>
-      )}
+            ) : null}
+          </div>
 
-      {/* What is Nostr / Why Mill / Relay Curation Explainer */}
-      <NostrExplainerCard defaultOpen={nostrIdentities.length === 0} />
+          {/* Relay Curation Explainer */}
+          <RelayCurationInfo />
+        </div>
+      </Modal>
 
       {/* Unified Add / Import Identity Modal */}
       <Modal
@@ -3268,6 +3063,7 @@ export function NostrTab({
                       <>
                         <div className="flex items-start gap-2.5">
                           <IdentityAvatar
+                            pubkey={importPreview.pubkey}
                             picture={p?.picture}
                             label={p?.displayName || p?.name || importPreview.npub.slice(4, 6)}
                             size="md"
@@ -3551,6 +3347,12 @@ export function NostrTab({
                             className="h-full w-full object-cover"
                             referrerPolicy="no-referrer"
                             onError={() => setEditAvatarFailed(true)}
+                          />
+                        ) : activeNostrIdentity ? (
+                          <NostrAvatar
+                            pubkey={activeNostrIdentity.pubkey}
+                            size="lg"
+                            className="h-full w-full !border-0"
                           />
                         ) : (
                           <span>{initial}</span>

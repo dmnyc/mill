@@ -21,77 +21,56 @@ function getNodeTone(node: NodeStatusSnapshot): StatusTone {
   }
 }
 
-export function ConnectionBar({ node, miner, onOpenSettings }: ConnectionBarProps) {
-  const tone = getNodeTone(node);
-  const statusLabel =
-    node.state === 'connected' && node.blockHeight !== null
-      ? `#${node.blockHeight.toLocaleString()}`
-      : node.state === 'connecting'
-        ? 'Syncing…'
-        : node.errorCode === 'UNAUTHORIZED'
-          ? 'Auth needed'
-          : node.errorCode === 'NETWORK_MISMATCH'
-            ? 'Wrong net'
-            : 'Offline';
+function getConciseStatusLabel(node: NodeStatusSnapshot): string {
+  if (node.state === 'connecting') return 'Syncing';
+  if (node.errorCode === 'UNAUTHORIZED') return 'Auth';
+  if (node.errorCode === 'NETWORK_MISMATCH') return 'Wrong net';
+  if (node.state !== 'connected') return 'Offline';
+  if (node.readOnly) return 'Explorer';
+  if (node.blockHeight !== null) return `#${node.blockHeight.toLocaleString()}`;
+  return 'Online';
+}
 
+/**
+ * Slim clickable node status pill for the translucent app header.
+ * Shows a status dot + concise node state (block height, Explorer, Syncing, Offline)
+ * and opens Settings on click. In full builds, neatly integrates active mining telemetry.
+ */
+export function NodeStatusPill({ node, miner, onOpenSettings }: ConnectionBarProps) {
+  const tone = getNodeTone(node);
+  const label = getConciseStatusLabel(node);
   const displayLabel = node.readOnly
     ? node.label.replace(/\s*\(read-only\)\s*$/i, '')
     : node.label;
+  const heightSuffix =
+    node.state === 'connected' && node.blockHeight !== null
+      ? ` · #${node.blockHeight.toLocaleString()}`
+      : '';
+  const tooltip = node.readOnly
+    ? `${displayLabel}${heightSuffix} (${node.url}): Read-only Explorer bootstrap`
+    : `${displayLabel}${heightSuffix} (${node.url}) · ${node.network}`;
 
   return (
-    <footer
-      className="relative z-20 flex items-center justify-between gap-2 border-t px-3.5 py-2 text-xs"
-      style={{
-        backgroundColor: 'var(--surface-card)',
-        borderColor: 'var(--border-default)',
-      }}
-    >
+    <div className="flex min-w-0 items-center gap-1.5">
       <button
         type="button"
         onClick={onOpenSettings}
-        className="flex min-w-0 items-center gap-2 text-left cursor-pointer hover:opacity-90"
-        title={
-          node.readOnly
-            ? `${displayLabel} (${node.url}): Read-only bootstrap (balances & history only)`
-            : `${displayLabel} (${node.url})`
-        }
+        disabled={!onOpenSettings}
+        title={tooltip}
+        aria-label={`Node status: ${label}. Open node settings`}
+        className="mill-pill-btn inline-flex h-6 min-w-0 max-w-[132px] items-center gap-1.5 rounded-full border px-2 font-mono text-[11px] font-medium leading-none cursor-pointer disabled:cursor-default"
       >
         <StatusDot tone={tone} pulse={node.state === 'connecting'} label={displayLabel} />
-        <span
-          className="truncate font-medium"
-          style={{ color: 'var(--text-secondary)' }}
-        >
-          {displayLabel}
-        </span>
-        {node.readOnly ? (
-          <span
-            className="shrink-0 rounded px-1.5 py-0.5 font-mono text-[9px] uppercase font-semibold"
-            style={{
-              backgroundColor: 'var(--warning-soft)',
-              color: 'var(--warning-text)',
-            }}
-          >
-            Read-Only
-          </span>
-        ) : (
-          <span
-            className="shrink-0 rounded px-1.5 py-0.5 font-mono text-[10px] uppercase"
-            style={{
-              backgroundColor: 'var(--surface-soft)',
-              color: 'var(--text-subtle)',
-            }}
-          >
-            {node.network}
-          </span>
-        )}
+        <span className="truncate">{label}</span>
       </button>
-
-      <div className="flex shrink-0 items-center gap-2">
-        <span className="font-mono text-[11px] whitespace-nowrap" style={{ color: 'var(--text-subtle)' }}>
-          {statusLabel}
-        </span>
-        {__MILL_MINING__ ? <ConnectionBarMinerBadge miner={miner} /> : null}
-      </div>
-    </footer>
+      {__MILL_MINING__ ? <ConnectionBarMinerBadge miner={miner} /> : null}
+    </div>
   );
+}
+
+/**
+ * Compatibility alias retained for DesignBoard or external callers.
+ */
+export function ConnectionBar(props: ConnectionBarProps) {
+  return <NodeStatusPill {...props} />;
 }

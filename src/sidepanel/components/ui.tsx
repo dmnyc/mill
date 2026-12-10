@@ -1,4 +1,4 @@
-import { Check, Copy, X } from 'lucide-react';
+import { Check, ChevronDown, Copy, X } from 'lucide-react';
 import {
   createContext,
   forwardRef,
@@ -7,10 +7,10 @@ import {
   useRef,
   useState,
   type ButtonHTMLAttributes,
-  type CSSProperties,
   type HTMLAttributes,
   type InputHTMLAttributes,
   type ReactNode,
+  type SelectHTMLAttributes,
   type TextareaHTMLAttributes,
 } from 'react';
 import { createPortal } from 'react-dom';
@@ -27,38 +27,26 @@ export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
 }
 
 const BUTTON_SIZES: Record<ButtonSize, string> = {
-  sm: 'h-8 px-3 text-xs rounded-lg gap-1.5',
-  md: 'h-9 px-3.5 text-[13px] rounded-xl gap-2',
-  lg: 'h-11 px-4 text-sm rounded-xl gap-2',
+  sm: 'h-8 px-3 text-xs rounded-[var(--radius-control)] gap-1.5',
+  md: 'h-9 px-3.5 text-[13px] rounded-[var(--radius-control)] gap-2',
+  lg: 'h-10 px-4 text-[13px] rounded-[var(--radius-inset)] gap-2',
 };
 
-function getButtonStyle(variant: ButtonVariant): CSSProperties {
-  switch (variant) {
-    case 'primary':
-      return {
-        backgroundColor: 'var(--accent)',
-        color: 'var(--accent-fg)',
-        borderColor: 'var(--accent)',
-      };
-    case 'secondary':
-      return {
-        backgroundColor: 'var(--surface-soft)',
-        color: 'var(--text-strong)',
-        borderColor: 'var(--border-default)',
-      };
-    case 'ghost':
-      return {
-        backgroundColor: 'transparent',
-        color: 'var(--text-secondary)',
-        borderColor: 'transparent',
-      };
-    case 'danger':
-      return {
-        backgroundColor: 'var(--danger-soft)',
-        color: 'var(--danger-text)',
-        borderColor: 'var(--danger-text)',
-      };
-  }
+const BUTTON_VARIANTS: Record<ButtonVariant, string> = {
+  primary: 'mill-btn-primary',
+  secondary: 'mill-btn-secondary',
+  ghost: 'mill-btn-ghost',
+  danger: 'mill-btn-danger',
+};
+
+const MODAL_CLOSE_MS = 150;
+
+function prefersReducedMotion(): boolean {
+  return (
+    typeof window !== 'undefined' &&
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  );
 }
 
 export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button(
@@ -83,15 +71,16 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
       type={type}
       disabled={isDisabled}
       className={[
-        'inline-flex items-center justify-center font-semibold border transition-all duration-150 select-none whitespace-nowrap',
-        isDisabled ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer hover:brightness-105 active:scale-[0.99]',
+        'inline-flex items-center justify-center font-semibold border select-none whitespace-nowrap',
+        BUTTON_VARIANTS[variant],
+        isDisabled ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer',
         BUTTON_SIZES[size],
         fullWidth ? 'w-full' : '',
         className,
       ]
         .filter(Boolean)
         .join(' ')}
-      style={{ ...getButtonStyle(variant), ...style }}
+      style={style}
       {...rest}
     >
       {loading ? <Spinner size="sm" /> : null}
@@ -111,18 +100,56 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(function Input(
   return (
     <input
       ref={ref}
+      data-error={hasError ? 'true' : undefined}
       className={[
-        'w-full h-10 px-3.5 rounded-xl border text-[13px] transition-colors placeholder:opacity-55',
+        'mill-input w-full h-9 px-3 rounded-[var(--radius-control)] border text-[13px] placeholder:opacity-55',
         className,
-      ].join(' ')}
-      style={{
-        backgroundColor: 'var(--surface-input)',
-        color: 'var(--text-strong)',
-        borderColor: hasError ? 'var(--danger-text)' : 'var(--border-default)',
-        ...style,
-      }}
+      ]
+        .filter(Boolean)
+        .join(' ')}
+      style={style}
       {...rest}
     />
+  );
+});
+
+export interface SelectProps extends Omit<SelectHTMLAttributes<HTMLSelectElement>, 'size'> {
+  size?: 'sm' | 'md';
+  hasError?: boolean;
+  wrapperClassName?: string;
+}
+
+export const Select = forwardRef<HTMLSelectElement, SelectProps>(function Select(
+  { size = 'md', hasError = false, className = '', wrapperClassName = '', style, children, ...rest },
+  ref,
+) {
+  const sizeClass =
+    size === 'sm'
+      ? 'h-8 pl-2.5 pr-7 text-[11px] font-medium'
+      : 'h-9 pl-3 pr-8 text-xs font-medium';
+  return (
+    <div className={['relative w-full', wrapperClassName].filter(Boolean).join(' ')}>
+      <select
+        ref={ref}
+        data-error={hasError ? 'true' : undefined}
+        className={[
+          'mill-select w-full rounded-[var(--radius-control)] border cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed',
+          sizeClass,
+          className,
+        ]
+          .filter(Boolean)
+          .join(' ')}
+        style={style}
+        {...rest}
+      >
+        {children}
+      </select>
+      <ChevronDown
+        aria-hidden="true"
+        className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5"
+        style={{ color: 'var(--text-subtle)' }}
+      />
+    </div>
   );
 });
 
@@ -137,16 +164,14 @@ export const Textarea = forwardRef<HTMLTextAreaElement, TextareaProps>(function 
   return (
     <textarea
       ref={ref}
+      data-error={hasError ? 'true' : undefined}
       className={[
-        'w-full px-3.5 py-2.5 rounded-xl border text-[13px] leading-relaxed transition-colors resize-none placeholder:opacity-55',
+        'mill-input w-full px-3 py-2.5 rounded-[var(--radius-control)] border text-[13px] leading-relaxed resize-none placeholder:opacity-55',
         className,
-      ].join(' ')}
-      style={{
-        backgroundColor: 'var(--surface-input)',
-        color: 'var(--text-strong)',
-        borderColor: hasError ? 'var(--danger-text)' : 'var(--border-default)',
-        ...style,
-      }}
+      ]
+        .filter(Boolean)
+        .join(' ')}
+      style={style}
       {...rest}
     />
   );
@@ -255,10 +280,12 @@ export type StatusTone = 'success' | 'warning' | 'danger' | 'accent' | 'neutral'
 export function StatusDot({
   tone = 'neutral',
   pulse = false,
+  size = 'md',
   label,
 }: {
   tone?: StatusTone;
   pulse?: boolean;
+  size?: 'sm' | 'md';
   label?: string;
 }) {
   const colorVar =
@@ -272,16 +299,18 @@ export function StatusDot({
             ? 'var(--accent)'
             : 'var(--text-subtle)';
 
+  const dims = size === 'sm' ? 'h-1.5 w-1.5' : 'h-2 w-2';
+
   return (
     <span className="relative inline-flex items-center" title={label}>
       {pulse ? (
         <span
-          className="absolute inline-flex h-2 w-2 rounded-full opacity-60 animate-ping"
+          className={`absolute inline-flex ${dims} rounded-full opacity-60 animate-ping`}
           style={{ backgroundColor: colorVar }}
         />
       ) : null}
       <span
-        className="relative inline-flex h-2 w-2 rounded-full"
+        className={`relative inline-flex ${dims} rounded-full`}
         style={{ backgroundColor: colorVar }}
       />
     </span>
@@ -314,7 +343,7 @@ export function Switch({ checked, onChange, disabled = false, ariaLabel }: Switc
       }}
     >
       <span
-        className="inline-block h-3.5 w-3.5 rounded-full transition-transform duration-150"
+        className="mill-switch-thumb inline-block h-3.5 w-3.5 rounded-full"
         style={{
           backgroundColor: checked ? 'var(--accent-fg)' : 'var(--text-secondary)',
           transform: checked ? 'translateX(17px)' : 'translateX(2px)',
@@ -449,28 +478,40 @@ export function WelcomeShell({
 export interface IconButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   label: string;
   active?: boolean;
+  quiet?: boolean;
 }
 
 export const IconButton = forwardRef<HTMLButtonElement, IconButtonProps>(function IconButton(
-  { label, active = false, className = '', style, children, type = 'button', ...rest },
+  {
+    label,
+    active = false,
+    quiet = false,
+    disabled,
+    className = '',
+    style,
+    children,
+    type = 'button',
+    ...rest
+  },
   ref,
 ) {
   return (
     <button
       ref={ref}
       type={type}
+      disabled={disabled}
       aria-label={label}
       title={label}
+      data-active={active ? 'true' : undefined}
       className={[
-        'inline-flex h-8 w-8 items-center justify-center rounded-lg border transition-colors duration-150 cursor-pointer',
+        'mill-icon-btn inline-flex h-7 w-7 items-center justify-center rounded-[var(--radius-control)] border',
+        quiet ? 'mill-icon-btn-quiet' : '',
+        disabled ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer',
         className,
-      ].join(' ')}
-      style={{
-        backgroundColor: active ? 'var(--accent-soft)' : 'var(--surface-soft)',
-        borderColor: active ? 'var(--accent-border)' : 'var(--border-default)',
-        color: active ? 'var(--accent-strong)' : 'var(--text-secondary)',
-        ...style,
-      }}
+      ]
+        .filter(Boolean)
+        .join(' ')}
+      style={style}
       {...rest}
     >
       {children}
@@ -494,29 +535,55 @@ export function CopyButton({
   fullWidth?: boolean;
 }) {
   const [copied, setCopied] = useState(false);
+  const [hasInteracted, setHasInteracted] = useState(false);
+  const timerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (timerRef.current !== null) {
+        window.clearTimeout(timerRef.current);
+      }
+    };
+  }, []);
 
   async function handleCopy() {
     try {
       await navigator.clipboard.writeText(value);
+      setHasInteracted(true);
       setCopied(true);
       onCopied?.();
-      window.setTimeout(() => setCopied(false), 1600);
+      if (timerRef.current !== null) {
+        window.clearTimeout(timerRef.current);
+      }
+      timerRef.current = window.setTimeout(() => {
+        setCopied(false);
+        timerRef.current = null;
+      }, 1600);
     } catch {
       // Clipboard API may be blocked in insecure contexts.
     }
   }
 
+  const icon = (
+    <span
+      key={copied ? 'check' : 'copy'}
+      className={hasInteracted ? 'inline-flex shrink-0 mill-pop' : 'inline-flex shrink-0'}
+    >
+      {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+    </span>
+  );
+
   if (compact) {
     return (
       <IconButton label={copied ? 'Copied' : label} onClick={() => void handleCopy()} active={copied}>
-        {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+        {icon}
       </IconButton>
     );
   }
 
   return (
     <Button variant="secondary" size={size} fullWidth={fullWidth} onClick={() => void handleCopy()}>
-      {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+      {icon}
       <span>{copied ? 'Copied' : label}</span>
     </Button>
   );
@@ -534,13 +601,30 @@ export function InlineCopyText({
   onCopied?: () => void;
 }) {
   const [copied, setCopied] = useState(false);
+  const [hasInteracted, setHasInteracted] = useState(false);
+  const timerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (timerRef.current !== null) {
+        window.clearTimeout(timerRef.current);
+      }
+    };
+  }, []);
 
   async function handleCopy() {
     try {
       await navigator.clipboard.writeText(value);
+      setHasInteracted(true);
       setCopied(true);
       onCopied?.();
-      window.setTimeout(() => setCopied(false), 1600);
+      if (timerRef.current !== null) {
+        window.clearTimeout(timerRef.current);
+      }
+      timerRef.current = window.setTimeout(() => {
+        setCopied(false);
+        timerRef.current = null;
+      }, 1600);
     } catch {
       // Clipboard API may be blocked in insecure contexts.
     }
@@ -556,11 +640,16 @@ export function InlineCopyText({
       style={{ color: copied ? 'var(--accent-strong)' : 'var(--text-subtle)' }}
     >
       <span className="truncate">{display}</span>
-      {copied ? (
-        <Check className="h-2.5 w-2.5 shrink-0" />
-      ) : (
-        <Copy className="h-2.5 w-2.5 shrink-0 opacity-70" />
-      )}
+      <span
+        key={copied ? 'check' : 'copy'}
+        className={hasInteracted ? 'inline-flex shrink-0 mill-pop' : 'inline-flex shrink-0'}
+      >
+        {copied ? (
+          <Check className="h-2.5 w-2.5 shrink-0" />
+        ) : (
+          <Copy className="h-2.5 w-2.5 shrink-0 opacity-70" />
+        )}
+      </span>
     </button>
   );
 }
@@ -582,6 +671,28 @@ export function Modal({
 }) {
   const portalHost = useContext(ModalPortalContext);
   const bodyRef = useRef<HTMLDivElement | null>(null);
+  const [rendered, setRendered] = useState(open);
+  const [closing, setClosing] = useState(false);
+
+  useEffect(() => {
+    if (open) {
+      setRendered(true);
+      setClosing(false);
+      return;
+    }
+    if (!rendered) return;
+    if (prefersReducedMotion()) {
+      setRendered(false);
+      setClosing(false);
+      return;
+    }
+    setClosing(true);
+    const timer = window.setTimeout(() => {
+      setRendered(false);
+      setClosing(false);
+    }, MODAL_CLOSE_MS);
+    return () => window.clearTimeout(timer);
+  }, [open, rendered]);
 
   useEffect(() => {
     if (!open) return;
@@ -595,13 +706,22 @@ export function Modal({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [open, onClose]);
 
-  if (!open) return null;
+  if (!rendered) return null;
 
+  const state = closing ? 'closing' : 'open';
   const isScoped = Boolean(portalHost);
 
   const dialog = (
     <div
-      className={`${isScoped ? 'absolute' : 'fixed'} inset-0 z-50 flex items-center justify-center p-3 backdrop-blur-[2px]`}
+      data-state={state}
+      className={[
+        'mill-modal-backdrop',
+        isScoped ? 'absolute' : 'fixed',
+        'inset-0 z-50 flex items-center justify-center p-3 backdrop-blur-[2px]',
+        closing ? 'pointer-events-none' : '',
+      ]
+        .filter(Boolean)
+        .join(' ')}
       style={{ backgroundColor: 'var(--surface-overlay)' }}
       role="dialog"
       aria-modal="true"
@@ -609,7 +729,8 @@ export function Modal({
       onClick={onClose}
     >
       <div
-        className={`mill-panel flex w-full max-w-[360px] ${
+        data-state={state}
+        className={`mill-modal-dialog mill-panel flex w-full max-w-[360px] ${
           isScoped ? 'max-h-[calc(100%-1.5rem)]' : 'max-h-[calc(100dvh-1.5rem)]'
         } flex-col overflow-hidden`}
         onClick={(e) => e.stopPropagation()}

@@ -1,10 +1,12 @@
 import {
   ArrowDownLeft,
   ArrowLeft,
+  ArrowLeftRight,
   ArrowRight,
   ArrowUpRight,
   CheckCircle2,
   ChevronDown,
+  ChevronRight,
   ExternalLink,
   Eye,
   EyeOff,
@@ -13,10 +15,10 @@ import {
   RefreshCw,
   ScanLine,
   Send,
+  Server,
   Settings,
   ShieldAlert,
   ShieldCheck,
-  Sparkles,
   WifiOff,
 } from 'lucide-react';
 import { QRCodeSVG } from 'qrcode.react';
@@ -40,19 +42,19 @@ import {
   storageSessionRemove,
 } from '../../lib/ext';
 import { HiddenValue } from '../components/HiddenValue';
+import { MillGrain } from '../components/MillLogo';
 import { RecoveryWords } from '../components/RecoveryWords';
 import { useToast } from '../components/Toast';
 import {
   Button,
-  Card,
   CopyButton,
   ErrorText,
   Field,
+  IconButton,
   InlineCopyText,
   Input,
   LoadingPill,
   Modal,
-  TelemetryNumber,
   Textarea,
 } from '../components/ui';
 import { walletClient } from '../wallet-client';
@@ -70,6 +72,7 @@ export interface WalletTabProps {
   onToggleUnit: (unit: DisplayUnit) => void;
   onStatusChange: (next: EngineStatusSnapshot) => void;
   onOpenSettings?: () => void;
+  onOpenExplorer?: () => void;
 }
 
 function readComputedToken(token: string, fallback: string): string {
@@ -107,6 +110,15 @@ function pickVerificationIndices(wordCount: number): number[] {
 function shortHash(hex: string, lead = 8, tail = 6): string {
   if (hex.length <= lead + tail + 3) return hex;
   return `${hex.slice(0, lead)}…${hex.slice(-tail)}`;
+}
+
+function splitDecimal(formatted: string): { whole: string; frac: string | null } {
+  const dotIdx = formatted.indexOf('.');
+  if (dotIdx === -1) return { whole: formatted, frac: null };
+  return {
+    whole: formatted.slice(0, dotIdx),
+    frac: formatted.slice(dotIdx),
+  };
 }
 
 function historyDirectionMeta(direction: WalletHistoryRecord['direction']) {
@@ -147,6 +159,7 @@ export function WalletTab({
   onToggleUnit,
   onStatusChange,
   onOpenSettings,
+  onOpenExplorer,
 }: WalletTabProps) {
   const { pushToast } = useToast();
   const [addressesOpen, setAddressesOpen] = useState(false);
@@ -155,6 +168,7 @@ export function WalletTab({
   const [selectedReceiveIdx, setSelectedReceiveIdx] = useState<number>(0);
   const [derivingAddress, setDerivingAddress] = useState(false);
   const [manualSyncing, setManualSyncing] = useState(false);
+  const [explorerModalOpen, setExplorerModalOpen] = useState(false);
 
   const [sendOpen, setSendOpen] = useState(false);
   const [sendRecipient, setSendRecipient] = useState('');
@@ -299,6 +313,8 @@ export function WalletTab({
     minDecimals: unit === 'xsl' ? 2 : 0,
   });
 
+  const primaryParts = useMemo(() => splitDecimal(formattedPrimary), [formattedPrimary]);
+
   const formattedSecondary = formatScruple(balanceGrains, {
     unit: unit === 'xsl' ? 'grains' : 'xsl',
     showSymbol: true,
@@ -416,7 +432,7 @@ export function WalletTab({
     }
     if (node.readOnly) {
       setSendError(
-        'Scruple Explorer bootstrap is read-only (balances & history only). Download and run your own Scruple full node and connect it in Settings to send XSL.',
+        'Scruple Explorer bootstrap is read-only (balances & history only). Connect your own Scruple full node in Settings to send XSL.',
       );
       return;
     }
@@ -563,330 +579,128 @@ export function WalletTab({
     !node.readOnly &&
     !sendingTx;
 
+  const activeAddressValue = activeReceiveRecord?.address || primaryAddress;
+
   return (
-    <div className="space-y-3">
-      {/* Multi-Wallet Selector Strip */}
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto">
-          {wallets.map((w) => {
-            const active = w.id === activeWallet?.id;
-            return (
-              <button
-                key={w.id}
-                type="button"
-                onClick={() => void handleSelectWallet(w.id)}
-                className="shrink-0 rounded-lg border px-2.5 py-1 text-[11px] font-medium transition-colors cursor-pointer"
-                style={{
-                  backgroundColor: active ? 'var(--accent-soft)' : 'var(--surface-card)',
-                  borderColor: active ? 'var(--accent-border)' : 'var(--border-default)',
-                  color: active ? 'var(--accent-strong)' : 'var(--text-secondary)',
-                }}
-              >
-                {w.name}
-              </button>
-            );
-          })}
-        </div>
-
-        <Button
-          variant="ghost"
-          size="sm"
-          onClick={() => {
-            setAddName(`Wallet ${wallets.length + 1}`);
-            setAddWalletOpen(true);
-          }}
-        >
-          <Plus className="h-3.5 w-3.5" />
-          <span>Wallet</span>
-        </Button>
-      </div>
-
-      {/* Prominent Seed Backup Card (shown whenever active wallet has never been backed up) */}
-      {needsSeedBackup && activeWallet ? (
-        <Card
-          className="space-y-3"
-          style={{
-            backgroundColor: 'var(--warning-soft)',
-            borderColor: 'var(--warning-text)',
-          }}
-        >
-          <div className="flex items-start gap-2.5">
-            <div
-              className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border"
-              style={{
-                backgroundColor: 'var(--surface-card)',
-                borderColor: 'var(--accent-border)',
-                color: 'var(--warning-text)',
-              }}
-            >
-              <ShieldAlert className="h-4 w-4" />
-            </div>
-            <div className="min-w-0 space-y-1">
-              <h2
-                className="text-[13px] font-semibold leading-snug"
-                style={{ color: 'var(--text-strong)' }}
-              >
-                Back up your recovery phrase
-              </h2>
-              <p
-                className="text-xs leading-relaxed text-pretty"
+    <div className="space-y-5">
+      {/* Elevated Wallet Balance Hero — anchored at top of viewport */}
+      <section className="mill-hero p-4 space-y-4">
+        {/* Top Row: Wallet selector + quiet sync */}
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto">
+            {wallets.length > 1 ? (
+              wallets.map((w) => {
+                const active = w.id === activeWallet?.id;
+                return (
+                  <button
+                    key={w.id}
+                    type="button"
+                    onClick={() => void handleSelectWallet(w.id)}
+                    className="mill-tactile shrink-0 rounded-[var(--radius-chip)] border px-2 py-1 text-[11px] font-medium transition-colors cursor-pointer"
+                    style={{
+                      backgroundColor: active ? 'var(--accent-soft)' : 'transparent',
+                      borderColor: active ? 'var(--accent-border)' : 'var(--border-default)',
+                      color: active ? 'var(--accent-strong)' : 'var(--text-secondary)',
+                    }}
+                  >
+                    {w.name}
+                  </button>
+                );
+              })
+            ) : (
+              <span
+                className="truncate text-xs font-medium"
                 style={{ color: 'var(--text-secondary)' }}
               >
-                You haven&apos;t verified an offline backup for{' '}
-                <strong style={{ color: 'var(--text-strong)' }}>{activeWallet.name}</strong> yet.
-                Save your 24 words offline so you never lose access to your funds.
-              </p>
-            </div>
+                {activeWallet?.name ?? 'Wallet'}
+              </span>
+            )}
+            <IconButton
+              quiet
+              label="Add or import wallet"
+              onClick={() => {
+                setAddName(`Wallet ${wallets.length + 1}`);
+                setAddWalletOpen(true);
+              }}
+              className="h-6 w-6 shrink-0"
+            >
+              <Plus className="h-3.5 w-3.5" />
+            </IconButton>
           </div>
-          <Button
-            fullWidth
-            variant="primary"
-            size="md"
-            loading={backupBusy}
-            onClick={() => void handleOpenBackupModal()}
-          >
-            <ShieldCheck className="h-4 w-4" />
-            <span>Back Up 24 Words Now</span>
-          </Button>
-        </Card>
-      ) : null}
 
-      {/* Node Auth / Network Mismatch / Offline Banner */}
-      {node.errorCode === 'UNAUTHORIZED' ? (
-        <Card
-          className="space-y-2.5"
-          style={{
-            backgroundColor: 'var(--warning-soft)',
-            borderColor: 'var(--warning-text)',
-          }}
-        >
-          <div className="flex items-start gap-2">
-            <KeyRound
-              className="mt-0.5 h-4 w-4 shrink-0"
-              style={{ color: 'var(--warning-text)' }}
-            />
-            <div className="min-w-0 space-y-0.5">
-              <p className="text-xs font-semibold" style={{ color: 'var(--text-strong)' }}>
-                Node RPC cookie required
-              </p>
-              <p className="text-[11px] leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
-                Your Scruple node at <code className="font-mono">{node.url}</code> is online, but
-                requires its <code className="font-mono">.cookie</code> token to read balances and
-                UTXOs.
-              </p>
-            </div>
-          </div>
-          {onOpenSettings ? (
-            <Button fullWidth variant="secondary" size="sm" onClick={onOpenSettings}>
-              <Settings className="h-3.5 w-3.5" />
-              <span>Configure Node Cookie</span>
-            </Button>
-          ) : null}
-        </Card>
-      ) : node.errorCode === 'NETWORK_MISMATCH' ? (
-        <Card
-          className="space-y-2.5"
-          style={{
-            backgroundColor: 'var(--danger-soft)',
-            borderColor: 'var(--danger-text)',
-          }}
-        >
-          <div className="flex items-start gap-2">
-            <ShieldAlert
-              className="mt-0.5 h-4 w-4 shrink-0"
-              style={{ color: 'var(--danger-text)' }}
-            />
-            <div className="min-w-0 space-y-0.5">
-              <p className="text-xs font-semibold" style={{ color: 'var(--text-strong)' }}>
-                Node network mismatch
-              </p>
-              <p className="text-[11px] leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
-                {node.errorMessage}
-              </p>
-            </div>
-          </div>
-          {onOpenSettings ? (
-            <Button fullWidth variant="secondary" size="sm" onClick={onOpenSettings}>
-              <Settings className="h-3.5 w-3.5" />
-              <span>Switch Network in Settings</span>
-            </Button>
-          ) : null}
-        </Card>
-      ) : node.state === 'error' && node.errorCode === 'OFFLINE' ? (
-        <Card className="space-y-2 py-2.5">
-          <div className="flex items-start justify-between gap-2">
-            <div className="flex min-w-0 items-start gap-2">
-              <WifiOff
-                className="mt-0.5 h-3.5 w-3.5 shrink-0"
-                style={{ color: 'var(--danger-text)' }}
-              />
-              <div className="min-w-0 space-y-0.5">
-                <p className="truncate text-xs font-semibold" style={{ color: 'var(--text-strong)' }}>
-                  Node offline ({node.url})
-                </p>
-                <p className="text-[11px] leading-relaxed text-pretty" style={{ color: 'var(--text-secondary)' }}>
-                  Start your local{' '}
-                  <a
-                    href="https://github.com/scruple-money/scruple"
-                    target="_blank"
-                    rel="noreferrer"
-                    className="font-medium underline"
-                    style={{ color: 'var(--accent-strong)' }}
+          <IconButton
+            quiet
+            label="Sync wallet"
+            disabled={isSyncing}
+            onClick={() => void handleSyncWallet(false)}
+            className="shrink-0"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${isSyncing ? 'animate-spin' : ''}`} />
+          </IconButton>
+        </div>
+
+        {/* Tappable Balance Display (XSL ↔ grains) */}
+        <div className="py-1">
+          <button
+            type="button"
+            onClick={() => onToggleUnit(nextUnit)}
+            aria-label={`Switch display unit to ${nextUnit === 'xsl' ? 'XSL' : 'grains'}`}
+            title="Tap to switch between ℈ XSL and grains"
+            className="mill-tactile group block w-full text-left cursor-pointer rounded-[var(--radius-control)] focus-visible:outline-offset-4"
+          >
+            <div className="overflow-x-auto">
+              <HiddenValue hidden={metadata.hideBalances} size="lg" grains={5}>
+                <span className="mill-telemetry inline-flex items-baseline gap-1.5 whitespace-nowrap">
+                  <span className="text-[30px] leading-[1.1] font-semibold tracking-tight">
+                    {unit === 'xsl' ? (
+                      <>
+                        <span>
+                          {XSL_GLYPH} {primaryParts.whole}
+                        </span>
+                        {primaryParts.frac ? (
+                          <span style={{ color: 'var(--text-secondary)' }}>
+                            {primaryParts.frac}
+                          </span>
+                        ) : null}
+                      </>
+                    ) : (
+                      <span>{formattedPrimary}</span>
+                    )}
+                  </span>
+                  <span
+                    className="text-[13px] font-medium"
+                    style={{ color: 'var(--text-subtle)' }}
                   >
-                    Scruple node
-                  </a>{' '}
-                  (recommended to keep RPC load decentralized) or switch endpoint in Settings.
-                </p>
-              </div>
+                    {unit === 'xsl' ? XSL_TICKER : 'grains'}
+                  </span>
+                </span>
+              </HiddenValue>
             </div>
-            <div className="flex shrink-0 items-center gap-1">
-              <Button
-                variant="ghost"
-                size="sm"
-                loading={isSyncing}
-                onClick={() => void handleSyncWallet(false)}
+
+            <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px]">
+              <span
+                className="inline-flex items-center gap-1 font-mono transition-colors group-hover:underline"
+                style={{ color: 'var(--text-subtle)' }}
               >
-                Retry
-              </Button>
-              {onOpenSettings ? (
-                <Button variant="ghost" size="sm" onClick={onOpenSettings}>
-                  Settings
-                </Button>
+                <HiddenValue hidden={metadata.hideBalances} size="sm" grains={3}>
+                  <span>{formattedSecondary}</span>
+                </HiddenValue>
+                <ArrowLeftRight className="h-2.5 w-2.5 opacity-60 transition-opacity group-hover:opacity-100" />
+              </span>
+              {hasImmature ? (
+                <span className="font-mono text-[10px]" style={{ color: 'var(--warning-text)' }}>
+                  · +{' '}
+                  <HiddenValue hidden={metadata.hideBalances} size="sm" grains={2}>
+                    <span>{formattedImmature}</span>
+                  </HiddenValue>{' '}
+                  immature
+                </span>
               ) : null}
             </div>
-          </div>
-        </Card>
-      ) : node.readOnly ? (
-        <Card
-          className="space-y-2.5"
-          style={{
-            backgroundColor: 'var(--warning-soft)',
-            borderColor: 'var(--accent-border)',
-          }}
-        >
-          <div className="space-y-1">
-            <div className="flex items-center gap-1.5">
-              <Eye className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--warning-text)' }} />
-              <p className="text-xs font-semibold" style={{ color: 'var(--text-strong)' }}>
-                Read-only Explorer bootstrap
-              </p>
-            </div>
-            <p
-              className="text-[11px] leading-relaxed text-pretty"
-              style={{ color: 'var(--text-secondary)' }}
-            >
-              Connected to <code className="font-mono">explorer.scruple.money</code> to{' '}
-              <strong style={{ color: 'var(--text-strong)' }}>view balances and history only</strong>.
-              Run your own Scruple full node to send XSL and keep queries private.
-            </p>
-          </div>
-          <div className="flex flex-col gap-2">
-            <a
-              href="https://github.com/scruple-money/scruple"
-              target="_blank"
-              rel="noreferrer"
-              className="inline-flex h-9 w-full items-center justify-center gap-2 rounded-xl border px-3.5 text-[13px] font-semibold whitespace-nowrap transition-opacity hover:opacity-90"
-              style={{
-                backgroundColor: 'var(--accent)',
-                borderColor: 'var(--accent)',
-                color: 'var(--accent-fg)',
-              }}
-            >
-              <span>Download Full Node</span>
-              <ExternalLink className="h-3.5 w-3.5 shrink-0" />
-            </a>
-            {onOpenSettings ? (
-              <Button variant="secondary" size="md" fullWidth onClick={onOpenSettings}>
-                <Settings className="h-3.5 w-3.5 shrink-0" />
-                <span>Connect Local Node</span>
-              </Button>
-            ) : null}
-          </div>
-        </Card>
-      ) : null}
-
-      {/* Balance Card */}
-      <Card className="space-y-3.5">
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex min-w-0 items-center gap-1.5">
-            <p
-              className="text-[11px] font-semibold uppercase tracking-wider whitespace-nowrap"
-              style={{ color: 'var(--text-subtle)' }}
-            >
-              Balance
-            </p>
-            <span
-              className="shrink-0 rounded-md px-1.5 py-0.5 font-mono text-[9px] font-medium uppercase leading-none"
-              style={{
-                backgroundColor: 'var(--surface-soft)',
-                color: 'var(--text-subtle)',
-              }}
-            >
-              {metadata.network}
-            </span>
-          </div>
-
-          <div className="flex shrink-0 items-center gap-1.5">
-            <button
-              type="button"
-              onClick={() => void handleSyncWallet(false)}
-              disabled={isSyncing}
-              className="flex h-7 w-7 items-center justify-center rounded-lg border transition-colors cursor-pointer disabled:opacity-50"
-              style={{
-                backgroundColor: 'var(--surface-soft)',
-                borderColor: 'var(--border-default)',
-                color: 'var(--text-secondary)',
-              }}
-              title="Sync balance & UTXOs with Scruple node"
-              aria-label="Sync wallet"
-            >
-              <RefreshCw className={`h-3.5 w-3.5 ${isSyncing ? 'animate-spin' : ''}`} />
-            </button>
-
-            <button
-              type="button"
-              onClick={() => onToggleUnit(nextUnit)}
-              className="h-7 shrink-0 rounded-lg border px-2 font-mono text-[10px] font-medium whitespace-nowrap cursor-pointer transition-colors"
-              style={{
-                backgroundColor: 'var(--surface-soft)',
-                borderColor: 'var(--border-default)',
-                color: 'var(--text-secondary)',
-              }}
-              title="Switch display unit (1 ℈ = 100,000,000 grains)"
-            >
-              {unit === 'xsl' ? '⇄ grains' : '⇄ ℈ XSL'}
-            </button>
-          </div>
+          </button>
         </div>
 
-        <div className="space-y-1">
-          <div className="overflow-x-auto">
-            <HiddenValue hidden={metadata.hideBalances} size="lg" grains={5}>
-              <TelemetryNumber
-                size="xl"
-                value={unit === 'xsl' ? `${XSL_GLYPH} ${formattedPrimary}` : formattedPrimary}
-                unit={unit === 'xsl' ? XSL_TICKER : 'grains'}
-              />
-            </HiddenValue>
-          </div>
-          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px]">
-            <span style={{ color: 'var(--text-subtle)' }}>
-              <HiddenValue hidden={metadata.hideBalances} size="sm" grains={3}>
-                <span className="font-mono">{formattedSecondary}</span>
-              </HiddenValue>
-            </span>
-            {hasImmature ? (
-              <span className="font-mono text-[10px]" style={{ color: 'var(--warning-text)' }}>
-                +{' '}
-                <HiddenValue hidden={metadata.hideBalances} size="sm" grains={2}>
-                  <span>{formattedImmature}</span>
-                </HiddenValue>{' '}
-                immature
-              </span>
-            ) : null}
-          </div>
-        </div>
-
+        {/* Receive · Scan · Send Action Bar */}
         <div className="grid grid-cols-[1fr_auto_1fr] gap-2">
           <Button
             variant="primary"
@@ -902,14 +716,14 @@ export function WalletTab({
           <Button
             variant="secondary"
             size="lg"
-            className="w-11 !px-0"
+            className="w-10 !px-0"
             aria-label="Scan QR code"
             title="Scan QR code"
             onClick={() => {
               void openScannerTab();
             }}
           >
-            <ScanLine className="h-[18px] w-[18px] shrink-0" />
+            <ScanLine className="h-[17px] w-[17px] shrink-0" />
           </Button>
           <Button
             variant="secondary"
@@ -924,155 +738,280 @@ export function WalletTab({
             <span>Send</span>
           </Button>
         </div>
-      </Card>
+      </section>
 
-      {/* Collapsible Receive Addresses Bar (collapsed by default) */}
-      <Card className={addressesOpen ? 'space-y-2.5 py-3' : 'py-2.5'}>
-        <button
-          type="button"
-          onClick={() => setAddressesOpen((v) => !v)}
-          aria-expanded={addressesOpen}
-          className="flex w-full items-center justify-between gap-2 text-left cursor-pointer"
-        >
-          <div className="flex min-w-0 items-center gap-2">
-            <span
-              className="text-[11px] font-semibold uppercase tracking-wide whitespace-nowrap"
-              style={{ color: 'var(--text-secondary)' }}
+      {/* Slim Single-Line Clickable Notices */}
+      {(needsSeedBackup ||
+        node.errorCode === 'UNAUTHORIZED' ||
+        node.errorCode === 'NETWORK_MISMATCH' ||
+        (node.state === 'error' && node.errorCode === 'OFFLINE') ||
+        node.readOnly) && (
+        <div className="space-y-1.5">
+          {needsSeedBackup && activeWallet ? (
+            <button
+              type="button"
+              disabled={backupBusy}
+              onClick={() => void handleOpenBackupModal()}
+              className="mill-notice flex w-full items-center justify-between gap-2 px-3 py-2 text-left cursor-pointer disabled:opacity-50"
+              style={{ borderLeftColor: 'var(--warning-text)' }}
             >
-              Receive Addresses
-            </span>
-            <span
-              className="shrink-0 rounded-md px-1.5 py-0.5 font-mono text-[10px] leading-none whitespace-nowrap"
-              style={{
-                backgroundColor: 'var(--surface-soft)',
-                color: 'var(--text-subtle)',
-              }}
-            >
-              {receiveAddresses.length}
-            </span>
-          </div>
-
-          <div className="flex shrink-0 items-center gap-1.5">
-            <span
-              className="rounded-md px-1.5 py-0.5 font-mono text-[10px] leading-none whitespace-nowrap"
-              style={{
-                backgroundColor: 'var(--accent-soft)',
-                color: 'var(--accent-strong)',
-              }}
-              title="SQIsign Level 1 · scruple-hd-v1"
-            >
-              SQIsign L1
-            </span>
-            <ChevronDown
-              className={`h-3.5 w-3.5 shrink-0 transition-transform duration-150 ${addressesOpen ? 'rotate-180' : ''}`}
-              style={{ color: 'var(--text-subtle)' }}
-            />
-          </div>
-        </button>
-
-        {addressesOpen ? (
-          <div className="space-y-2.5 pt-0.5">
-            <div
-              className="flex items-center justify-between gap-2 rounded-xl border px-3 py-2"
-              style={{
-                backgroundColor: 'var(--surface-soft)',
-                borderColor: 'var(--border-default)',
-              }}
-            >
-              <div className="min-w-0 flex-1">
-                <HiddenValue
-                  hidden={metadata.hideBalances}
-                  size="sm"
-                  grains={5}
-                  label="Hidden address"
-                  className="block max-w-full"
-                >
-                  <code
-                    className="block truncate text-[11px] font-mono"
-                    style={{ color: 'var(--text-strong)' }}
-                  >
-                    {activeReceiveRecord?.address || primaryAddress || 'No address derived'}
-                  </code>
-                </HiddenValue>
-              </div>
-              {activeReceiveRecord?.address || primaryAddress ? (
-                <CopyButton
-                  value={activeReceiveRecord?.address || primaryAddress}
-                  label="Copy address"
-                  compact
-                  onCopied={() => pushToast('Bech32m address copied', 'success')}
+              <span className="flex min-w-0 items-center gap-2">
+                <ShieldAlert
+                  className="h-3.5 w-3.5 shrink-0"
+                  style={{ color: 'var(--warning-text)' }}
                 />
-              ) : null}
-            </div>
+                <span
+                  className="truncate text-xs font-medium"
+                  style={{ color: 'var(--text-strong)' }}
+                >
+                  Back up your recovery phrase
+                </span>
+              </span>
+              <ChevronRight
+                className="h-3.5 w-3.5 shrink-0"
+                style={{ color: 'var(--text-subtle)' }}
+              />
+            </button>
+          ) : null}
 
-            <div
-              className="flex items-center justify-between text-[11px]"
-              style={{ color: 'var(--text-subtle)' }}
+          {node.errorCode === 'UNAUTHORIZED' ? (
+            <button
+              type="button"
+              onClick={onOpenSettings}
+              className="mill-notice flex w-full items-center justify-between gap-2 px-3 py-2 text-left cursor-pointer"
+              style={{ borderLeftColor: 'var(--warning-text)' }}
             >
-              <span>Active #{activeReceiveRecord?.index ?? 0}</span>
+              <span className="flex min-w-0 items-center gap-2">
+                <KeyRound
+                  className="h-3.5 w-3.5 shrink-0"
+                  style={{ color: 'var(--warning-text)' }}
+                />
+                <span className="truncate text-xs font-medium" style={{ color: 'var(--text-strong)' }}>
+                  RPC cookie required · Configure node
+                </span>
+              </span>
+              <ChevronRight
+                className="h-3.5 w-3.5 shrink-0"
+                style={{ color: 'var(--text-subtle)' }}
+              />
+            </button>
+          ) : node.errorCode === 'NETWORK_MISMATCH' ? (
+            <button
+              type="button"
+              onClick={onOpenSettings}
+              className="mill-notice flex w-full items-center justify-between gap-2 px-3 py-2 text-left cursor-pointer"
+              style={{ borderLeftColor: 'var(--danger-text)' }}
+            >
+              <span className="flex min-w-0 items-center gap-2">
+                <ShieldAlert
+                  className="h-3.5 w-3.5 shrink-0"
+                  style={{ color: 'var(--danger-text)' }}
+                />
+                <span className="truncate text-xs font-medium" style={{ color: 'var(--text-strong)' }}>
+                  Node network mismatch · Switch network
+                </span>
+              </span>
+              <ChevronRight
+                className="h-3.5 w-3.5 shrink-0"
+                style={{ color: 'var(--text-subtle)' }}
+              />
+            </button>
+          ) : node.state === 'error' && node.errorCode === 'OFFLINE' ? (
+            <div
+              className="mill-notice flex w-full items-center justify-between gap-2 px-3 py-1.5"
+              style={{ borderLeftColor: 'var(--danger-text)' }}
+            >
               <button
                 type="button"
-                onClick={() => {
-                  setRevealReceiveInModal(false);
-                  setReceiveOpen(true);
-                }}
-                className="font-medium underline-offset-2 hover:underline cursor-pointer"
+                onClick={onOpenSettings}
+                className="flex min-w-0 flex-1 items-center gap-2 text-left cursor-pointer"
+              >
+                <WifiOff
+                  className="h-3.5 w-3.5 shrink-0"
+                  style={{ color: 'var(--danger-text)' }}
+                />
+                <span className="truncate text-xs font-medium" style={{ color: 'var(--text-strong)' }}>
+                  Node offline · Settings
+                </span>
+              </button>
+              <button
+                type="button"
+                disabled={isSyncing}
+                onClick={() => void handleSyncWallet(false)}
+                className="shrink-0 text-[11px] font-semibold cursor-pointer hover:underline disabled:opacity-50"
                 style={{ color: 'var(--accent-strong)' }}
               >
-                Manage addresses
+                {isSyncing ? 'Retrying…' : 'Retry'}
               </button>
             </div>
-          </div>
-        ) : null}
-      </Card>
-
-      {/* Recent Activity Card */}
-      <Card className="space-y-2">
-        <div className="flex items-center justify-between gap-2">
-          <span
-            className="text-[11px] font-medium uppercase tracking-wide"
-            style={{ color: 'var(--text-secondary)' }}
-          >
-            Recent Activity
-          </span>
-          <div className="flex items-center gap-2">
-            {activeWalletSync?.syncedHeight !== null &&
-            activeWalletSync?.syncedHeight !== undefined ? (
-              <span className="font-mono text-[10px]" style={{ color: 'var(--text-subtle)' }}>
-                #{activeWalletSync.syncedHeight.toLocaleString()}
+          ) : node.readOnly ? (
+            <button
+              type="button"
+              onClick={() => {
+                if (onOpenExplorer) {
+                  onOpenExplorer();
+                } else {
+                  setExplorerModalOpen(true);
+                }
+              }}
+              className="mill-notice flex w-full items-center justify-between gap-2 px-3 py-2 text-left cursor-pointer"
+              style={{ borderLeftColor: 'var(--accent)' }}
+            >
+              <span className="flex min-w-0 items-center gap-2">
+                <Eye
+                  className="h-3.5 w-3.5 shrink-0"
+                  style={{ color: 'var(--warning-text)' }}
+                />
+                <span className="truncate text-xs font-medium" style={{ color: 'var(--text-strong)' }}>
+                  Explorer mode (read-only) · Connect node
+                </span>
               </span>
-            ) : null}
-            <span className="font-mono text-[10px]" style={{ color: 'var(--text-subtle)' }}>
-              {history.length} {history.length === 1 ? 'tx' : 'txs'}
-            </span>
+              <ChevronRight
+                className="h-3.5 w-3.5 shrink-0"
+                style={{ color: 'var(--text-subtle)' }}
+              />
+            </button>
+          ) : null}
+        </div>
+      )}
+
+      {/* Collapsible Receive Addresses — collapsed by default, flat hairline canvas */}
+      <section className="mill-list">
+        <div className="py-2">
+          <button
+            type="button"
+            onClick={() => setAddressesOpen((v) => !v)}
+            aria-expanded={addressesOpen}
+            className="flex w-full items-center justify-between gap-2 py-0.5 text-left cursor-pointer"
+          >
+            <div className="flex min-w-0 items-center gap-2">
+              <h2 className="mill-section-title">Receive addresses</h2>
+              <span
+                className="shrink-0 rounded-[var(--radius-chip)] px-1.5 py-0.5 font-mono text-[10px] leading-none whitespace-nowrap"
+                style={{
+                  backgroundColor: 'var(--surface-soft)',
+                  color: 'var(--text-subtle)',
+                }}
+              >
+                {receiveAddresses.length}
+              </span>
+            </div>
+
+            <div className="flex shrink-0 items-center gap-1.5">
+              <span
+                className="rounded-[var(--radius-chip)] px-1.5 py-0.5 font-mono text-[10px] leading-none whitespace-nowrap"
+                style={{
+                  backgroundColor: 'var(--accent-soft)',
+                  color: 'var(--accent-strong)',
+                }}
+                title="SQIsign Level 1 · scruple-hd-v1"
+              >
+                SQIsign L1
+              </span>
+              <ChevronDown
+                className={`h-3.5 w-3.5 shrink-0 transition-transform duration-150 ${addressesOpen ? 'rotate-180' : ''}`}
+                style={{ color: 'var(--text-subtle)' }}
+              />
+            </div>
+          </button>
+
+          <div className="mill-collapse" data-open={addressesOpen ? 'true' : 'false'}>
+            <div className="mill-collapse-inner">
+              <div className="space-y-2 pt-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="min-w-0 flex-1">
+                    <HiddenValue
+                      hidden={metadata.hideBalances}
+                      size="sm"
+                      grains={5}
+                      label="Hidden address"
+                      className="block max-w-full"
+                    >
+                      <code
+                        className="block truncate font-mono text-xs"
+                        style={{ color: 'var(--text-strong)' }}
+                        title={activeAddressValue}
+                      >
+                        {activeAddressValue || 'No address derived'}
+                      </code>
+                    </HiddenValue>
+                  </div>
+                  {activeAddressValue ? (
+                    <CopyButton
+                      value={activeAddressValue}
+                      label="Copy address"
+                      compact
+                      onCopied={() => pushToast('Bech32m address copied', 'success')}
+                    />
+                  ) : null}
+                </div>
+
+                <div
+                  className="flex items-center justify-between text-[11px]"
+                  style={{ color: 'var(--text-subtle)' }}
+                >
+                  <span className="font-mono text-[10px]">
+                    Active #{activeReceiveRecord?.index ?? 0}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setRevealReceiveInModal(false);
+                      setReceiveOpen(true);
+                    }}
+                    className="font-medium cursor-pointer hover:underline"
+                    style={{ color: 'var(--accent-strong)' }}
+                  >
+                    Manage addresses
+                  </button>
+                </div>
+              </div>
+            </div>
           </div>
+        </div>
+      </section>
+
+      {/* Recent Activity — directly on canvas with hairline dividers */}
+      <section className="space-y-2">
+        <div className="flex items-baseline justify-between gap-2">
+          <h2 className="mill-section-title">Activity</h2>
+          <span className="font-mono text-[11px]" style={{ color: 'var(--text-subtle)' }}>
+            {history.length > 0
+              ? `${history.length} ${history.length === 1 ? 'tx' : 'txs'}`
+              : activeWalletSync?.syncedHeight !== null &&
+                  activeWalletSync?.syncedHeight !== undefined
+                ? `#${activeWalletSync.syncedHeight.toLocaleString()}`
+                : null}
+          </span>
         </div>
 
         {isSyncing && history.length === 0 ? (
-          <div className="flex justify-center py-3">
+          <div className="flex justify-center py-4">
             <LoadingPill label="Scanning HD addresses & UTXOs…" />
           </div>
         ) : history.length === 0 ? (
-          <div className="space-y-2 py-2.5 text-center">
-            <p className="text-xs" style={{ color: 'var(--text-subtle)' }}>
-              {node.state === 'connected'
-                ? 'No transactions found on your derived addresses yet.'
-                : 'Connect your Scruple node in Settings to sync balance, UTXOs, and history.'}
-            </p>
-            {node.state === 'connected' ? (
-              <Button
-                variant="ghost"
-                size="sm"
-                loading={isSyncing}
-                onClick={() => void handleSyncWallet(true)}
-              >
-                <RefreshCw className="h-3 w-3" />
-                <span>Full HD Rescan</span>
-              </Button>
-            ) : null}
+          <div className="mill-list">
+            <div className="py-5 text-center space-y-2">
+              <p className="text-xs" style={{ color: 'var(--text-subtle)' }}>
+                {node.state === 'connected'
+                  ? 'No transactions on your derived addresses yet.'
+                  : 'Connect your Scruple node in Settings to sync balance and history.'}
+              </p>
+              {node.state === 'connected' ? (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  loading={isSyncing}
+                  onClick={() => void handleSyncWallet(true)}
+                >
+                  <RefreshCw className="h-3 w-3" />
+                  <span>Full HD Rescan</span>
+                </Button>
+              ) : null}
+            </div>
           </div>
         ) : (
-          <div className="space-y-1.5">
+          <div className="mill-list">
             {history.slice(0, 12).map((tx) => {
               const meta = historyDirectionMeta(tx.direction);
               const rawGrains = BigInt(tx.amountGrains);
@@ -1085,21 +1024,17 @@ export function WalletTab({
               return (
                 <div
                   key={`${tx.txid}-${tx.direction}`}
-                  className="flex items-center justify-between gap-2 rounded-xl border px-2.5 py-2"
-                  style={{
-                    backgroundColor: 'var(--surface-soft)',
-                    borderColor: 'var(--border-default)',
-                  }}
+                  className="flex items-center justify-between gap-2.5 py-2.5"
                 >
-                  <div className="flex min-w-0 items-center gap-2">
+                  <div className="flex min-w-0 items-center gap-2.5">
                     <div
-                      className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg"
+                      className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[var(--radius-control)]"
                       style={{ backgroundColor: meta.bg, color: meta.color }}
                     >
                       {tx.direction === 'sent' ? (
                         <ArrowUpRight className="h-3.5 w-3.5" />
                       ) : tx.direction === 'mined' ? (
-                        <Sparkles className="h-3.5 w-3.5" />
+                        <MillGrain className="h-3.5 w-auto" />
                       ) : tx.direction === 'self' ? (
                         <RefreshCw className="h-3.5 w-3.5" />
                       ) : (
@@ -1118,6 +1053,7 @@ export function WalletTab({
                           className="font-mono text-[10px]"
                           style={{ color: 'var(--text-subtle)' }}
                         >
+                          ·{' '}
                           {tx.confirmations === 0 || tx.blockHeight === null
                             ? 'Mempool'
                             : `${tx.confirmations.toLocaleString()} conf`}
@@ -1147,7 +1083,51 @@ export function WalletTab({
             })}
           </div>
         )}
-      </Card>
+      </section>
+
+      {/* Explorer Mode Info Modal */}
+      <Modal
+        open={explorerModalOpen}
+        title="Explorer mode (read-only)"
+        subtitle="Connected to explorer.scruple.money for balances and history."
+        onClose={() => setExplorerModalOpen(false)}
+      >
+        <div className="space-y-3.5">
+          <p
+            className="text-xs leading-relaxed text-pretty"
+            style={{ color: 'var(--text-secondary)' }}
+          >
+            Explorer bootstrap lets you inspect balances, UTXOs, and history immediately, but it
+            cannot broadcast transactions. Run your own Scruple full node to send XSL and keep
+            queries private.
+          </p>
+          <div className="flex flex-col gap-2">
+            <a
+              href="https://github.com/scruple-money/scruple"
+              target="_blank"
+              rel="noreferrer"
+              className="mill-btn-primary inline-flex h-9 w-full items-center justify-center gap-2 rounded-[var(--radius-control)] border px-3.5 text-[13px] font-semibold whitespace-nowrap"
+            >
+              <span>Download Full Node</span>
+              <ExternalLink className="h-3.5 w-3.5 shrink-0" />
+            </a>
+            {onOpenSettings ? (
+              <Button
+                variant="secondary"
+                size="md"
+                fullWidth
+                onClick={() => {
+                  setExplorerModalOpen(false);
+                  onOpenSettings();
+                }}
+              >
+                <Server className="h-3.5 w-3.5 shrink-0" />
+                <span>Connect Local Node</span>
+              </Button>
+            ) : null}
+          </div>
+        </div>
+      </Modal>
 
       {/* Receive & HD Address Manager Modal */}
       <Modal
@@ -1164,21 +1144,17 @@ export function WalletTab({
             <div className="space-y-3">
               <div className="flex flex-col items-center gap-2.5">
                 <div
-                  className="rounded-xl border p-3"
+                  className="rounded-[var(--radius-inset)] border p-3"
                   style={{
                     backgroundColor: 'var(--surface-card)',
                     borderColor: 'var(--border-default)',
                   }}
                 >
                   {maskReceiveAddress ? (
-                    <div
-                      className="flex h-[164px] w-[164px] flex-col items-center justify-center gap-2 rounded-lg border border-dashed px-3 text-center"
-                      style={{
-                        backgroundColor: 'var(--surface-soft)',
-                        borderColor: 'var(--border-default)',
-                      }}
-                    >
-                      <EyeOff className="h-5 w-5" style={{ color: 'var(--accent-strong)' }} />
+                    <div className="flex h-[164px] w-[164px] flex-col items-center justify-center gap-2.5 text-center">
+                      <HiddenValue hidden size="lg" grains={4} label="Hidden receive QR code">
+                        <span />
+                      </HiddenValue>
                       <p className="text-[11px] font-medium" style={{ color: 'var(--text-secondary)' }}>
                         Address hidden
                       </p>
@@ -1215,7 +1191,7 @@ export function WalletTab({
                 ) : null}
 
                 <div
-                  className="flex w-full items-center justify-center rounded-xl border p-2.5 text-center"
+                  className="flex w-full items-center justify-center rounded-[var(--radius-control)] border p-2.5 text-center"
                   style={{
                     backgroundColor: 'var(--surface-soft)',
                     borderColor: 'var(--border-default)',
@@ -1249,7 +1225,7 @@ export function WalletTab({
                     loading={derivingAddress}
                     onClick={() => void handleDeriveNextReceive()}
                   >
-                    <Sparkles className="h-3.5 w-3.5" />
+                    <Plus className="h-3.5 w-3.5" />
                     <span>New Address</span>
                   </Button>
                 </div>
@@ -1262,11 +1238,8 @@ export function WalletTab({
               ) : null}
 
               <div className="space-y-1.5">
-                <p
-                  className="text-[11px] font-medium uppercase tracking-wide"
-                  style={{ color: 'var(--text-secondary)' }}
-                >
-                  Derived Receive Addresses (Even HD Indices)
+                <p className="text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>
+                  Derived receive addresses
                 </p>
                 <div className="max-h-36 space-y-1 overflow-y-auto pr-0.5">
                   {receiveAddresses.map((rec) => {
@@ -1276,7 +1249,7 @@ export function WalletTab({
                         key={rec.index}
                         type="button"
                         onClick={() => setSelectedReceiveIdx(rec.index)}
-                        className="flex w-full items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-left transition-colors cursor-pointer"
+                        className="mill-tactile flex w-full items-center justify-between gap-2 rounded-[var(--radius-control)] border px-2.5 py-1.5 text-left transition-colors cursor-pointer"
                         style={{
                           backgroundColor: selected ? 'var(--accent-soft)' : 'var(--surface-soft)',
                           borderColor: selected ? 'var(--accent-border)' : 'var(--border-default)',
@@ -1325,7 +1298,7 @@ export function WalletTab({
         {sendReceipt ? (
           <div className="space-y-3">
             <div
-              className="flex items-start gap-2.5 rounded-xl border p-3"
+              className="flex items-start gap-2.5 rounded-[var(--radius-inset)] border p-3"
               style={{
                 backgroundColor: 'var(--success-soft)',
                 borderColor: 'var(--success-text)',
@@ -1347,14 +1320,11 @@ export function WalletTab({
             </div>
 
             <div className="space-y-1">
-              <p
-                className="text-[11px] font-medium uppercase tracking-wide"
-                style={{ color: 'var(--text-secondary)' }}
-              >
+              <p className="text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>
                 Transaction ID
               </p>
               <div
-                className="flex items-center justify-between gap-2 rounded-xl border px-2.5 py-2"
+                className="flex items-center justify-between gap-2 rounded-[var(--radius-control)] border px-2.5 py-2"
                 style={{
                   backgroundColor: 'var(--surface-soft)',
                   borderColor: 'var(--border-default)',
@@ -1383,7 +1353,7 @@ export function WalletTab({
           <form className="space-y-3" onSubmit={(e) => void handleSendSubmit(e)}>
             {node.readOnly ? (
               <div
-                className="space-y-2 rounded-xl border p-3"
+                className="space-y-2 rounded-[var(--radius-inset)] border p-3"
                 style={{
                   backgroundColor: 'var(--warning-soft)',
                   borderColor: 'var(--warning-text)',
@@ -1402,9 +1372,8 @@ export function WalletTab({
                       className="text-[11px] leading-relaxed text-pretty"
                       style={{ color: 'var(--text-secondary)' }}
                     >
-                      The Explorer bootstrap only views balances and history and cannot broadcast
-                      transactions. Download and run the Scruple full node, then connect it in
-                      Settings to send XSL.
+                      Explorer bootstrap is read-only. Connect your own Scruple full node in
+                      Settings to broadcast transactions.
                     </p>
                   </div>
                 </div>
@@ -1413,12 +1382,7 @@ export function WalletTab({
                     href="https://github.com/scruple-money/scruple"
                     target="_blank"
                     rel="noreferrer"
-                    className="inline-flex h-8 items-center justify-center gap-1.5 rounded-xl border px-2.5 text-xs font-medium transition-opacity hover:opacity-90"
-                    style={{
-                      backgroundColor: 'var(--accent)',
-                      borderColor: 'var(--accent)',
-                      color: 'var(--accent-fg)',
-                    }}
+                    className="mill-btn-primary inline-flex h-8 items-center justify-center gap-1.5 rounded-[var(--radius-control)] border px-2.5 text-xs font-semibold"
                   >
                     <span>Download Node</span>
                     <ExternalLink className="h-3 w-3 shrink-0" />
@@ -1442,13 +1406,13 @@ export function WalletTab({
             ) : null}
 
             <div
-              className="flex items-center justify-between rounded-xl border px-3 py-2 text-xs"
+              className="flex items-center justify-between rounded-[var(--radius-control)] border px-3 py-2 text-xs"
               style={{
                 backgroundColor: 'var(--surface-soft)',
                 borderColor: 'var(--border-default)',
               }}
             >
-              <span style={{ color: 'var(--text-subtle)' }}>Available Spendable</span>
+              <span style={{ color: 'var(--text-subtle)' }}>Available spendable</span>
               <span className="font-mono font-semibold" style={{ color: 'var(--telemetry-fg)' }}>
                 <HiddenValue hidden={metadata.hideBalances} size="sm" grains={3}>
                   <span>
@@ -1463,7 +1427,7 @@ export function WalletTab({
             </div>
 
             <Field
-              label="Recipient Address"
+              label="Recipient address"
               htmlFor="mill-send-recipient"
               hint={`Bech32m (${metadata.network === 'mainnet' ? 'xsl1' : metadata.network === 'testnet' ? 'txsl1' : 'dxsl1'}) validated via scruple-wasm`}
             >
@@ -1507,7 +1471,7 @@ export function WalletTab({
             ) : null}
 
             <Field
-              label={`Exact Amount (${unit === 'xsl' ? '℈ XSL' : 'grains'})`}
+              label={`Amount (${unit === 'xsl' ? '℈ XSL' : 'grains'})`}
               htmlFor="mill-send-preview"
               hint="1 ℈ = 100,000,000 grains · dust floor 5,000 grains"
             >
@@ -1529,7 +1493,7 @@ export function WalletTab({
 
             {parsedSendPreview.grains !== null && !parsedSendPreview.error ? (
               <div
-                className="rounded-xl border p-2.5 space-y-1 text-xs font-mono"
+                className="rounded-[var(--radius-control)] border p-2.5 space-y-1 text-xs font-mono"
                 style={{
                   backgroundColor: 'var(--surface-soft)',
                   borderColor: 'var(--border-default)',
@@ -1552,10 +1516,10 @@ export function WalletTab({
 
             <div className="space-y-1.5">
               <span
-                className="block text-[11px] font-medium"
+                className="block text-xs font-medium"
                 style={{ color: 'var(--text-secondary)' }}
               >
-                Fee Rate
+                Fee rate
               </span>
               <div className="grid grid-cols-3 gap-1.5">
                 {[
@@ -1570,7 +1534,7 @@ export function WalletTab({
                       type="button"
                       disabled={sendingTx}
                       onClick={() => setSendFeeRate(opt.rate)}
-                      className="rounded-lg border px-2 py-1.5 font-mono text-[10px] font-semibold transition-colors cursor-pointer"
+                      className="mill-tactile rounded-[var(--radius-control)] border px-2 py-1.5 font-mono text-[10px] font-semibold transition-colors cursor-pointer"
                       style={{
                         backgroundColor: active ? 'var(--accent-soft)' : 'var(--surface-soft)',
                         borderColor: active ? 'var(--accent-border)' : 'var(--border-default)',
@@ -1641,7 +1605,7 @@ export function WalletTab({
       {/* Add / Import Wallet Modal */}
       <Modal
         open={addWalletOpen}
-        title={addedWords ? 'Back Up New Wallet' : 'Add Scruple Wallet'}
+        title={addedWords ? 'Back up new wallet' : 'Add Scruple wallet'}
         onClose={closeAddWalletModal}
       >
         {addedWords ? (
@@ -1680,7 +1644,7 @@ export function WalletTab({
         ) : (
           <form className="space-y-3" onSubmit={(e) => void handleAddWalletSubmit(e)}>
             <div
-              className="grid grid-cols-2 gap-1 rounded-xl border p-1"
+              className="grid grid-cols-2 gap-1 rounded-[var(--radius-inset)] border p-1"
               style={{
                 backgroundColor: 'var(--surface-soft)',
                 borderColor: 'var(--border-default)',
@@ -1696,7 +1660,7 @@ export function WalletTab({
                       setAddMode(tab);
                       setAddError(null);
                     }}
-                    className="h-8 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer"
+                    className="h-8 rounded-[var(--radius-control)] text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer"
                     style={{
                       backgroundColor: active ? 'var(--surface-card)' : 'transparent',
                       color: active ? 'var(--text-strong)' : 'var(--text-secondary)',
@@ -1708,7 +1672,7 @@ export function WalletTab({
               })}
             </div>
 
-            <Field label="Wallet Label" htmlFor="mill-add-wallet-name">
+            <Field label="Wallet label" htmlFor="mill-add-wallet-name">
               <Input
                 id="mill-add-wallet-name"
                 value={addName}
@@ -1721,7 +1685,7 @@ export function WalletTab({
 
             {addMode === 'import' ? (
               <Field
-                label="24-Word Recovery Phrase"
+                label="24-word recovery phrase"
                 htmlFor="mill-add-wallet-phrase"
                 hint="Separate words with spaces."
               >
@@ -1762,8 +1726,8 @@ export function WalletTab({
         open={backupOpen}
         title={
           backupStep === 'verify'
-            ? 'Verify Recovery Phrase'
-            : `Back Up ${activeWallet?.name ?? 'Wallet'}`
+            ? 'Verify recovery phrase'
+            : `Back up ${activeWallet?.name ?? 'wallet'}`
         }
         onClose={closeBackupModal}
       >
@@ -1849,7 +1813,7 @@ export function WalletTab({
             />
 
             <label
-              className="flex items-start gap-2.5 rounded-xl border p-2.5 text-xs leading-relaxed text-pretty cursor-pointer"
+              className="flex items-start gap-2.5 rounded-[var(--radius-control)] border p-2.5 text-xs leading-relaxed text-pretty cursor-pointer"
               style={{
                 backgroundColor: 'var(--surface-soft)',
                 borderColor: 'var(--border-default)',
@@ -1884,4 +1848,3 @@ export function WalletTab({
     </div>
   );
 }
-
