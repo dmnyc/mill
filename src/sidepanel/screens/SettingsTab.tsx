@@ -8,6 +8,7 @@ import {
   Eclipse,
   Eye,
   FileDown,
+  PenLine,
   FileKey2,
   KeyRound,
   Lock,
@@ -28,6 +29,7 @@ import type {
   ThemeMode,
 } from '../../engine/protocol';
 import { requestHostPermissionForUrl } from '../../lib/ext';
+import { useBlankSheetDownload } from '../components/BlankSheetPrompt';
 import { RecoveryWords } from '../components/RecoveryWords';
 import { useToast } from '../components/Toast';
 import {
@@ -159,6 +161,7 @@ export function SettingsTab({
   const [pdfModalOpen, setPdfModalOpen] = useState(false);
   const [pdfVaultPass, setPdfVaultPass] = useState('');
   const [pdfAck, setPdfAck] = useState(false);
+  const blankSheet = useBlankSheetDownload();
   const [pdfError, setPdfError] = useState<string | null>(null);
   const [pdfBusy, setPdfBusy] = useState(false);
 
@@ -963,6 +966,26 @@ export function SettingsTab({
               </span>
             </span>
             <ChevronRight className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--text-subtle)' }} />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => void blankSheet.download()}
+            disabled={blankSheet.busy}
+            className="mill-row-interactive w-full py-2.5 px-1 flex items-center justify-between gap-3 text-left cursor-pointer"
+          >
+            <span className="inline-flex items-center gap-2.5 min-w-0">
+              <PenLine className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--text-subtle)' }} />
+              <span className="min-w-0">
+                <span className="block text-xs font-medium" style={{ color: 'var(--text-strong)' }}>
+                  Blank recovery sheet
+                </span>
+                <span className="block text-[11px]" style={{ color: 'var(--text-subtle)' }}>
+                  Print it and write your 24 words by hand
+                </span>
+              </span>
+            </span>
+            <FileDown className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--text-subtle)' }} />
           </button>
 
           <button

@@ -55,6 +55,7 @@ import {
   storageSessionGet,
   storageSessionRemove,
 } from '../../lib/ext';
+import { BlankSheetPrompt } from '../components/BlankSheetPrompt';
 import { HiddenValue } from '../components/HiddenValue';
 import { MillGrain } from '../components/MillLogo';
 import { RecoveryWords } from '../components/RecoveryWords';
@@ -2090,6 +2091,7 @@ export function WalletTab({
               defaultRevealed
               onCopied={() => pushToast('Recovery words copied', 'warning')}
             />
+            <BlankSheetPrompt />
             <div className="space-y-2">
               <Button
                 fullWidth
@@ -2279,6 +2281,7 @@ export function WalletTab({
               defaultRevealed
               onCopied={() => pushToast('Recovery words copied', 'warning')}
             />
+            <BlankSheetPrompt />
 
             <label
               className="flex items-start gap-2.5 rounded-[var(--radius-control)] border p-2.5 text-xs leading-relaxed text-pretty cursor-pointer"

@@ -195,6 +195,108 @@ export function buildScruplePaperBackupPdf(input: ScruplePaperBackupInput): Uint
   return pdf.build();
 }
 
+const WRITE_FILL: [number, number, number] = [1, 1, 1];
+
+/**
+ * Blank, handwriting-friendly recovery sheet. Contains no secrets, so it can be
+ * generated without unlocking the vault; the user writes the 24 words in by hand.
+ */
+export function buildBlankScrupleRecoverySheetPdf(): Uint8Array {
+  const pdf = new SimplePdfWriter();
+  const margin = 44;
+  const contentWidth = pdf.width - margin * 2;
+
+  drawHeaderBand(
+    pdf,
+    margin,
+    contentWidth,
+    'MILL — SCRUPLE RECOVERY SHEET (HANDWRITTEN)',
+    13.5,
+    '24-word BIP-39 phrase  |  Scheme: scruple-hd-v1 (SQIsign L1)  |  Fill in by hand with a pen',
+  );
+
+  const warningBottom = drawWarningBox(
+    pdf,
+    margin,
+    contentWidth,
+    114,
+    'ONCE FILLED IN, THIS SHEET IS YOUR WALLET',
+    'Anyone who reads these 24 words can spend all Scruple (XSL) in the wallet forever. Write them only on this printed page, never in a notes app, photo, cloud document, email or chat. Store the finished sheet in a locked, dry place away from cameras, and consider a second copy in a separate location.',
+    11,
+  );
+
+  // Fill-in fields: wallet, network, date
+  const fieldsBaseline = warningBottom + 32;
+  const fields: Array<[string, number]> = [
+    ['Wallet', 0.44],
+    ['Network', 0.26],
+    ['Date', 0.3],
+  ];
+  let fx = margin;
+  for (const [label, share] of fields) {
+    const width = contentWidth * share;
+    pdf.text(`${label}:`, fx, fieldsBaseline, { font: 'F2', size: 9, rgb: MUTED_INK });
+    const labelWidth = label.length * 5.6 + 10;
+    pdf.line(fx + labelWidth, fieldsBaseline + 2, fx + width - 14, fieldsBaseline + 2, BORDER_RULE, 0.9);
+    fx += width;
+  }
+
+  // 24 numbered write-in boxes (3 columns x 8 rows), white so pen ink stays legible
+  const headingY = fieldsBaseline + 34;
+  pdf.text('24-WORD BIP-39 RECOVERY PHRASE', margin, headingY, {
+    font: 'F2',
+    size: 10.5,
+    rgb: UMBER_INK,
+  });
+  const gridTop = headingY + 12;
+  const cols = 3;
+  const rows = 8;
+  const colGap = 12;
+  const rowHeight = 36;
+  const rowGap = 7;
+  const cellWidth = (contentWidth - colGap * (cols - 1)) / cols;
+  for (let i = 0; i < 24; i += 1) {
+    const col = Math.floor(i / rows);
+    const row = i % rows;
+    const x = margin + col * (cellWidth + colGap);
+    const y = gridTop + row * (rowHeight + rowGap);
+    pdf.fillRect(x, y, cellWidth, rowHeight, WRITE_FILL);
+    pdf.strokeRect(x, y, cellWidth, rowHeight, BORDER_RULE, 0.8);
+    pdf.text(`${String(i + 1).padStart(2, '0')}.`, x + 10, y + 23, {
+      font: 'F3',
+      size: 9.5,
+      rgb: MUTED_INK,
+    });
+    pdf.line(x + 34, y + 26, x + cellWidth - 10, y + 26, BORDER_RULE, 0.6);
+  }
+
+  // Handwriting tips
+  const tipsTop = gridTop + rows * (rowHeight + rowGap) + 12;
+  pdf.line(margin, tipsTop, margin + contentWidth, tipsTop, BORDER_RULE, 0.8);
+  pdf.text('WRITING TIPS', margin, tipsTop + 18, { font: 'F2', size: 9.5, rgb: UMBER_INK });
+  const tips = [
+    'Use a permanent pen and clear block capitals. Keep the words in the exact numbered order.',
+    'Every word comes from the BIP-39 English list; its first four letters are enough to identify it.',
+    'Check each word against Mill (Settings > Recovery phrase) before you put the sheet away.',
+    'Do not write your Mill password here. The 24 words alone restore the wallet.',
+  ];
+  let ty = tipsTop + 34;
+  for (const tip of tips) {
+    pdf.text('-', margin + 2, ty, { font: 'F1', size: 8.5, rgb: MUTED_INK });
+    ty = pdf.wrappedText(tip, margin + 14, ty, 100, 11, { font: 'F1', size: 8.5, rgb: UMBER_INK }) + 3;
+  }
+
+  pdf.line(margin, 742, margin + contentWidth, 742, BORDER_RULE, 0.7);
+  pdf.text(
+    'Generated locally by Mill (github.com/dmnyc/mill) — Contains no keys until you write them in',
+    margin,
+    758,
+    { font: 'F1', size: 8, rgb: MUTED_INK },
+  );
+
+  return pdf.build();
+}
+
 export interface NostrPaperBackupInput {
   identityName: string;
   npub: string;
