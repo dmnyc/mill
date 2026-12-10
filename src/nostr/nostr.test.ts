@@ -285,6 +285,48 @@ describe('Canonical Nostr Signing Policy & Per-Identity Permissions', () => {
     expect(await store.getSiteIdentity('snort.social')).toBeNull();
   });
 
+  it('keeps the host trust level unchanged when granting a standing kind', async () => {
+    const store = new NostrPermissionsStore({
+      localArea: new MemoryStorageArea(),
+      sessionArea: new MemoryStorageArea(),
+    });
+    const now = Date.now();
+
+    // Fresh host: the grant must not create a Read-Only entry.
+    await store.grantStandingKind(pubA, 'example.social', 1, now);
+    const fresh = await store.getHostPermission(pubA, 'example.social');
+    expect(fresh?.level).toBe('ask');
+    expect(fresh?.allowedKinds).toEqual([1]);
+
+    // Explicit Ask host stays Ask.
+    await store.setHostTrustLevel(pubA, 'ask.social', 'ask', now);
+    await store.grantStandingKind(pubA, 'ask.social', 1, now);
+    expect((await store.getHostPermission(pubA, 'ask.social'))?.level).toBe('ask');
+
+    // The grant still auto-allows that kind, but not getPublicKey.
+    const base = {
+      host: 'example.social',
+      targetPubkey: pubA,
+      knownPubkeys: [pubA],
+      permission: fresh,
+      isMultiAccountHost: false,
+      activeRelaxWindow: null,
+      nowMs: now,
+    };
+    const sign = evaluateNostrPolicy({
+      ...base,
+      method: 'signEvent',
+      event: { kind: 1, created_at: Math.floor(now / 1000), tags: [], content: 'hi' },
+    });
+    expect(sign.outcome).toBe('allow');
+    expect(evaluateNostrPolicy({ ...base, method: 'getPublicKey' }).outcome).toBe('prompt');
+
+    // An existing Read-Only host keeps its level.
+    await store.setHostTrustLevel(pubA, 'ro.social', 'readonly', now);
+    await store.grantStandingKind(pubA, 'ro.social', 1, now);
+    expect((await store.getHostPermission(pubA, 'ro.social'))?.level).toBe('readonly');
+  });
+
   it('lists all authorized apps across identities and maintains a bounded, filterable signing history', async () => {
     let now = 1_700_000_000_000;
     const store = new NostrPermissionsStore({

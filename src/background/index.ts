@@ -7,13 +7,11 @@ import {
   type EngineEvent,
   type EngineRequest,
   type EngineStatusSnapshot,
-  type NostrProviderMethod,
   type PortEnvelope,
   type PortErrorEnvelope,
   type PortEventEnvelope,
   type PortRequestEnvelope,
   type PortResponseEnvelope,
-  type UnsignedNostrEvent,
 } from '../engine/protocol';
 import {
   getAction,
@@ -25,6 +23,7 @@ import {
   getTabs,
   getWindows,
 } from '../lib/ext';
+import { type RawPageRequest, validatePageRequest } from '../nostr/page-request';
 import type {
   PortPromptActionEnvelope,
   PortPromptActionResponseEnvelope,
@@ -274,14 +273,7 @@ function attachPromptPort(port: chrome.runtime.Port): void {
 }
 
 async function handleNostrPageRequest(
-  rawMsg: {
-    method: NostrProviderMethod;
-    params?: {
-      event?: UnsignedNostrEvent;
-      peerPubkey?: string;
-      text?: string;
-    };
-  },
+  rawMsg: RawPageRequest,
   sender: chrome.runtime.MessageSender,
 ): Promise<{ ok: boolean; result?: unknown; error?: string }> {
   const senderCheck = validateNostrMessageSender(sender);
@@ -289,15 +281,23 @@ async function handleNostrPageRequest(
     return { ok: false, error: senderCheck.error };
   }
 
-  return promptManager.handlePageRequest({
-    origin: senderCheck.origin,
-    tabId: typeof sender.tab?.id === 'number' ? sender.tab.id : null,
-    windowId: typeof sender.tab?.windowId === 'number' ? sender.tab.windowId : null,
-    method: rawMsg.method,
-    event: rawMsg.params?.event,
-    peerPubkey: rawMsg.params?.peerPubkey,
-    text: rawMsg.params?.text,
-  });
+  // Reject malformed or oversized requests before policy, threat inspection, or prompts.
+  const validated = validatePageRequest(rawMsg);
+  if (!validated.ok) {
+    return { ok: false, error: validated.error };
+  }
+
+  try {
+    return await promptManager.handlePageRequest({
+      origin: senderCheck.origin,
+      tabId: typeof sender.tab?.id === 'number' ? sender.tab.id : null,
+      windowId: typeof sender.tab?.windowId === 'number' ? sender.tab.windowId : null,
+      ...validated.request,
+    });
+  } catch (err) {
+    // Always answer the page; an unanswered request would hang until the 5-minute timeout.
+    return { ok: false, error: err instanceof Error ? err.message : 'Nostr request failed' };
+  }
 }
 
 function setupBackgroundListeners(): void {
@@ -336,13 +336,12 @@ function setupBackgroundListeners(): void {
 
     const msg = rawMsg as Record<string, unknown>;
     if (msg.channel === 'mill-nostr-bg') {
-      void handleNostrPageRequest(
-        msg as {
-          method: NostrProviderMethod;
-          params?: { event?: UnsignedNostrEvent; peerPubkey?: string; text?: string };
-        },
-        sender,
-      ).then(sendResponse);
+      void handleNostrPageRequest(msg as RawPageRequest, sender).then(sendResponse, (err) =>
+        sendResponse({
+          ok: false,
+          error: err instanceof Error ? err.message : 'Nostr request failed',
+        }),
+      );
       return true;
     }
 

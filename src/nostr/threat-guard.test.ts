@@ -36,6 +36,33 @@ describe('Nostr signer threat guard (Primal #253 & XSS worm defenses)', () => {
     expect(detectScriptInjection('Here is how eval works in Python vs JS.')).toBeNull();
   });
 
+  it('inspects crafted 128 KB payloads in bounded time (no catastrophic backtracking)', () => {
+    const size = 128 * 1024;
+    const fill = (unit: string) => unit.repeat(Math.ceil(size / unit.length)).slice(0, size);
+    const payloads = [
+      fill('javascript:/*'),
+      fill('javascript:('),
+      fill('javascript:'),
+      'bunker://' + 'a'.repeat(64) + fill('x'),
+      'data:text/html' + fill(';'),
+      fill('data:text/html;a'),
+      fill('<iframe '),
+      fill('<svg '),
+      fill('<script '),
+    ];
+    for (const content of payloads) {
+      const started = performance.now();
+      inspectUnsignedEvent({ kind: 1, created_at: 0, tags: [], content });
+      // Generous ceiling for slow CI; the pre-fix patterns took seconds or never finished.
+      expect(performance.now() - started, content.slice(0, 24)).toBeLessThan(1000);
+    }
+
+    // Bounded patterns still catch the real payload shapes.
+    expect(detectScriptInjection('data:text/html;charset=utf-8;base64,PHNjcmlwdD4=')).not.toBeNull();
+    expect(detectScriptInjection('javascript:/* x */alert(1)')).not.toBeNull();
+    expect(detectScriptInjection('<svg width="1" onload=alert(1)>')).not.toBeNull();
+  });
+
   it('detects wallet and key secrets without leaking the secret value', () => {
     expect(detectSensitiveSecrets(sampleNwc)).toEqual([
       'a Nostr Wallet Connect URI (nostr+walletconnect://)',

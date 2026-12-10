@@ -20,17 +20,22 @@ export interface NostrSecurityAlert {
 const NWC_URI_RE = /nostr\+walletconnect:\/\//i;
 const NSEC_RE = /\bnsec1[02-9ac-hj-np-z]{50,70}\b/i;
 const NCRYPTSEC_RE = /\bncryptsec1[02-9ac-hj-np-z]{60,}\b/i;
-const BUNKER_SECRET_RE = /bunker:\/\/[0-9a-f]{64}[^\s"'<>]*[?&]secret=[^\s"'<>&]+/i;
+// Every variable-length run below is bounded. Unbounded `*` runs after a repeated
+// literal (`javascript:`, `bunker://`) backtrack quadratically on crafted input, and a
+// page can feed arbitrary content here through signEvent before any prompt is shown.
+const BUNKER_SECRET_RE = /bunker:\/\/[0-9a-f]{64}[^\s"'<>]{0,512}?[?&]secret=[^\s"'<>&]+/i;
 
 const JS_URI_EXEC_RE =
-  /javascript:\s*(?:\/\*[\s\S]*?\*\/|\(?function\b|\([^)]*\)\s*=>|async\s*\(|void\s*\(|(?:eval|Function|fetch|import|atob|setTimeout|setInterval|XMLHttpRequest|WebSocket|alert|confirm|prompt)\s*\(|(?:window|document|globalThis|top|parent|self|localStorage|sessionStorage)\s*[.[])/i;
-const JS_URI_URL_SMUGGLE_RE = /javascript:[^\s]*\/\/https?:\/\//i;
-const DATA_HTML_URI_RE = /data:\s*text\/html(?:\s*;[^,\s]+)*\s*,/i;
-const SCRIPT_TAG_RE = /<\s*script(?:\s[^>]*)?>/i;
+  /javascript:\s{0,32}(?:\/\*[\s\S]{0,256}?\*\/|\(?function\b|\([^)]{0,256}\)\s{0,32}=>|async\s*\(|void\s*\(|(?:eval|Function|fetch|import|atob|setTimeout|setInterval|XMLHttpRequest|WebSocket|alert|confirm|prompt)\s*\(|(?:window|document|globalThis|top|parent|self|localStorage|sessionStorage)\s*[.[])/i;
+const JS_URI_URL_SMUGGLE_RE = /javascript:[^\s]{0,512}?\/\/https?:\/\//i;
+// Parameters exclude `;` so each split is unambiguous (the old `[^,\s]+` could absorb
+// `;` and backtracked exponentially on `data:text/html;;;;…`).
+const DATA_HTML_URI_RE = /data:\s{0,16}text\/html(?:\s{0,8};[^,;\s]{1,128}){0,16}\s{0,8},/i;
+const SCRIPT_TAG_RE = /<\s{0,16}script(?:\s[^>]{0,1024})?>/i;
 const IFRAME_JS_SRC_RE =
-  /<\s*iframe\b[^>]*\bsrc\s*=\s*['"]?\s*(?:javascript:|data:\s*text\/html)/i;
+  /<\s{0,16}iframe\b[^>]{0,1024}?\bsrc\s{0,16}=\s{0,16}['"]?\s{0,16}(?:javascript:|data:\s{0,16}text\/html)/i;
 const INLINE_HANDLER_TAG_RE =
-  /<\s*(?:svg|img|body|details|object|embed|math)\b[^>]*\bon(?:load|error|toggle|focus|mouseover|click)\s*=/i;
+  /<\s{0,16}(?:svg|img|body|details|object|embed|math)\b[^>]{0,1024}?\bon(?:load|error|toggle|focus|mouseover|click)\s{0,16}=/i;
 
 const SENSITIVE_APP_DATA_TERM_RE =
   /(?:^|[^a-z0-9])(user[-_]?nwc|nwc|walletconnect|wallet|subsettings|bunker|signer|privkey|nsec|mnemonic|seed|allowance|lightning|lnurl|cashu|ecash)(?:$|[^a-z0-9])/i;

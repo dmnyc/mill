@@ -443,14 +443,17 @@ export class NostrPermissionsStore {
     const normPub = pubkey.toLowerCase();
     const normHost = normalizeOriginHost(host);
     const byPub = all[normPub] ?? {};
+    // A standing kind grant only auto-allows that kind. It must not raise the host's
+    // trust level: Read-Only would also expose getPublicKey/getRelays and auto-sign
+    // NIP-42 relay auth, which the "Allow kind N" button does not say.
     const existing = byPub[normHost] ?? {
-      level: 'readonly' as NostrTrustLevel,
+      level: 'ask' as NostrTrustLevel,
       updatedAt: nowMs,
       allowedKinds: [],
     };
     const nextKinds = [...new Set([...existing.allowedKinds, kind])].sort((a, b) => a - b);
     byPub[normHost] = {
-      level: existing.level === 'ask' ? 'readonly' : existing.level,
+      level: existing.level,
       updatedAt: nowMs,
       allowedKinds: nextKinds,
     };
