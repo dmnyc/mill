@@ -845,7 +845,7 @@ export function NostrAccessAndHistory({
                           {entry.peerPubkey && (
                             <div className="flex items-center justify-between gap-2">
                               <span style={{ color: 'var(--text-subtle)' }}>Peer</span>
-                              <span className="font-mono text-[10px]">
+                              <span className="font-mono text-[10px] select-text cursor-text">
                                 {shortenHex(entry.peerPubkey, 10, 8)}
                               </span>
                             </div>
@@ -854,7 +854,7 @@ export function NostrAccessAndHistory({
                             <div className="flex items-center justify-between gap-2">
                               <span style={{ color: 'var(--text-subtle)' }}>Event ID</span>
                               <div className="flex items-center gap-1.5 min-w-0">
-                                <code className="font-mono text-[10px] truncate">
+                                <code className="font-mono text-[10px] truncate select-text cursor-text">
                                   {shortenHex(entry.eventId, 10, 8)}
                                 </code>
                                 <CopyButton

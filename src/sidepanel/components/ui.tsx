@@ -404,7 +404,7 @@ export function TelemetryNumber({
   return (
     <span
       className={[
-        'mill-telemetry inline-flex items-baseline gap-1.5 whitespace-nowrap',
+        'mill-telemetry inline-flex items-baseline gap-1.5 whitespace-nowrap select-text cursor-text',
         sizeClass,
         className,
       ].join(' ')}

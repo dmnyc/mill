@@ -129,7 +129,7 @@ export function ExplorerTab({ status, onStatusChange, onOpenSettings }: Explorer
   const nodeTone = getNodeStatusTone(node);
   const cleanLabel = node.label.replace(/\s*\(read-only\)\s*$/i, '').trim() || 'Scruple Node';
   const connectionLabel = node.readOnly
-    ? 'Scruple Explorer · Read-only'
+    ? 'Scruple Explorer'
     : `${cleanLabel} · Full node`;
 
   const headline = getHeroHeadline(node);
@@ -262,7 +262,7 @@ export function ExplorerTab({ status, onStatusChange, onOpenSettings }: Explorer
             <p className="text-[10px] font-medium truncate" style={{ color: 'var(--text-subtle)' }}>
               Mempool
             </p>
-            <p className="mill-telemetry text-xs font-semibold truncate">
+            <p className="mill-telemetry text-xs font-semibold truncate select-text cursor-text">
               {node.mempoolLen !== null ? node.mempoolLen.toLocaleString() : '—'}
             </p>
           </div>
@@ -271,7 +271,7 @@ export function ExplorerTab({ status, onStatusChange, onOpenSettings }: Explorer
             <p className="text-[10px] font-medium truncate" style={{ color: 'var(--text-subtle)' }}>
               Peers
             </p>
-            <p className="mill-telemetry text-xs font-semibold truncate">
+            <p className="mill-telemetry text-xs font-semibold truncate select-text cursor-text">
               {node.peerCount !== null ? node.peerCount.toLocaleString() : '—'}
             </p>
           </div>
@@ -281,7 +281,7 @@ export function ExplorerTab({ status, onStatusChange, onOpenSettings }: Explorer
               Maturity
             </p>
             <p
-              className="mill-telemetry text-xs font-semibold truncate"
+              className="mill-telemetry text-xs font-semibold truncate select-text cursor-text"
               title={
                 node.coinbaseMaturity !== null
                   ? `${node.coinbaseMaturity.toLocaleString()} blocks`
@@ -298,7 +298,10 @@ export function ExplorerTab({ status, onStatusChange, onOpenSettings }: Explorer
             <p className="text-[10px] font-medium truncate" style={{ color: 'var(--text-subtle)' }}>
               Dust
             </p>
-            <p className="mill-telemetry text-xs font-semibold truncate" title={dust.full}>
+            <p
+              className="mill-telemetry text-xs font-semibold truncate select-text cursor-text"
+              title={dust.full}
+            >
               {dust.short}
             </p>
           </div>

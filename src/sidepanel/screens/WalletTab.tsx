@@ -643,14 +643,17 @@ export function WalletTab({
         <div className="py-1">
           <button
             type="button"
-            onClick={() => onToggleUnit(nextUnit)}
+            onClick={() => {
+              if (window.getSelection()?.toString().trim()) return;
+              onToggleUnit(nextUnit);
+            }}
             aria-label={`Switch display unit to ${nextUnit === 'xsl' ? 'XSL' : 'grains'}`}
             title="Tap to switch between ℈ XSL and grains"
             className="mill-tactile group block w-full text-left cursor-pointer rounded-[var(--radius-control)] focus-visible:outline-offset-4"
           >
             <div className="overflow-x-auto">
               <HiddenValue hidden={metadata.hideBalances} size="lg" grains={5}>
-                <span className="mill-telemetry inline-flex items-baseline gap-1.5 whitespace-nowrap">
+                <span className="mill-telemetry inline-flex items-baseline gap-1.5 whitespace-nowrap select-text">
                   <span className="text-[30px] leading-[1.1] font-semibold tracking-tight">
                     {unit === 'xsl' ? (
                       <>
@@ -683,7 +686,7 @@ export function WalletTab({
                 style={{ color: 'var(--text-subtle)' }}
               >
                 <HiddenValue hidden={metadata.hideBalances} size="sm" grains={3}>
-                  <span>{formattedSecondary}</span>
+                  <span className="select-text">{formattedSecondary}</span>
                 </HiddenValue>
                 <ArrowLeftRight className="h-2.5 w-2.5 opacity-60 transition-opacity group-hover:opacity-100" />
               </span>
@@ -691,7 +694,7 @@ export function WalletTab({
                 <span className="font-mono text-[10px]" style={{ color: 'var(--warning-text)' }}>
                   · +{' '}
                   <HiddenValue hidden={metadata.hideBalances} size="sm" grains={2}>
-                    <span>{formattedImmature}</span>
+                    <span className="select-text">{formattedImmature}</span>
                   </HiddenValue>{' '}
                   immature
                 </span>
@@ -863,7 +866,7 @@ export function WalletTab({
                   style={{ color: 'var(--warning-text)' }}
                 />
                 <span className="truncate text-xs font-medium" style={{ color: 'var(--text-strong)' }}>
-                  Explorer mode (read-only) · Connect node
+                  Explorer mode · Connect node
                 </span>
               </span>
               <ChevronRight
@@ -928,7 +931,7 @@ export function WalletTab({
                       className="block max-w-full"
                     >
                       <code
-                        className="block truncate font-mono text-xs"
+                        className="block truncate font-mono text-xs select-text cursor-text"
                         style={{ color: 'var(--text-strong)' }}
                         title={activeAddressValue}
                       >
@@ -1072,7 +1075,7 @@ export function WalletTab({
 
                   <div className="shrink-0 text-right font-mono text-xs font-semibold whitespace-nowrap">
                     <HiddenValue hidden={metadata.hideBalances} size="sm" grains={3}>
-                      <span style={{ color: meta.color }}>
+                      <span className="select-text cursor-text" style={{ color: meta.color }}>
                         {meta.sign}
                         {formattedAmt}
                       </span>
@@ -1088,7 +1091,7 @@ export function WalletTab({
       {/* Explorer Mode Info Modal */}
       <Modal
         open={explorerModalOpen}
-        title="Explorer mode (read-only)"
+        title="Explorer mode"
         subtitle="Connected to explorer.scruple.money for balances and history."
         onClose={() => setExplorerModalOpen(false)}
       >
@@ -1205,7 +1208,7 @@ export function WalletTab({
                     className="max-w-full"
                   >
                     <code
-                      className="block break-all font-mono text-[11px]"
+                      className="block break-all font-mono text-[11px] select-all cursor-text"
                       style={{ color: 'var(--text-strong)' }}
                     >
                       {activeReceiveRecord?.address || primaryAddress}
@@ -1331,7 +1334,7 @@ export function WalletTab({
                 }}
               >
                 <code
-                  className="truncate font-mono text-[11px]"
+                  className="truncate font-mono text-[11px] select-all cursor-text"
                   style={{ color: 'var(--text-strong)' }}
                 >
                   {sendReceipt.txid}

@@ -1614,7 +1614,7 @@ export function NostrTab({
                   45 seconds.
                 </p>
                 <code
-                  className="block break-all rounded-lg border px-2.5 py-2 font-mono text-[11px]"
+                  className="block break-all rounded-lg border px-2.5 py-2 font-mono text-[11px] select-all cursor-text"
                   style={{
                     backgroundColor: 'var(--surface-card)',
                     borderColor: 'var(--border-default)',
@@ -1746,7 +1746,7 @@ export function NostrTab({
           {exportedNip49 ? (
             <div className="space-y-3">
               <code
-                className="block break-all rounded-xl border px-3 py-2.5 font-mono text-[11px]"
+                className="block break-all rounded-xl border px-3 py-2.5 font-mono text-[11px] select-all cursor-text"
                 style={{
                   backgroundColor: 'var(--surface-soft)',
                   borderColor: 'var(--border-default)',
@@ -2306,7 +2306,7 @@ export function NostrTab({
                 </div>
                 {activeHandle || activeProfile?.nip05 ? (
                   <p
-                    className="truncate font-mono text-[10px]"
+                    className="truncate font-mono text-[10px] select-text cursor-text"
                     style={{ color: 'var(--text-subtle)' }}
                   >
                     {[activeHandle, activeProfile?.nip05].filter(Boolean).join(' · ')}
@@ -2330,7 +2330,7 @@ export function NostrTab({
             {/* Bio + Lightning / Website metadata */}
             {activeProfile?.about ? (
               <p
-                className="text-[11px] leading-relaxed text-pretty"
+                className="text-[11px] leading-relaxed text-pretty select-text cursor-text"
                 style={{ color: 'var(--text-secondary)' }}
               >
                 {activeProfile.about}
@@ -2357,7 +2357,9 @@ export function NostrTab({
                     }}
                   >
                     <Zap className="h-2.5 w-2.5 shrink-0" style={{ color: 'var(--accent-strong)' }} />
-                    <span className="truncate max-w-[180px]">{activeProfile.lud16}</span>
+                    <span className="truncate max-w-[180px] select-text cursor-text">
+                      {activeProfile.lud16}
+                    </span>
                   </span>
                 )}
                 {activeProfile.website && (
@@ -2579,7 +2581,7 @@ export function NostrTab({
                   }}
                 >
                   <span
-                    className="min-w-0 flex-1 truncate font-mono text-[11px]"
+                    className="min-w-0 flex-1 truncate font-mono text-[11px] select-text cursor-text"
                     style={{ color: 'var(--text-strong)' }}
                     title={url}
                   >
@@ -3723,7 +3725,7 @@ export function NostrTab({
               />
             </div>
             <code
-              className="w-full break-all rounded-lg border px-2.5 py-2 font-mono text-[10px]"
+              className="w-full break-all rounded-lg border px-2.5 py-2 font-mono text-[10px] select-all cursor-text"
               style={{
                 backgroundColor: 'var(--surface-soft)',
                 borderColor: 'var(--border-default)',

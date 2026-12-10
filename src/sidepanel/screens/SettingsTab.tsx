@@ -556,9 +556,7 @@ export function SettingsTab({
                       style={{ color: 'var(--text-subtle)' }}
                     >
                       · {profile.network}
-                      {isReadOnlyProfile ? (
-                        <span style={{ color: 'var(--warning-text)' }}> · read-only</span>
-                      ) : profile.rpcToken ? (
+                      {!isReadOnlyProfile && profile.rpcToken ? (
                         <span style={{ color: 'var(--success-text)' }}> · auth</span>
                       ) : null}
                     </span>
@@ -692,7 +690,7 @@ export function SettingsTab({
                 }}
               >
                 <code
-                  className="min-w-0 flex-1 truncate font-mono text-[10px]"
+                  className="min-w-0 flex-1 truncate font-mono text-[10px] select-all cursor-text"
                   style={{ color: 'var(--text-subtle)' }}
                   title={cookieCopyCmd}
                 >

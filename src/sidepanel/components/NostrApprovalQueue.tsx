@@ -694,7 +694,7 @@ export const NostrApprovalQueue: React.FC<NostrApprovalQueueProps> = ({
                   <div className="mill-collapse" data-open={showRawJson ? 'true' : 'false'}>
                     <div className="mill-collapse-inner">
                       <pre
-                        className="mt-2 text-[10px] font-mono rounded-[var(--radius-control)] border p-2.5 overflow-x-auto max-h-40"
+                        className="mt-2 text-[10px] font-mono rounded-[var(--radius-control)] border p-2.5 overflow-x-auto max-h-40 select-text cursor-text"
                         style={{
                           backgroundColor: 'var(--surface-input)',
                           borderColor: 'var(--border-default)',

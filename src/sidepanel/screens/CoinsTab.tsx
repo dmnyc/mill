@@ -264,10 +264,13 @@ export function CoinsTab({ status, onStatusChange, onOpenSettings }: CoinsTabPro
                       style={{ color: 'var(--telemetry-fg)' }}
                     >
                       <HiddenValue hidden={metadata.hideBalances} size="sm" grains={3}>
-                        <span>{amountText}</span>
+                        <span className="select-text cursor-text">{amountText}</span>
                       </HiddenValue>
                     </div>
-                    <p className="font-mono text-[10px]" style={{ color: 'var(--text-subtle)' }}>
+                    <p
+                      className="font-mono text-[10px] select-text cursor-text"
+                      style={{ color: 'var(--text-subtle)' }}
+                    >
                       #{utxo.height.toLocaleString()}
                     </p>
                   </div>

@@ -59,7 +59,7 @@ export function RecoveryWords({
             <span
               className={[
                 'truncate transition-all',
-                revealed ? '' : 'blur-[5px] select-none',
+                revealed ? 'select-text cursor-text' : 'blur-[5px] select-none',
               ].join(' ')}
               style={{ color: 'var(--text-strong)' }}
             >
