@@ -71,7 +71,6 @@ export function UnlockScreen({
     try {
       const status = await walletClient.unlockVault(password);
       setPassword('');
-      pushToast('Vault unlocked', 'success');
       onUnlocked(status);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to unlock vault');

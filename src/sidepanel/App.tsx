@@ -62,31 +62,44 @@ function renderTabIcon(id: MainTabId, node: NodeStatusSnapshot) {
 }
 
 function MillSidePanelShell() {
-  const { pushToast } = useToast();
+  const { pushToast, hasActiveToast } = useToast();
   const [status, setStatus] = useState<EngineStatusSnapshot | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<MainTabId>('wallet');
   const [pendingPrompts, setPendingPrompts] = useState<PendingNostrPromptView[]>([]);
   const [promptsMinimized, setPromptsMinimized] = useState(false);
   const seenPromptIdsRef = useRef<Set<string>>(new Set());
+  const prevVaultStateRef = useRef<EngineStatusSnapshot['vaultState'] | null>(null);
 
   const tabs = getMainTabs(__MILL_MINING__);
+
+  const applyStatus = useCallback(
+    (next: EngineStatusSnapshot) => {
+      const prev = prevVaultStateRef.current;
+      prevVaultStateRef.current = next.vaultState;
+      if (prev === 'locked' && next.vaultState === 'unlocked') {
+        pushToast('Vault unlocked', 'success');
+      }
+      setStatus(next);
+    },
+    [pushToast],
+  );
 
   const refreshStatus = useCallback(async () => {
     try {
       const next = await walletClient.getStatus();
-      setStatus(next);
+      applyStatus(next);
       setLoadError(null);
     } catch (err) {
       setLoadError(err instanceof Error ? err.message : 'Unable to connect to Mill engine');
     }
-  }, []);
+  }, [applyStatus]);
 
   useEffect(() => {
     void refreshStatus();
     const unsubscribe = walletClient.subscribe((event) => {
       if (event.type === 'STATE_CHANGED') {
-        setStatus(event.snapshot);
+        applyStatus(event.snapshot);
       } else if (event.type === 'AUTO_LOCKED' && event.reason === 'inactivity') {
         pushToast('Vault auto-locked due to inactivity', 'info');
       }
@@ -104,7 +117,7 @@ function MillSidePanelShell() {
       unsubscribe();
       unsubscribePrompts();
     };
-  }, [refreshStatus, pushToast]);
+  }, [refreshStatus, applyStatus, pushToast]);
 
   const theme = status?.metadata.theme ?? 'dark';
   const ambientScene = status?.metadata.ambientScene ?? true;
@@ -132,23 +145,23 @@ function MillSidePanelShell() {
     async (patch: SettingsPatch) => {
       try {
         const next = await walletClient.updateSettings(patch);
-        setStatus(next);
+        applyStatus(next);
       } catch (err) {
         pushToast(err instanceof Error ? err.message : 'Failed to update settings', 'danger');
       }
     },
-    [pushToast],
+    [applyStatus, pushToast],
   );
 
   const handleLock = useCallback(async () => {
     try {
       const next = await walletClient.lockVault();
-      setStatus(next);
+      applyStatus(next);
       pushToast('Vault locked', 'info');
     } catch (err) {
       pushToast(err instanceof Error ? err.message : 'Failed to lock vault', 'danger');
     }
-  }, [pushToast]);
+  }, [applyStatus, pushToast]);
 
   const handlePromptUnlock = useCallback(async (password: string) => {
     const remaining = await walletClient.unlockNostrPrompts(password);
@@ -235,62 +248,68 @@ function MillSidePanelShell() {
 
       {status.vaultState === 'uninitialized' ? (
         <div className="relative z-10 flex-1 overflow-y-auto">
-          <OnboardingScreen onComplete={(next) => setStatus(next)} />
+          <OnboardingScreen onComplete={applyStatus} />
         </div>
       ) : status.vaultState === 'locked' ? (
         <div className="relative z-10 flex-1 overflow-y-auto">
           <UnlockScreen
             walletCount={status.wallets.length}
-            onUnlocked={(next) => setStatus(next)}
-            onReset={(next) => setStatus(next)}
+            onUnlocked={applyStatus}
+            onReset={applyStatus}
           />
         </div>
       ) : (
         <>
           {/* Calm Translucent Header */}
           <header
-            className="mill-chrome relative z-20 flex h-[var(--header-height)] shrink-0 items-center justify-between gap-2 border-b px-3.5"
+            className="mill-chrome relative z-20 flex h-[var(--header-height)] shrink-0 items-center border-b px-3.5"
             style={{ borderColor: 'var(--border-default)' }}
           >
-            <MillLogo className="h-6 w-auto shrink-0" accentStalk />
+            <div
+              data-toast-active={hasActiveToast ? 'true' : undefined}
+              aria-hidden={hasActiveToast || undefined}
+              className="mill-header-content flex w-full items-center justify-between gap-2"
+            >
+              <MillLogo className="h-6 w-auto shrink-0" accentStalk />
 
-            <div className="flex shrink-0 items-center gap-0.5">
-              <IconButton
-                quiet
-                label={
-                  status.metadata.hideBalances
-                    ? 'Show balances and addresses'
-                    : 'Hide balances and addresses'
-                }
-                active={status.metadata.hideBalances}
-                onClick={() =>
-                  void handleUpdateSettings({ hideBalances: !status.metadata.hideBalances })
-                }
-              >
-                {status.metadata.hideBalances ? (
-                  <EyeOff className="h-3.5 w-3.5" />
-                ) : (
-                  <Eye className="h-3.5 w-3.5" />
-                )}
-              </IconButton>
+              <div className="flex shrink-0 items-center gap-0.5">
+                <IconButton
+                  quiet
+                  label={
+                    status.metadata.hideBalances
+                      ? 'Show balances and addresses'
+                      : 'Hide balances and addresses'
+                  }
+                  active={status.metadata.hideBalances}
+                  onClick={() =>
+                    void handleUpdateSettings({ hideBalances: !status.metadata.hideBalances })
+                  }
+                >
+                  {status.metadata.hideBalances ? (
+                    <EyeOff className="h-3.5 w-3.5" />
+                  ) : (
+                    <Eye className="h-3.5 w-3.5" />
+                  )}
+                </IconButton>
 
-              <IconButton
-                quiet
-                label={theme === 'dark' ? 'Switch to Light Parchment' : 'Switch to Dark Umber'}
-                onClick={() =>
-                  void handleUpdateSettings({ theme: theme === 'dark' ? 'light' : 'dark' })
-                }
-              >
-                {theme === 'dark' ? (
-                  <Sun className="h-3.5 w-3.5" />
-                ) : (
-                  <Moon className="h-3.5 w-3.5" />
-                )}
-              </IconButton>
+                <IconButton
+                  quiet
+                  label={theme === 'dark' ? 'Switch to Light Parchment' : 'Switch to Dark Umber'}
+                  onClick={() =>
+                    void handleUpdateSettings({ theme: theme === 'dark' ? 'light' : 'dark' })
+                  }
+                >
+                  {theme === 'dark' ? (
+                    <Sun className="h-3.5 w-3.5" />
+                  ) : (
+                    <Moon className="h-3.5 w-3.5" />
+                  )}
+                </IconButton>
 
-              <IconButton quiet label="Lock vault" onClick={() => void handleLock()}>
-                <Lock className="h-3.5 w-3.5" />
-              </IconButton>
+                <IconButton quiet label="Lock vault" onClick={() => void handleLock()}>
+                  <Lock className="h-3.5 w-3.5" />
+                </IconButton>
+              </div>
             </div>
           </header>
 
@@ -300,32 +319,32 @@ function MillSidePanelShell() {
               <WalletTab
                 status={status}
                 onToggleUnit={(unit) => void handleUpdateSettings({ unit })}
-                onStatusChange={setStatus}
+                onStatusChange={applyStatus}
                 onOpenSettings={() => setActiveTab('settings')}
                 onOpenExplorer={!__MILL_MINING__ ? () => setActiveTab('explorer') : undefined}
               />
             ) : !__MILL_MINING__ && activeTab === 'explorer' ? (
               <ExplorerTab
                 status={status}
-                onStatusChange={setStatus}
+                onStatusChange={applyStatus}
                 onOpenSettings={() => setActiveTab('settings')}
               />
             ) : __MILL_MINING__ && activeTab === 'mine' ? (
-              <MineTabView status={status} onStatusChange={setStatus} />
+              <MineTabView status={status} onStatusChange={applyStatus} />
             ) : activeTab === 'coins' ? (
               <CoinsTab
                 status={status}
-                onStatusChange={setStatus}
+                onStatusChange={applyStatus}
                 onOpenSettings={() => setActiveTab('settings')}
               />
             ) : activeTab === 'nostr' ? (
-              <NostrTab status={status} onStatusChange={setStatus} />
+              <NostrTab status={status} onStatusChange={applyStatus} />
             ) : (
               <SettingsTab
                 status={status}
                 onUpdateSettings={handleUpdateSettings}
                 onLock={handleLock}
-                onStatusChange={setStatus}
+                onStatusChange={applyStatus}
               />
             )}
           </main>

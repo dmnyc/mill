@@ -676,6 +676,23 @@
   animation: mill-toast-out var(--dur-toast-out) both;
 }
 
+.mill-header-content {
+  opacity: 1;
+  transform: translateY(0);
+  transition:
+    opacity var(--dur-fast) var(--ease-out) 90ms,
+    transform var(--dur-fast) var(--ease-out) 90ms;
+}
+
+.mill-header-content[data-toast-active="true"] {
+  opacity: 0;
+  transform: translateY(-3px);
+  pointer-events: none;
+  transition:
+    opacity 100ms var(--ease-out) 0ms,
+    transform 100ms var(--ease-out) 0ms;
+}
+
 .mill-collapse {
   display: grid;
   grid-template-rows: 0fr;

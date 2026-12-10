@@ -11,6 +11,7 @@ interface ToastItem {
 
 interface ToastContextValue {
   pushToast: (message: string, tone?: ToastTone) => void;
+  hasActiveToast: boolean;
 }
 
 const TOAST_VISIBLE_MS = 2500;
@@ -59,8 +60,10 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     [dismissToast],
   );
 
+  const hasActiveToast = items.some((item) => !item.exiting);
+
   return (
-    <ToastContext.Provider value={{ pushToast }}>
+    <ToastContext.Provider value={{ pushToast, hasActiveToast }}>
       {children}
       <div
         aria-live="polite"
