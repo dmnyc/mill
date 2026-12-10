@@ -654,16 +654,25 @@ export function NostrTab({
     };
   }, [metadata.theme]);
 
+  // The engine sends a fresh identity object with every status snapshot (several per
+  // sync, plus setting toggles), so key the relay draft on stable values instead of the
+  // object: switching identity resets the draft; saved relays refresh it only while the
+  // user has no unsaved edits.
+  const activeIdentityId = activeNostrIdentity?.id ?? null;
+  const savedRelaysJson = activeNostrIdentity ? JSON.stringify(activeNostrIdentity.relays) : '';
+
   useEffect(() => {
-    if (activeNostrIdentity) {
-      setRelayDraft(structuredClone(activeNostrIdentity.relays));
-      setRelaysDirty(false);
-    } else {
+    setRelaysDirty(false);
+    if (activeIdentityId === null) {
       setRelayDraft({});
-      setRelaysDirty(false);
       setSubview('main');
     }
-  }, [activeNostrIdentity]);
+  }, [activeIdentityId]);
+
+  useEffect(() => {
+    if (relaysDirty) return;
+    setRelayDraft(savedRelaysJson ? (JSON.parse(savedRelaysJson) as NostrRelayMap) : {});
+  }, [savedRelaysJson, relaysDirty]);
 
   useEffect(() => {
     setEditBannerFailed(false);

@@ -994,6 +994,92 @@ describe('MillEngine protocol & lock/unlock/auto-lock transitions', () => {
     expect(cleared.entries).toHaveLength(0);
   });
 
+  it('finds funds past the old gap limit when restoring a phrase in Explorer mode', async () => {
+    const { deriveScrupleAddress, mnemonicToMasterSeedHex } = await import('../crypto/scruple-wasm');
+    const canonical24 = [...Array<string>(23).fill('abandon'), 'art'];
+    const masterSeedHex = await mnemonicToMasterSeedHex(canonical24);
+    // Receive chain uses even HD indexes, so index 20 is the 11th receive address:
+    // beyond the old Explorer scan (4 receive addresses) and node rescan (10).
+    const far = await deriveScrupleAddress(masterSeedHex, 20, 'mainnet');
+    const requested = new Set<string>();
+
+    const mockFetch: typeof fetch = async (input) => {
+      const url = String(input);
+      const json = (body: unknown) =>
+        new Response(JSON.stringify(body), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      if (url === 'https://explorer.scruple.money/api/info') {
+        return json({
+          height: 900,
+          header_height: 900,
+          tip_hash: 'ee'.repeat(32),
+          genesis_hash: '00'.repeat(32),
+          mempool_len: 0,
+          mempool_bytes: 0,
+          utxo_count: 500,
+          connected_peers: 8,
+          network: 'mainnet',
+          coinbase_maturity: 24,
+          block_reward: 100_000_000,
+          dust_floor: 5_000,
+          txindex: true,
+        });
+      }
+      if (url.startsWith('https://explorer.scruple.money/api/address/')) {
+        requested.add(url);
+        if (url.endsWith(encodeURIComponent(far.address))) {
+          return json({
+            address: far.address,
+            txCount: 1,
+            utxos: [
+              {
+                outpoint: { height: 850, tx_index: 1, out_index: 0 },
+                txid: 'cd'.repeat(32),
+                amount: 42_000_000,
+                addr_version: 1,
+                addr_hash: far.addrHashHex,
+                coinbase: false,
+                mature: true,
+              },
+            ],
+            history: [
+              {
+                txid: 'cd'.repeat(32),
+                direction: 'received',
+                amount: 42_000_000,
+                fee: 1_000,
+                block_height: 850,
+                timestamp: 1_796_500_000,
+                confirmations: 51,
+                coinbase: false,
+              },
+            ],
+          });
+        }
+        return json({ txCount: 0, utxos: [], history: [] });
+      }
+      return new Response('{}', { status: 404 });
+    };
+
+    const engine = new MillEngine({
+      localArea: new MemoryStorageArea(),
+      sessionArea: new MemoryStorageArea(),
+      kdfIterations: 100_000,
+      fetchImpl: mockFetch,
+    });
+    await engine.handle({
+      type: 'VAULT_CREATE',
+      payload: { password: 'gap-limit-pass', walletName: 'Restored', recoveryWords: canonical24 },
+    });
+
+    const synced = await engine.handle({ type: 'WALLET_SYNC', payload: { rescan: true } });
+    expect(synced.activeWallet?.balanceGrains).toBe('42000000');
+    // Scanning continues a full gap of 20 receive addresses past the funded one.
+    expect(requested.size).toBeGreaterThanOrEqual(20 + 11 + 20);
+  }, 60_000);
+
   it('bootstraps read-only balances and history via Scruple Explorer API and rejects TX_SEND', async () => {
     const { deriveScrupleAddress, mnemonicToMasterSeedHex } = await import('../crypto/scruple-wasm');
     const localArea = new MemoryStorageArea();

@@ -616,8 +616,23 @@ export function WalletTab({
     if (!activeWallet) return;
     setSendError(null);
 
-    if (!addressCheck?.valid) {
-      setSendError(addressCheck?.error ?? 'Enter a valid Scruple Bech32m recipient address.');
+    // Validate the exact text being sent at submit time. The live check is debounced,
+    // so its last result can describe an address the user has since edited.
+    const recipient = sendRecipient.trim();
+    let submitCheck: AddressValidationResult;
+    try {
+      submitCheck = recipient
+        ? await walletClient.validateAddress(recipient, metadata.network)
+        : { valid: false, error: 'Enter a valid Scruple Bech32m recipient address.' };
+    } catch (err) {
+      submitCheck = {
+        valid: false,
+        error: err instanceof Error ? err.message : 'Address validation failed',
+      };
+    }
+    if (!submitCheck.valid) {
+      setAddressCheck(submitCheck);
+      setSendError(submitCheck.error ?? 'Enter a valid Scruple Bech32m recipient address.');
       return;
     }
     if (parsedSendPreview.grains === null || parsedSendPreview.error) {
@@ -639,7 +654,7 @@ export function WalletTab({
     try {
       const res = await walletClient.sendTransaction({
         walletId: activeWallet.id,
-        toAddress: addressCheck.canonical ?? sendRecipient.trim(),
+        toAddress: submitCheck.canonical ?? recipient,
         amountGrains: parsedSendPreview.grains.toString(),
         feeRateGrainsPerByte: sendFeeRate,
       });
@@ -767,6 +782,7 @@ export function WalletTab({
   const needsSeedBackup = Boolean(activeWallet && activeWallet.backedUpAt === null);
   const canBroadcast =
     Boolean(addressCheck?.valid) &&
+    !validatingAddr &&
     parsedSendPreview.grains !== null &&
     !parsedSendPreview.error &&
     node.state === 'connected' &&

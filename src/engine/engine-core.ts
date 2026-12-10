@@ -106,10 +106,14 @@ import type {
 } from './protocol';
 import { WALLET_NAME_MAX_LENGTH } from './protocol';
 
-const FULL_RESCAN_GAP_LIMIT = 10;
-const INCREMENTAL_LOOKAHEAD = 4;
-const EXPLORER_RESCAN_GAP_LIMIT = 4;
-const EXPLORER_LOOKAHEAD = 2;
+// Unused-address gap per chain (receive / change). A first sync or rescan uses the
+// reference wallet's gap of 20 so a restored phrase finds funds at higher indexes;
+// routine syncs look 10 ahead. Derived lookahead records are cached per session
+// (see derivedAddressCache), so the wider window costs keygen once, not every sync.
+const FULL_RESCAN_GAP_LIMIT = 20;
+const INCREMENTAL_LOOKAHEAD = 10;
+const EXPLORER_RESCAN_GAP_LIMIT = 20;
+const EXPLORER_LOOKAHEAD = 10;
 const EXPLORER_MAX_CONCURRENCY = 3;
 const MAX_DISCOVERY_PER_CHAIN = 250;
 const DEFAULT_DUST_FLOOR_GRAINS = 5_000n;
@@ -187,6 +191,8 @@ export class MillEngine {
   private readonly listeners = new Set<EngineEventListener>();
   private readonly walletSyncById = new Map<string, WalletSyncSnapshot>();
   private readonly activeSyncPromises = new Map<string, Promise<EngineStatusSnapshot>>();
+  /** Session cache of derived (public) address records, keyed by wallet, network and index. */
+  private readonly derivedAddressCache = new Map<string, DerivedAddressRecord>();
 
   private initialized = false;
   private vaultExists = false;
@@ -642,15 +648,7 @@ export class MillEngine {
             for (const idx of batchIndices) {
               let rec = candidateByIndex.get(idx);
               if (!rec) {
-                const derived = await deriveScrupleAddress(masterSeedHex, idx, network);
-                rec = {
-                  index: idx,
-                  kind: idx % 2 === 0 ? 'receive' : 'change',
-                  addressHashHex: derived.addrHashHex.toLowerCase(),
-                  pubkeyHex: derived.pubkeyHex,
-                  address: derived.address,
-                  createdAt: ts,
-                };
+                rec = await this.deriveLookaheadRecord(wallet.id, masterSeedHex, idx, network, ts);
                 candidateByIndex.set(idx, rec);
               }
               checkedIndices.add(idx);
@@ -748,15 +746,7 @@ export class MillEngine {
             for (const idx of batchIndices) {
               let rec = candidateByIndex.get(idx);
               if (!rec) {
-                const derived = await deriveScrupleAddress(masterSeedHex, idx, network);
-                rec = {
-                  index: idx,
-                  kind: idx % 2 === 0 ? 'receive' : 'change',
-                  addressHashHex: derived.addrHashHex.toLowerCase(),
-                  pubkeyHex: derived.pubkeyHex,
-                  address: derived.address,
-                  createdAt: ts,
-                };
+                rec = await this.deriveLookaheadRecord(wallet.id, masterSeedHex, idx, network, ts);
                 candidateByIndex.set(idx, rec);
               }
               const h = rec.addressHashHex.toLowerCase();
@@ -2973,6 +2963,7 @@ export class MillEngine {
         this.unlockedAt = null;
         this.lastActivityAt = null;
         this.walletSyncById.clear();
+        this.derivedAddressCache.clear();
         this.metadata = await this.store.loadPublicMetadata();
         this.nodeState = this.buildDefaultNodeStatus(this.metadata);
         const status = this.getStatusSnapshot();
@@ -3001,6 +2992,29 @@ export class MillEngine {
     return false;
   }
 
+  private async deriveLookaheadRecord(
+    walletId: string,
+    masterSeedHex: string,
+    index: number,
+    network: ScrupleNetwork,
+    createdAt: number,
+  ): Promise<DerivedAddressRecord> {
+    const key = `${walletId}|${network}|${index}`;
+    const cached = this.derivedAddressCache.get(key);
+    if (cached) return { ...cached, createdAt };
+    const derived = await deriveScrupleAddress(masterSeedHex, index, network);
+    const rec: DerivedAddressRecord = {
+      index,
+      kind: index % 2 === 0 ? 'receive' : 'change',
+      addressHashHex: derived.addrHashHex.toLowerCase(),
+      pubkeyHex: derived.pubkeyHex,
+      address: derived.address,
+      createdAt,
+    };
+    this.derivedAddressCache.set(key, rec);
+    return { ...rec };
+  }
+
   private async lockInternal(reason: 'inactivity' | 'manual', at: number): Promise<void> {
     const wasUnlocked = this.getVaultState() === 'unlocked';
     this.unlockedPayload = null;
@@ -3008,6 +3022,7 @@ export class MillEngine {
     this.unlockedAt = null;
     this.lastActivityAt = null;
     this.walletSyncById.clear();
+    this.derivedAddressCache.clear();
     clearNostrCryptoCaches();
     await this.store.clearSession();
 
