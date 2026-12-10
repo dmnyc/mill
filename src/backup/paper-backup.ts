@@ -19,6 +19,39 @@ function truncateHeaderLabel(value: string, maxLen: number): string {
   return `${trimmed.slice(0, maxLen - 1).trimEnd()}\u2026`;
 }
 
+/**
+ * Warning panel sized to its wrapped body text. The body wraps to the panel's inner
+ * width (Helvetica body text averages just under half an em per character), and the panel grows with
+ * the line count so no line can spill past its border.
+ */
+function drawWarningBox(
+  pdf: SimplePdfWriter,
+  margin: number,
+  contentWidth: number,
+  top: number,
+  title: string,
+  body: string,
+  lineHeight: number,
+): number {
+  const padX = 14;
+  const bodySize = 8.5;
+  const titleBaseline = top + 18;
+  const bodyBaseline = titleBaseline + 14;
+  const maxChars = Math.floor((contentWidth - padX * 2) / (bodySize * 0.49));
+  const lines = pdf.wrapLines(body, maxChars);
+  const bottom = bodyBaseline + (lines.length - 1) * lineHeight + 12;
+
+  pdf.fillRect(margin, top, contentWidth, bottom - top, WARN_BG);
+  pdf.strokeRect(margin, top, contentWidth, bottom - top, WARN_INK, 0.9);
+  pdf.text(title, margin + padX, titleBaseline, { font: 'F2', size: 9.5, rgb: WARN_INK });
+  pdf.wrappedText(body, margin + padX, bodyBaseline, maxChars, lineHeight, {
+    font: 'F1',
+    size: bodySize,
+    rgb: UMBER_INK,
+  });
+  return bottom;
+}
+
 function drawHeaderBand(
   pdf: SimplePdfWriter,
   margin: number,
@@ -76,30 +109,24 @@ export function buildScruplePaperBackupPdf(input: ScruplePaperBackupInput): Uint
   );
 
   // Direct Security Warning
-  pdf.fillRect(margin, 114, contentWidth, 54, WARN_BG);
-  pdf.strokeRect(margin, 114, contentWidth, 54, WARN_INK, 0.9);
-  pdf.text('SECURITY WARNING — KEEP THIS SHEET OFFLINE AND PRIVATE', margin + 14, 132, {
-    font: 'F2',
-    size: 9.5,
-    rgb: WARN_INK,
-  });
-  pdf.wrappedText(
-    'Anyone who sees these 24 words can spend all Scruple (XSL) in this wallet forever. Store this printed sheet in a locked physical location. Never photograph it, upload it to cloud storage, or type it into any website.',
-    margin + 14,
-    146,
-    92,
+  drawWarningBox(
+    pdf,
+    margin,
+    contentWidth,
+    114,
+    'SECURITY WARNING — KEEP THIS SHEET OFFLINE AND PRIVATE',
+    'Anyone who sees these 24 words can spend all Scruple (XSL) in this wallet forever. Print this sheet, then delete the PDF file. Never store it on cloud servers or send it by email or chat. Keep the printed copy in a locked physical location, and never photograph it or type the words into any website.',
     11,
-    { font: 'F1', size: 8.5, rgb: UMBER_INK },
   );
 
   // 24-Word Recovery Grid (3 columns x 8 rows)
-  pdf.text('24-WORD BIP-39 RECOVERY PHRASE', margin, 194, {
+  pdf.text('24-WORD BIP-39 RECOVERY PHRASE', margin, 197, {
     font: 'F2',
     size: 10.5,
     rgb: UMBER_INK,
   });
 
-  const gridTop = 206;
+  const gridTop = 209;
   const cols = 3;
   const rows = 8;
   const colGap = 12;
@@ -196,25 +223,18 @@ export function buildNostrPaperBackupPdf(input: NostrPaperBackupInput): Uint8Arr
   );
 
   // Security Warning
-  pdf.fillRect(margin, 114, contentWidth, 62, WARN_BG);
-  pdf.strokeRect(margin, 114, contentWidth, 62, WARN_INK, 0.9);
-  pdf.text(
+  drawWarningBox(
+    pdf,
+    margin,
+    contentWidth,
+    114,
     isEncrypted
       ? 'ENCRYPTED KEY (NIP-49) — PASSWORD REQUIRED TO RESTORE'
       : 'PLAINTEXT SECRET KEY (NSEC) — TREAT LIKE CASH',
-    margin + 14,
-    132,
-    { font: 'F2', size: 9.5, rgb: WARN_INK },
-  );
-  pdf.wrappedText(
     isEncrypted
-      ? 'This ncryptsec1 key is encrypted with your NIP-49 passphrase (scrypt + XChaCha20-Poly1305). You MUST remember or separately store that passphrase to restore this Nostr identity. If you lose the passphrase, this key cannot be decrypted.'
-      : 'This nsec1 key is UNENCRYPTED. Anyone who scans this QR code or copies the text below gains permanent control over your Nostr identity and DMs. Store this paper in a locked physical location and never share or photograph it.',
-    margin + 14,
-    146,
-    92,
+      ? 'This ncryptsec1 key is encrypted with your NIP-49 passphrase (scrypt + XChaCha20-Poly1305). You MUST remember or separately store that passphrase; without it, this key cannot be decrypted. Print this sheet, then delete the PDF file. Never store it on cloud servers or send it by email or chat.'
+      : 'This nsec1 key is UNENCRYPTED. Anyone who scans this QR code or copies the text below gains permanent control over your Nostr identity and DMs. Print this sheet, then delete the PDF file. Never store it on cloud servers or send it by email or chat. Keep the printed copy in a locked physical location and never photograph it.',
     11.5,
-    { font: 'F1', size: 8.5, rgb: UMBER_INK },
   );
 
   // Public Key Section (npub)

@@ -117,23 +117,12 @@ export class SimplePdfWriter {
     );
   }
 
-  wrappedText(
-    value: string,
-    x: number,
-    y: number,
-    maxCharsPerLine: number,
-    lineHeight: number,
-    options?: {
-      font?: PdfFontId;
-      size?: number;
-      rgb?: [number, number, number];
-      breakWords?: boolean;
-    },
-  ): number {
+  /** Split text into lines the same way `wrappedText` draws it, so callers can size boxes first. */
+  wrapLines(value: string, maxCharsPerLine: number, breakWords = false): string[] {
     const clean = sanitizePdfText(value);
     const lines: string[] = [];
 
-    if (options?.breakWords) {
+    if (breakWords) {
       for (let i = 0; i < clean.length; i += maxCharsPerLine) {
         lines.push(clean.slice(i, i + maxCharsPerLine));
       }
@@ -152,6 +141,23 @@ export class SimplePdfWriter {
       }
       if (current) lines.push(current);
     }
+    return lines;
+  }
+
+  wrappedText(
+    value: string,
+    x: number,
+    y: number,
+    maxCharsPerLine: number,
+    lineHeight: number,
+    options?: {
+      font?: PdfFontId;
+      size?: number;
+      rgb?: [number, number, number];
+      breakWords?: boolean;
+    },
+  ): number {
+    const lines = this.wrapLines(value, maxCharsPerLine, options?.breakWords);
 
     let cursorY = y;
     for (const line of lines) {

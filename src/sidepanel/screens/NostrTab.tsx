@@ -2018,6 +2018,10 @@ export function NostrTab({
                     ? 'The PDF will contain your npub and scrypt-encrypted ncryptsec QR code.'
                     : 'Anyone holding this printed page or file can take full control of your Nostr identity.'}
                 </p>
+                <p className="text-pretty">
+                  Never store this PDF on cloud servers (iCloud, Google Drive, Dropbox) or send it
+                  by email or chat.
+                </p>
               </div>
               <label className="flex items-start gap-2.5 cursor-pointer">
                 <input
@@ -2030,8 +2034,8 @@ export function NostrTab({
                   className="text-[11px] leading-relaxed text-pretty"
                   style={{ color: 'var(--text-secondary)' }}
                 >
-                  I will print or store this PDF offline and delete the temporary browser download
-                  immediately after.
+                  I will print or store this PDF offline, delete the browser download right after,
+                  and never upload it to the cloud or send it by email or chat.
                 </span>
               </label>
               {pdfError && <ErrorText>{pdfError}</ErrorText>}

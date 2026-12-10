@@ -58,7 +58,7 @@ function downloadBase64Pdf(filename: string, base64: string): void {
   for (let i = 0; i < binary.length; i += 1) {
     bytes[i] = binary.charCodeAt(i);
   }
-  downloadBlob(filename, new Blob([bytes], { type: 'application/pdf' }));
+  downloadBlob(filename, new Blob([new Uint8Array(bytes)], { type: 'application/pdf' }));
 }
 
 export interface SettingsTabProps {
@@ -158,6 +158,7 @@ export function SettingsTab({
   // Scruple Paper PDF Backup modal
   const [pdfModalOpen, setPdfModalOpen] = useState(false);
   const [pdfVaultPass, setPdfVaultPass] = useState('');
+  const [pdfAck, setPdfAck] = useState(false);
   const [pdfError, setPdfError] = useState<string | null>(null);
   const [pdfBusy, setPdfBusy] = useState(false);
 
@@ -370,6 +371,10 @@ export function SettingsTab({
 
   async function handleDownloadScruplePdf(e: FormEvent) {
     e.preventDefault();
+    if (!pdfAck) {
+      setPdfError('Confirm how you will handle the PDF before downloading.');
+      return;
+    }
     if (!pdfVaultPass) {
       setPdfError('Enter your Mill vault password to authorize paper backup export.');
       return;
@@ -915,6 +920,7 @@ export function SettingsTab({
             type="button"
             onClick={() => {
               setPdfVaultPass('');
+              setPdfAck(false);
               setPdfError(null);
               setPdfModalOpen(true);
             }}
@@ -1222,6 +1228,36 @@ export function SettingsTab({
             </span>{' '}
             with its 24-word recovery grid and primary receive address QR code.
           </p>
+          <div
+            className="rounded-xl border p-3 space-y-1.5 text-[11px] leading-relaxed text-pretty"
+            style={{
+              backgroundColor: 'var(--danger-soft)',
+              borderColor: 'var(--danger-border)',
+              color: 'var(--danger-text)',
+            }}
+          >
+            <p className="font-semibold">This PDF holds your recovery phrase in plain text</p>
+            <p>
+              Anyone with the file or the printed page can take your funds. Print it, then delete
+              the PDF and empty your downloads. Never store it on cloud servers (iCloud, Google
+              Drive, Dropbox) or send it by email or chat.
+            </p>
+          </div>
+          <label className="flex items-start gap-2.5 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={pdfAck}
+              onChange={(e) => setPdfAck(e.target.checked)}
+              className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--accent)]"
+            />
+            <span
+              className="text-[11px] leading-relaxed text-pretty"
+              style={{ color: 'var(--text-secondary)' }}
+            >
+              I will print this PDF, delete the file right after, and never upload it to the cloud
+              or send it by email or chat.
+            </span>
+          </label>
           <Field label="Confirm Mill Vault Password" htmlFor="mill-scruple-pdf-pass">
             <Input
               id="mill-scruple-pdf-pass"
@@ -1236,7 +1272,13 @@ export function SettingsTab({
             <Button variant="secondary" fullWidth onClick={() => setPdfModalOpen(false)}>
               Cancel
             </Button>
-            <Button type="submit" variant="primary" fullWidth loading={pdfBusy}>
+            <Button
+              type="submit"
+              variant="primary"
+              fullWidth
+              disabled={!pdfAck}
+              loading={pdfBusy}
+            >
               <FileDown className="h-3.5 w-3.5" />
               <span>Download PDF</span>
             </Button>
