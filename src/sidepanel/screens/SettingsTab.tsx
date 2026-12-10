@@ -1134,7 +1134,6 @@ export function SettingsTab({
       >
         <RecoveryWords
           words={exportedWords}
-          defaultRevealed={false}
           onCopied={() => pushToast('Recovery phrase copied', 'warning')}
         />
       </Modal>

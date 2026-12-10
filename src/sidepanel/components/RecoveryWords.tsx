@@ -17,24 +17,19 @@ export function RecoveryWords({
 
   return (
     <div className="space-y-2.5">
-      <div className="flex items-center justify-between gap-2">
-        <span
-          className="text-[11px] font-medium uppercase tracking-wide"
-          style={{ color: 'var(--text-secondary)' }}
-        >
-          24-Word Recovery Phrase
-        </span>
-        <div className="flex items-center gap-1.5">
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() => setRevealed((v) => !v)}
-          >
-            {revealed ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
-            <span>{revealed ? 'Hide' : 'Reveal'}</span>
-          </Button>
-          <CopyButton value={words.join(' ')} label="Copy" onCopied={onCopied} />
-        </div>
+      {/* Title and actions on separate full-width rows so nothing squeezes in a narrow panel. */}
+      <p
+        className="text-[11px] font-medium uppercase tracking-wide"
+        style={{ color: 'var(--text-secondary)' }}
+      >
+        24-word recovery phrase
+      </p>
+      <div className="grid grid-cols-2 gap-2">
+        <Button variant="secondary" size="sm" fullWidth onClick={() => setRevealed((v) => !v)}>
+          {revealed ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+          <span>{revealed ? 'Hide words' : 'Reveal words'}</span>
+        </Button>
+        <CopyButton value={words.join(' ')} label="Copy" onCopied={onCopied} fullWidth />
       </div>
 
       <div

@@ -1,6 +1,7 @@
 import { FileDown, PenLine } from 'lucide-react';
 import { useState } from 'react';
 import { useToast } from './Toast';
+import { Button } from './ui';
 
 export const BLANK_SHEET_FILENAME = 'mill-blank-recovery-sheet.pdf';
 
@@ -45,31 +46,22 @@ export function BlankSheetPrompt() {
   const { busy, download } = useBlankSheetDownload();
   return (
     <div
-      className="flex items-center gap-3 rounded-xl border p-3"
+      className="space-y-2.5 rounded-xl border p-3"
       style={{ backgroundColor: 'var(--surface-soft)', borderColor: 'var(--border-default)' }}
     >
-      <PenLine className="h-4 w-4 shrink-0" style={{ color: 'var(--accent-strong)' }} />
-      <div className="min-w-0 flex-1">
+      <div className="flex items-center gap-2">
+        <PenLine className="h-4 w-4 shrink-0" style={{ color: 'var(--accent-strong)' }} />
         <p className="text-xs font-semibold" style={{ color: 'var(--text-strong)' }}>
           Write it on paper
         </p>
-        <p className="text-[11px] leading-snug text-pretty" style={{ color: 'var(--text-secondary)' }}>
-          Print a blank recovery sheet and copy the words by hand. It contains no keys.
-        </p>
       </div>
-      <button
-        type="button"
-        onClick={() => void download()}
-        disabled={busy}
-        className="inline-flex shrink-0 items-center gap-1 rounded-lg border px-2.5 py-1.5 text-[11px] font-semibold cursor-pointer disabled:opacity-60"
-        style={{
-          borderColor: 'var(--border-default)',
-          color: 'var(--accent-strong)',
-        }}
-      >
-        <FileDown className={`h-3.5 w-3.5 ${busy ? 'animate-pulse' : ''}`} aria-hidden />
-        <span>Get sheet</span>
-      </button>
+      <p className="text-[11px] leading-relaxed text-pretty" style={{ color: 'var(--text-secondary)' }}>
+        Print a blank recovery sheet and copy the words by hand. The sheet contains no keys.
+      </p>
+      <Button variant="secondary" size="sm" fullWidth onClick={() => void download()} loading={busy}>
+        <FileDown className="h-3.5 w-3.5" aria-hidden />
+        <span>Download blank sheet</span>
+      </Button>
     </div>
   );
 }

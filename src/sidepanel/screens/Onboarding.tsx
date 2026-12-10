@@ -219,7 +219,6 @@ export function OnboardingScreen({ onComplete }: OnboardingScreenProps) {
 
         <RecoveryWords
           words={createdState.words}
-          defaultRevealed
           onCopied={() => pushToast('Recovery words copied', 'warning')}
         />
 

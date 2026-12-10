@@ -2131,7 +2131,6 @@ export function WalletTab({
             </p>
             <RecoveryWords
               words={addedWords}
-              defaultRevealed
               onCopied={() => pushToast('Recovery words copied', 'warning')}
             />
             <BlankSheetPrompt />
@@ -2321,7 +2320,6 @@ export function WalletTab({
 
             <RecoveryWords
               words={backupWords}
-              defaultRevealed
               onCopied={() => pushToast('Recovery words copied', 'warning')}
             />
             <BlankSheetPrompt />
