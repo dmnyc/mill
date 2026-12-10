@@ -4,6 +4,7 @@ import {
   ArrowLeftRight,
   ArrowRight,
   ArrowUpRight,
+  Check,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
@@ -11,6 +12,7 @@ import {
   Eye,
   EyeOff,
   KeyRound,
+  Link2,
   Plus,
   RefreshCw,
   ScanLine,
@@ -162,6 +164,91 @@ function historyDirectionMeta(direction: WalletHistoryRecord['direction']) {
         bg: 'var(--surface-soft)',
       };
   }
+}
+
+const EXPLORER_BASE_URL = 'https://explorer.scruple.money';
+
+function explorerTxUrl(txid: string): string {
+  return `${EXPLORER_BASE_URL}/tx/${encodeURIComponent(txid.toLowerCase())}`;
+}
+
+function TxExplorerActions({
+  txid,
+  onCopiedLink,
+  size = 'xs',
+}: {
+  txid: string;
+  onCopiedLink: () => void;
+  size?: 'xs' | 'sm';
+}) {
+  const [copied, setCopied] = useState(false);
+  const [hasInteracted, setHasInteracted] = useState(false);
+  const timerRef = useRef<number | null>(null);
+  const url = explorerTxUrl(txid);
+
+  useEffect(() => {
+    return () => {
+      if (timerRef.current !== null) {
+        window.clearTimeout(timerRef.current);
+      }
+    };
+  }, []);
+
+  async function handleCopyLink() {
+    try {
+      await navigator.clipboard.writeText(url);
+      setHasInteracted(true);
+      setCopied(true);
+      onCopiedLink();
+      if (timerRef.current !== null) {
+        window.clearTimeout(timerRef.current);
+      }
+      timerRef.current = window.setTimeout(() => {
+        setCopied(false);
+        timerRef.current = null;
+      }, 1600);
+    } catch {
+      // Clipboard API may be blocked in insecure contexts.
+    }
+  }
+
+  const btnSize =
+    size === 'sm'
+      ? 'h-7 w-7 rounded-[var(--radius-control)]'
+      : 'h-5 w-5 rounded-[var(--radius-chip)]';
+  const iconSize = size === 'sm' ? 'h-3.5 w-3.5' : 'h-3 w-3';
+  const variantClass =
+    size === 'sm' ? 'mill-icon-btn border' : 'mill-icon-btn mill-icon-btn-quiet border';
+
+  return (
+    <span className="inline-flex shrink-0 items-center gap-0.5">
+      <button
+        type="button"
+        onClick={() => void handleCopyLink()}
+        aria-label={copied ? 'Explorer link copied' : 'Copy Scruple Explorer link'}
+        title={copied ? 'Explorer link copied' : 'Copy Scruple Explorer link'}
+        data-active={copied ? 'true' : undefined}
+        className={`${variantClass} inline-flex ${btnSize} shrink-0 items-center justify-center cursor-pointer`}
+      >
+        <span
+          key={copied ? 'check' : 'link'}
+          className={hasInteracted ? 'inline-flex shrink-0 mill-pop' : 'inline-flex shrink-0'}
+        >
+          {copied ? <Check className={iconSize} /> : <Link2 className={iconSize} />}
+        </span>
+      </button>
+      <a
+        href={url}
+        target="_blank"
+        rel="noopener noreferrer"
+        aria-label="View on Scruple Explorer"
+        title="View on Scruple Explorer"
+        className={`${variantClass} inline-flex ${btnSize} shrink-0 items-center justify-center`}
+      >
+        <ExternalLink className={iconSize} />
+      </a>
+    </span>
+  );
 }
 
 export function WalletTab({
@@ -1277,12 +1364,16 @@ export function WalletTab({
                             : `${tx.confirmations.toLocaleString()} conf`}
                         </span>
                       </div>
-                      <div className="mt-0.5 flex items-center">
+                      <div className="mt-0.5 flex items-center gap-1">
                         <InlineCopyText
                           value={tx.txid}
-                          display={shortHash(tx.txid, 8, 6)}
+                          display={shortHash(tx.txid, 6, 4)}
                           label="Copy transaction ID"
                           onCopied={() => pushToast('Transaction ID copied', 'success')}
+                        />
+                        <TxExplorerActions
+                          txid={tx.txid}
+                          onCopiedLink={() => pushToast('Explorer link copied', 'success')}
                         />
                       </div>
                     </div>
@@ -1554,12 +1645,19 @@ export function WalletTab({
                 >
                   {sendReceipt.txid}
                 </code>
-                <CopyButton
-                  value={sendReceipt.txid}
-                  label="Copy txid"
-                  compact
-                  onCopied={() => pushToast('Transaction ID copied', 'success')}
-                />
+                <div className="flex shrink-0 items-center gap-1">
+                  <CopyButton
+                    value={sendReceipt.txid}
+                    label="Copy txid"
+                    compact
+                    onCopied={() => pushToast('Transaction ID copied', 'success')}
+                  />
+                  <TxExplorerActions
+                    txid={sendReceipt.txid}
+                    size="sm"
+                    onCopiedLink={() => pushToast('Explorer link copied', 'success')}
+                  />
+                </div>
               </div>
             </div>
 
