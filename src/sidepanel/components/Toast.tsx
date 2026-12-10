@@ -6,58 +6,129 @@ interface ToastItem {
   id: number;
   message: string;
   tone: ToastTone;
+  replaceKey?: string;
+  bump: number;
   exiting: boolean;
 }
 
 interface ToastContextValue {
-  pushToast: (message: string, tone?: ToastTone) => void;
+  pushToast: (message: string, tone?: ToastTone, replaceKey?: string) => void;
   hasActiveToast: boolean;
 }
 
 const TOAST_VISIBLE_MS = 2500;
 const TOAST_EXIT_MS = 240;
+const CLIPBOARD_TOAST_RE = /\bcopied\b/i;
 
 const ToastContext = createContext<ToastContextValue | null>(null);
 
 export function ToastProvider({ children }: { children: ReactNode }) {
   const [items, setItems] = useState<ToastItem[]>([]);
-  const timersRef = useRef<Set<number>>(new Set());
+  const itemsRef = useRef<ToastItem[]>([]);
+  const nextIdRef = useRef(1);
+  const exitTimersRef = useRef<Map<number, number>>(new Map());
+  const removeTimersRef = useRef<Map<number, number>>(new Map());
+
+  const commitItems = useCallback((next: ToastItem[]) => {
+    itemsRef.current = next;
+    setItems(next);
+  }, []);
+
+  const clearTimersFor = useCallback((id: number) => {
+    const exitTimer = exitTimersRef.current.get(id);
+    if (exitTimer !== undefined) {
+      window.clearTimeout(exitTimer);
+      exitTimersRef.current.delete(id);
+    }
+    const removeTimer = removeTimersRef.current.get(id);
+    if (removeTimer !== undefined) {
+      window.clearTimeout(removeTimer);
+      removeTimersRef.current.delete(id);
+    }
+  }, []);
 
   useEffect(() => {
-    const timers = timersRef.current;
+    const exitTimers = exitTimersRef.current;
+    const removeTimers = removeTimersRef.current;
     return () => {
-      for (const timer of timers) {
+      for (const timer of exitTimers.values()) {
         window.clearTimeout(timer);
       }
-      timers.clear();
+      for (const timer of removeTimers.values()) {
+        window.clearTimeout(timer);
+      }
+      exitTimers.clear();
+      removeTimers.clear();
     };
   }, []);
 
-  const dismissToast = useCallback((id: number) => {
-    setItems((prev) => {
-      const target = prev.find((item) => item.id === id);
-      if (!target || target.exiting) return prev;
-      return prev.map((item) => (item.id === id ? { ...item, exiting: true } : item));
-    });
-    const removeTimer = window.setTimeout(() => {
-      timersRef.current.delete(removeTimer);
-      setItems((prev) => prev.filter((item) => item.id !== id));
-    }, TOAST_EXIT_MS);
-    timersRef.current.add(removeTimer);
-  }, []);
+  const dismissToast = useCallback(
+    (id: number) => {
+      const target = itemsRef.current.find((item) => item.id === id);
+      if (!target || target.exiting) return;
 
-  const pushToast = useCallback(
-    (message: string, tone: ToastTone = 'info') => {
-      const id = Date.now() + Math.floor(Math.random() * 1000);
-      setItems((prev) => [{ id, message, tone, exiting: false }, ...prev.slice(0, 2)]);
+      clearTimersFor(id);
+      commitItems(
+        itemsRef.current.map((item) => (item.id === id ? { ...item, exiting: true } : item)),
+      );
 
+      const removeTimer = window.setTimeout(() => {
+        removeTimersRef.current.delete(id);
+        commitItems(itemsRef.current.filter((item) => item.id !== id));
+      }, TOAST_EXIT_MS);
+      removeTimersRef.current.set(id, removeTimer);
+    },
+    [clearTimersFor, commitItems],
+  );
+
+  const scheduleAutoDismiss = useCallback(
+    (id: number) => {
+      clearTimersFor(id);
       const exitTimer = window.setTimeout(() => {
-        timersRef.current.delete(exitTimer);
+        exitTimersRef.current.delete(id);
         dismissToast(id);
       }, TOAST_VISIBLE_MS);
-      timersRef.current.add(exitTimer);
+      exitTimersRef.current.set(id, exitTimer);
     },
-    [dismissToast],
+    [clearTimersFor, dismissToast],
+  );
+
+  const pushToast = useCallback(
+    (message: string, tone: ToastTone = 'info', replaceKey?: string) => {
+      const resolvedKey = replaceKey ?? (CLIPBOARD_TOAST_RE.test(message) ? 'clipboard' : undefined);
+      const current = itemsRef.current;
+
+      const existing = current.find((item) => {
+        if (resolvedKey && item.replaceKey === resolvedKey) return true;
+        return !item.exiting && item.message === message && item.tone === tone;
+      });
+
+      if (existing) {
+        const updated: ToastItem = {
+          ...existing,
+          message,
+          tone,
+          replaceKey: resolvedKey,
+          bump: existing.bump + 1,
+          exiting: false,
+        };
+        commitItems([updated, ...current.filter((item) => item.id !== existing.id)]);
+        scheduleAutoDismiss(existing.id);
+        return;
+      }
+
+      const id = nextIdRef.current++;
+      const trimmed = current.slice(0, 2);
+      for (const dropped of current.slice(2)) {
+        clearTimersFor(dropped.id);
+      }
+      commitItems([
+        { id, message, tone, replaceKey: resolvedKey, bump: 0, exiting: false },
+        ...trimmed,
+      ]);
+      scheduleAutoDismiss(id);
+    },
+    [clearTimersFor, commitItems, scheduleAutoDismiss],
   );
 
   const hasActiveToast = items.some((item) => !item.exiting);
@@ -108,11 +179,20 @@ export function ToastProvider({ children }: { children: ReactNode }) {
               }}
             >
               <span
-                aria-hidden="true"
-                className="h-1.5 w-1.5 shrink-0 rounded-full"
-                style={{ backgroundColor: dotVar }}
-              />
-              <span className="min-w-0 text-pretty">{item.message}</span>
+                key={item.bump}
+                className={
+                  item.bump > 0
+                    ? 'mill-pop inline-flex min-w-0 items-center justify-center gap-2'
+                    : 'inline-flex min-w-0 items-center justify-center gap-2'
+                }
+              >
+                <span
+                  aria-hidden="true"
+                  className="h-1.5 w-1.5 shrink-0 rounded-full"
+                  style={{ backgroundColor: dotVar }}
+                />
+                <span className="min-w-0 text-pretty">{item.message}</span>
+              </span>
             </button>
           );
         })}
