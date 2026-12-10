@@ -1,15 +1,18 @@
 import {
   Archive,
+  Bug,
   Check,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
+  Code,
   ExternalLink,
   Eclipse,
   Eye,
   FileDown,
   PenLine,
   FileKey2,
+  FileText,
   KeyRound,
   Lock,
   Moon,
@@ -68,6 +71,32 @@ export interface SettingsTabProps {
   onUpdateSettings: (patch: SettingsPatch) => Promise<void>;
   onLock: () => Promise<void>;
   onStatusChange: (next: EngineStatusSnapshot) => void;
+}
+
+const MILL_REPO_URL = 'https://github.com/dmnyc/mill';
+
+/**
+ * New-issue link with the version and browser pre-filled. Only public build info goes
+ * in the URL; the user sees and edits everything before submitting on GitHub.
+ */
+function buildIssueUrl(version: string, target: 'chrome' | 'firefox'): string {
+  const browser = target === 'firefox' ? 'Firefox' : 'Chrome';
+  const body = [
+    '**What happened?**',
+    '',
+    '',
+    '**What did you expect?**',
+    '',
+    '',
+    '**Steps to reproduce**',
+    '1. ',
+    '',
+    '---',
+    `Mill v${version} · ${browser}`,
+    '',
+    '_Please do not paste recovery words, nsec keys, passwords, or RPC tokens._',
+  ].join('\n');
+  return `${MILL_REPO_URL}/issues/new?body=${encodeURIComponent(body)}`;
 }
 
 const AUTO_LOCK_OPTIONS = [
@@ -945,6 +974,26 @@ export function SettingsTab({
 
           <button
             type="button"
+            onClick={() => void blankSheet.download()}
+            disabled={blankSheet.busy}
+            className="mill-row-interactive w-full py-2.5 px-1 flex items-center justify-between gap-3 text-left cursor-pointer"
+          >
+            <span className="inline-flex items-center gap-2.5 min-w-0">
+              <PenLine className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--text-subtle)' }} />
+              <span className="min-w-0">
+                <span className="block text-xs font-medium" style={{ color: 'var(--text-strong)' }}>
+                  Blank recovery sheet
+                </span>
+                <span className="block text-[11px]" style={{ color: 'var(--text-subtle)' }}>
+                  Print it and write your 24 words by hand
+                </span>
+              </span>
+            </span>
+            <FileDown className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--text-subtle)' }} />
+          </button>
+
+          <button
+            type="button"
             onClick={() => {
               setArchiveMode('export');
               setArchivePass('');
@@ -966,26 +1015,6 @@ export function SettingsTab({
               </span>
             </span>
             <ChevronRight className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--text-subtle)' }} />
-          </button>
-
-          <button
-            type="button"
-            onClick={() => void blankSheet.download()}
-            disabled={blankSheet.busy}
-            className="mill-row-interactive w-full py-2.5 px-1 flex items-center justify-between gap-3 text-left cursor-pointer"
-          >
-            <span className="inline-flex items-center gap-2.5 min-w-0">
-              <PenLine className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--text-subtle)' }} />
-              <span className="min-w-0">
-                <span className="block text-xs font-medium" style={{ color: 'var(--text-strong)' }}>
-                  Blank recovery sheet
-                </span>
-                <span className="block text-[11px]" style={{ color: 'var(--text-subtle)' }}>
-                  Print it and write your 24 words by hand
-                </span>
-              </span>
-            </span>
-            <FileDown className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--text-subtle)' }} />
           </button>
 
           <button
@@ -1026,6 +1055,62 @@ export function SettingsTab({
             <Trash2 className="h-3.5 w-3.5" />
             <span>Reset vault</span>
           </Button>
+        </div>
+
+      </section>
+
+      {/* Help & feedback */}
+      <section className="space-y-3">
+        <h2 className="mill-section-title px-0.5">Help &amp; feedback</h2>
+
+        <div className="mill-list">
+          {[
+            {
+              href: buildIssueUrl(status.version, status.target),
+              Icon: Bug,
+              title: 'Report an issue',
+              detail: 'Open a GitHub issue with your Mill version filled in',
+            },
+            {
+              href: MILL_REPO_URL,
+              Icon: Code,
+              title: 'Source code',
+              detail: 'github.com/dmnyc/mill',
+            },
+            {
+              href: `${MILL_REPO_URL}/blob/main/PRIVACY.md`,
+              Icon: FileText,
+              title: 'Privacy policy',
+              detail: 'What Mill stores and what it sends',
+            },
+          ].map(({ href, Icon, title, detail }) => (
+            <a
+              key={title}
+              href={href}
+              target="_blank"
+              rel="noreferrer"
+              className="mill-row-interactive w-full py-2.5 px-1 flex items-center justify-between gap-3 text-left"
+            >
+              <span className="inline-flex items-center gap-2.5 min-w-0">
+                <Icon className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--text-subtle)' }} />
+                <span className="min-w-0">
+                  <span
+                    className="block text-xs font-medium"
+                    style={{ color: 'var(--text-strong)' }}
+                  >
+                    {title}
+                  </span>
+                  <span className="block text-[11px]" style={{ color: 'var(--text-subtle)' }}>
+                    {detail}
+                  </span>
+                </span>
+              </span>
+              <ExternalLink
+                className="h-3 w-3 shrink-0"
+                style={{ color: 'var(--text-subtle)' }}
+              />
+            </a>
+          ))}
         </div>
 
         <div
