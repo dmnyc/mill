@@ -1138,8 +1138,8 @@ const previewFallbackClient = (() => {
           npub: 'npub1u3538rnda4ze2uanytmhzr2vnr39ynpg8rzkn8zpc26rux6y3wzq36x6e0',
           alreadyImported: false,
           profile: {
-            displayName: 'anon',
-            name: 'anon',
+            displayName: 'Riley Mills',
+            name: 'rileymills',
             about: 'Milling grain, signing notes.',
           },
           relays: {

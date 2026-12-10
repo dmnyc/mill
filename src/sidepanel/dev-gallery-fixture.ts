@@ -275,7 +275,7 @@ export function buildDevGalleryState(
 
   const primaryIdentity: NostrIdentitySummary = {
     id: 'nostr-demo-1',
-    name: 'anon',
+    name: 'Riley Mills',
     pubkey: DEMO_PRIMARY_PUBKEY,
     npub: DEMO_PRIMARY_NPUB,
     createdAt: now - 12 * day,
@@ -287,8 +287,8 @@ export function buildDevGalleryState(
     },
     backedUpAt: now - 12 * day,
     profile: {
-      displayName: 'anon',
-      name: 'anon',
+      displayName: 'Riley Mills',
+      name: 'rileymills',
       about: `Milling grain, signing notes. #Scruple #Nostr\nAlt: nostr:${DEMO_WORK_NPUB}`,
       updatedAt: now - 2 * day,
     },
@@ -382,10 +382,18 @@ export function buildDevGalleryState(
       pubkey: DEMO_PRIMARY_PUBKEY,
       hosts: [
         {
-          host: 'primal.net',
+          host: 'jumble.social',
           level: 'trusted',
           updatedAt: now - 35 * min,
           allowedKinds: [1, 7],
+          relaxExpiresAt: null,
+          isDefaultForSite: true,
+        },
+        {
+          host: 'scruple.xyz',
+          level: 'readonly',
+          updatedAt: now - 90 * min,
+          allowedKinds: [],
           relaxExpiresAt: null,
           isDefaultForSite: true,
         },
@@ -439,7 +447,7 @@ export function buildDevGalleryState(
     {
       id: 'nh-demo-1',
       timestamp: now - 12 * min,
-      host: 'primal.net',
+      host: 'jumble.social',
       pubkey: DEMO_PRIMARY_PUBKEY,
       method: 'signEvent',
       outcome: 'auto_allowed',
@@ -450,11 +458,20 @@ export function buildDevGalleryState(
     {
       id: 'nh-demo-2',
       timestamp: now - 48 * min,
-      host: 'primal.net',
+      host: 'jumble.social',
       pubkey: DEMO_PRIMARY_PUBKEY,
       method: 'nip44.encrypt',
       outcome: 'approved',
       summary: 'Encrypted direct message',
+    },
+    {
+      id: 'nh-demo-scruple',
+      timestamp: now - 90 * min,
+      host: 'scruple.xyz',
+      pubkey: DEMO_PRIMARY_PUBKEY,
+      method: 'getPublicKey',
+      outcome: 'approved',
+      summary: 'Shared public key',
     },
     {
       id: 'nh-demo-3',
