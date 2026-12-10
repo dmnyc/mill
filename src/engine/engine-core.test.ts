@@ -514,6 +514,13 @@ describe('MillEngine protocol & lock/unlock/auto-lock transitions', () => {
     expect(synced.activeWalletSync?.utxos).toHaveLength(2);
     expect(synced.activeWalletSync?.history).toHaveLength(1);
 
+    const exported = await engine.handle({ type: 'WALLET_EXPORT_HISTORY' });
+    expect(exported.walletId).toBe(synced.activeWallet?.id);
+    expect(exported.network).toBe('mainnet');
+    expect(exported.truncated).toBe(false);
+    expect(exported.entries).toHaveLength(1);
+    expect(exported.entries[0]).toMatchObject({ txid: 'aa'.repeat(32), amountGrains: '100000000' });
+
     // Send 0.25 XSL -> selects mature UTXO on receive #2, signs SQIsign tx, broadcasts & re-syncs
     const sent = await engine.handle({
       type: 'TX_SEND',
@@ -1186,6 +1193,9 @@ describe('MillEngine protocol & lock/unlock/auto-lock transitions', () => {
     expect(synced.activeWalletSync?.history).toHaveLength(1);
     expect(synced.activeWalletSync?.history[0]?.txid).toBe('ab'.repeat(32));
 
+    const exported = await engine.handle({ type: 'WALLET_EXPORT_HISTORY' });
+    expect(exported.entries.map((e) => e.txid)).toEqual(['ab'.repeat(32)]);
+
     // Read-only Explorer bootstrap must reject TX_SEND and guide user to run a full node
     await expect(
       engine.handle({
@@ -1196,5 +1206,8 @@ describe('MillEngine protocol & lock/unlock/auto-lock transitions', () => {
         },
       }),
     ).rejects.toThrow(/read-only/i);
+
+    await engine.handle({ type: 'VAULT_LOCK' });
+    await expect(engine.handle({ type: 'WALLET_EXPORT_HISTORY' })).rejects.toThrow(/unlocked/i);
   });
 });

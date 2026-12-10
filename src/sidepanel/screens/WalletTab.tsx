@@ -8,6 +8,7 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronRight,
+  Download,
   ExternalLink,
   Eye,
   EyeOff,
@@ -50,6 +51,7 @@ import {
   XSL_TICKER,
   type DisplayUnit,
 } from '../../lib/amount';
+import { buildHistoryCsv, historyCsvFilename } from '../../lib/history-csv';
 import {
   openScannerTab,
   storageSessionGet,
@@ -345,6 +347,36 @@ export function WalletTab({
   const primaryAddress = activeWallet?.primaryAddress ?? '';
   const isSyncing = manualSyncing || Boolean(activeWalletSync?.syncing);
   const history = activeWalletSync?.history ?? [];
+  const [exportingCsv, setExportingCsv] = useState(false);
+
+  const handleExportCsv = useCallback(async () => {
+    if (!activeWallet || exportingCsv) return;
+    setExportingCsv(true);
+    try {
+      const exp = await walletClient.exportHistory(activeWallet.id);
+      const csv = buildHistoryCsv(exp);
+      const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = historyCsvFilename(exp.walletName, exp.exportedAt);
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      const count = `${exp.entries.length} ${exp.entries.length === 1 ? 'transaction' : 'transactions'}`;
+      pushToast(
+        exp.truncated ? `Exported the newest ${count} (export limit reached)` : `Exported ${count}`,
+        'success',
+      );
+    } catch (err) {
+      pushToast(
+        `Export failed: ${err instanceof Error ? err.message : String(err)}`,
+        'danger',
+      );
+    } finally {
+      setExportingCsv(false);
+    }
+  }, [activeWallet, exportingCsv, pushToast]);
 
   const receiveAddresses = useMemo(() => {
     const list = (activeWallet?.addresses ?? []).filter((a) => a.kind === 'receive');
@@ -1332,14 +1364,25 @@ export function WalletTab({
       <section className="space-y-2">
         <div className="flex items-baseline justify-between gap-2">
           <h2 className="mill-section-title">Activity</h2>
-          <span className="font-mono text-[11px]" style={{ color: 'var(--text-subtle)' }}>
-            {history.length > 0
-              ? `${history.length} ${history.length === 1 ? 'tx' : 'txs'}`
-              : activeWalletSync?.syncedHeight !== null &&
-                  activeWalletSync?.syncedHeight !== undefined
-                ? `#${activeWalletSync.syncedHeight.toLocaleString()}`
-                : null}
-          </span>
+          <div className="flex items-center gap-1.5">
+            <span className="font-mono text-[11px]" style={{ color: 'var(--text-subtle)' }}>
+              {history.length > 0
+                ? `${history.length} ${history.length === 1 ? 'tx' : 'txs'}`
+                : activeWalletSync?.syncedHeight !== null &&
+                    activeWalletSync?.syncedHeight !== undefined
+                  ? `#${activeWalletSync.syncedHeight.toLocaleString()}`
+                  : null}
+            </span>
+            {history.length > 0 ? (
+              <IconButton
+                label={exportingCsv ? 'Exporting transactions…' : 'Export transactions (CSV)'}
+                onClick={() => void handleExportCsv()}
+                disabled={exportingCsv}
+              >
+                <Download className={`w-3.5 h-3.5 ${exportingCsv ? 'animate-pulse' : ''}`} />
+              </IconButton>
+            ) : null}
+          </div>
         </div>
 
         {isSyncing && history.length === 0 ? (
