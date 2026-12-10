@@ -1,5 +1,5 @@
 import { ChevronRight, KeyRound, RefreshCw } from 'lucide-react';
-import { useState } from 'react';
+import { type CSSProperties, useState } from 'react';
 import type { EngineStatusSnapshot } from '../../engine/protocol';
 import { formatScruple, XSL_GLYPH, XSL_TICKER } from '../../lib/amount';
 import { HiddenValue } from '../components/HiddenValue';
@@ -214,7 +214,7 @@ export function CoinsTab({ status, onStatusChange, onOpenSettings }: CoinsTabPro
           </div>
         ) : (
           <div className="mill-list">
-            {utxos.map((utxo) => {
+            {utxos.map((utxo, index) => {
               const amountText = formatScruple(utxo.amountGrains, {
                 unit: metadata.unit,
                 showSymbol: true,
@@ -224,7 +224,8 @@ export function CoinsTab({ status, onStatusChange, onOpenSettings }: CoinsTabPro
               return (
                 <div
                   key={utxo.outpointKey}
-                  className="py-2.5 px-1 flex items-start justify-between gap-3"
+                  className="mill-stagger-item py-2.5 px-1 flex items-start justify-between gap-3"
+                  style={{ '--stagger-index': index } as CSSProperties}
                 >
                   <div className="min-w-0 space-y-1">
                     <div className="flex items-center">

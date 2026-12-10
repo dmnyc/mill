@@ -22,7 +22,15 @@ import {
   WifiOff,
 } from 'lucide-react';
 import { QRCodeSVG } from 'qrcode.react';
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type FormEvent,
+} from 'react';
 import type {
   AddressValidationResult,
   EngineStatusSnapshot,
@@ -162,6 +170,11 @@ export function WalletTab({
   onOpenExplorer,
 }: WalletTabProps) {
   const { pushToast } = useToast();
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  const heroRef = useRef<HTMLElement | null>(null);
+  const heroCollapsedRef = useRef(false);
+  const [heroCollapsed, setHeroCollapsed] = useState(false);
+  const [collapseCompensationPx, setCollapseCompensationPx] = useState(0);
   const [addressesOpen, setAddressesOpen] = useState(false);
   const [receiveOpen, setReceiveOpen] = useState(false);
   const [revealReceiveInModal, setRevealReceiveInModal] = useState(false);
@@ -169,6 +182,45 @@ export function WalletTab({
   const [derivingAddress, setDerivingAddress] = useState(false);
   const [manualSyncing, setManualSyncing] = useState(false);
   const [explorerModalOpen, setExplorerModalOpen] = useState(false);
+
+  useEffect(() => {
+    const rootEl = rootRef.current;
+    const scrollEl = rootEl?.closest('main');
+    if (!scrollEl) return;
+
+    const COLLAPSE_THRESHOLD = 36;
+    const EXPAND_THRESHOLD = 10;
+    const COLLAPSED_HERO_ESTIMATE = 60;
+
+    const handleScroll = () => {
+      const st = scrollEl.scrollTop;
+      if (!heroCollapsedRef.current) {
+        const overflow = scrollEl.scrollHeight - scrollEl.clientHeight;
+        if (st >= COLLAPSE_THRESHOLD && overflow >= COLLAPSE_THRESHOLD + 8) {
+          const expandedHeight = heroRef.current?.offsetHeight ?? 184;
+          const delta = Math.max(0, expandedHeight - COLLAPSED_HERO_ESTIMATE);
+          const collapsedScrollHeight = scrollEl.scrollHeight - delta;
+          const needed = Math.max(
+            0,
+            Math.min(delta, scrollEl.clientHeight + COLLAPSE_THRESHOLD + 24 - collapsedScrollHeight),
+          );
+          heroCollapsedRef.current = true;
+          setCollapseCompensationPx(needed);
+          setHeroCollapsed(true);
+        }
+      } else if (st <= EXPAND_THRESHOLD) {
+        heroCollapsedRef.current = false;
+        setHeroCollapsed(false);
+        setCollapseCompensationPx(0);
+      }
+    };
+
+    handleScroll();
+    scrollEl.addEventListener('scroll', handleScroll, { passive: true });
+    return () => {
+      scrollEl.removeEventListener('scroll', handleScroll);
+    };
+  }, []);
 
   const [sendOpen, setSendOpen] = useState(false);
   const [sendRecipient, setSendRecipient] = useState('');
@@ -582,166 +634,272 @@ export function WalletTab({
   const activeAddressValue = activeReceiveRecord?.address || primaryAddress;
 
   return (
-    <div className="space-y-5">
-      {/* Elevated Wallet Balance Hero — anchored at top of viewport */}
-      <section className="mill-hero p-4 space-y-4">
-        {/* Top Row: Wallet selector + quiet sync */}
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto">
-            {wallets.length > 1 ? (
-              wallets.map((w) => {
-                const active = w.id === activeWallet?.id;
-                return (
-                  <button
-                    key={w.id}
-                    type="button"
-                    onClick={() => void handleSelectWallet(w.id)}
-                    className="mill-tactile shrink-0 rounded-[var(--radius-chip)] border px-2 py-1 text-[11px] font-medium transition-colors cursor-pointer"
-                    style={{
-                      backgroundColor: active ? 'var(--accent-soft)' : 'transparent',
-                      borderColor: active ? 'var(--accent-border)' : 'var(--border-default)',
-                      color: active ? 'var(--accent-strong)' : 'var(--text-secondary)',
+    <div
+      ref={rootRef}
+      className="space-y-5"
+      style={
+        collapseCompensationPx > 0 ? { paddingBottom: `${collapseCompensationPx}px` } : undefined
+      }
+    >
+      {/* Sticky Collapsing Wallet Balance Block */}
+      <div
+        className="mill-hero-dock"
+        data-collapsed={heroCollapsed ? 'true' : 'false'}
+      >
+        <section
+          ref={heroRef}
+          data-collapsed={heroCollapsed ? 'true' : 'false'}
+          className={['mill-hero mill-bounce-in', heroCollapsed ? 'px-3 py-2' : 'p-4'].join(' ')}
+        >
+          {/* Top Row: Wallet selector + quiet sync (collapses on scroll) */}
+          <div className="mill-collapse" data-open={heroCollapsed ? 'false' : 'true'}>
+            <div className="mill-collapse-inner">
+              <div className="flex items-center justify-between gap-2 pb-4">
+                <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto">
+                  {wallets.length > 1 ? (
+                    wallets.map((w) => {
+                      const active = w.id === activeWallet?.id;
+                      return (
+                        <button
+                          key={w.id}
+                          type="button"
+                          onClick={() => void handleSelectWallet(w.id)}
+                          className="mill-tactile shrink-0 rounded-[var(--radius-chip)] border px-2 py-1 text-[11px] font-medium transition-colors cursor-pointer"
+                          style={{
+                            backgroundColor: active ? 'var(--accent-soft)' : 'transparent',
+                            borderColor: active ? 'var(--accent-border)' : 'var(--border-default)',
+                            color: active ? 'var(--accent-strong)' : 'var(--text-secondary)',
+                          }}
+                        >
+                          {w.name}
+                        </button>
+                      );
+                    })
+                  ) : (
+                    <span
+                      className="truncate text-xs font-medium"
+                      style={{ color: 'var(--text-secondary)' }}
+                    >
+                      {activeWallet?.name ?? 'Wallet'}
+                    </span>
+                  )}
+                  <IconButton
+                    quiet
+                    label="Add or import wallet"
+                    onClick={() => {
+                      setAddName(`Wallet ${wallets.length + 1}`);
+                      setAddWalletOpen(true);
                     }}
+                    className="h-6 w-6 shrink-0"
                   >
-                    {w.name}
-                  </button>
-                );
-              })
-            ) : (
-              <span
-                className="truncate text-xs font-medium"
-                style={{ color: 'var(--text-secondary)' }}
-              >
-                {activeWallet?.name ?? 'Wallet'}
-              </span>
-            )}
-            <IconButton
-              quiet
-              label="Add or import wallet"
-              onClick={() => {
-                setAddName(`Wallet ${wallets.length + 1}`);
-                setAddWalletOpen(true);
-              }}
-              className="h-6 w-6 shrink-0"
-            >
-              <Plus className="h-3.5 w-3.5" />
-            </IconButton>
+                    <Plus className="h-3.5 w-3.5" />
+                  </IconButton>
+                </div>
+
+                <IconButton
+                  quiet
+                  label="Sync wallet"
+                  disabled={isSyncing}
+                  onClick={() => void handleSyncWallet(false)}
+                  className="shrink-0"
+                >
+                  <RefreshCw className={`h-3.5 w-3.5 ${isSyncing ? 'animate-spin' : ''}`} />
+                </IconButton>
+              </div>
+            </div>
           </div>
 
-          <IconButton
-            quiet
-            label="Sync wallet"
-            disabled={isSyncing}
-            onClick={() => void handleSyncWallet(false)}
-            className="shrink-0"
-          >
-            <RefreshCw className={`h-3.5 w-3.5 ${isSyncing ? 'animate-spin' : ''}`} />
-          </IconButton>
-        </div>
-
-        {/* Tappable Balance Display (XSL ↔ grains) */}
-        <div className="py-1">
-          <button
-            type="button"
-            onClick={() => {
-              if (window.getSelection()?.toString().trim()) return;
-              onToggleUnit(nextUnit);
-            }}
-            aria-label={`Switch display unit to ${nextUnit === 'xsl' ? 'XSL' : 'grains'}`}
-            title="Tap to switch between ℈ XSL and grains"
-            className="mill-tactile group block w-full text-left cursor-pointer rounded-[var(--radius-control)] focus-visible:outline-offset-4"
-          >
-            <div className="overflow-x-auto">
-              <HiddenValue hidden={metadata.hideBalances} size="lg" grains={5}>
-                <span className="mill-telemetry inline-flex items-baseline gap-1.5 whitespace-nowrap select-text">
-                  <span className="text-[30px] leading-[1.1] font-semibold tracking-tight">
-                    {unit === 'xsl' ? (
-                      <>
-                        <span>
-                          {XSL_GLYPH} {primaryParts.whole}
-                        </span>
-                        {primaryParts.frac ? (
-                          <span style={{ color: 'var(--text-secondary)' }}>
-                            {primaryParts.frac}
-                          </span>
-                        ) : null}
-                      </>
-                    ) : (
-                      <span>{formattedPrimary}</span>
-                    )}
-                  </span>
+          {/* Tappable Balance Display (XSL ↔ grains) + Compact Scroll Actions */}
+          <div className="flex items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                if (window.getSelection()?.toString().trim()) return;
+                onToggleUnit(nextUnit);
+              }}
+              aria-label={`Switch display unit to ${nextUnit === 'xsl' ? 'XSL' : 'grains'}`}
+              title="Tap to switch between ℈ XSL and grains"
+              className={[
+                'mill-tactile group block min-w-0 flex-1 text-left cursor-pointer rounded-[var(--radius-control)] focus-visible:outline-offset-4',
+                heroCollapsed ? 'py-0' : 'py-1',
+              ].join(' ')}
+            >
+              {/* Compact wallet name micro-label when collapsed */}
+              <div className="mill-collapse" data-open={heroCollapsed ? 'true' : 'false'}>
+                <div className="mill-collapse-inner">
                   <span
-                    className="text-[13px] font-medium"
+                    className="block truncate pb-0.5 text-[10px] font-medium leading-tight"
                     style={{ color: 'var(--text-subtle)' }}
                   >
-                    {unit === 'xsl' ? XSL_TICKER : 'grains'}
+                    {activeWallet?.name ?? 'Wallet'}
                   </span>
-                </span>
-              </HiddenValue>
-            </div>
+                </div>
+              </div>
 
-            <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px]">
-              <span
-                className="inline-flex items-center gap-1 font-mono transition-colors group-hover:underline"
-                style={{ color: 'var(--text-subtle)' }}
-              >
-                <HiddenValue hidden={metadata.hideBalances} size="sm" grains={3}>
-                  <span className="select-text">{formattedSecondary}</span>
+              <div className="overflow-x-auto">
+                <HiddenValue
+                  hidden={metadata.hideBalances}
+                  size={heroCollapsed ? 'sm' : 'lg'}
+                  grains={heroCollapsed ? 4 : 5}
+                >
+                  <span className="mill-telemetry inline-flex items-baseline gap-1.5 whitespace-nowrap select-text">
+                    <span className="mill-balance-amount font-semibold tracking-tight">
+                      {unit === 'xsl' ? (
+                        <>
+                          <span>
+                            {XSL_GLYPH} {primaryParts.whole}
+                          </span>
+                          {primaryParts.frac ? (
+                            <span style={{ color: 'var(--text-secondary)' }}>
+                              {primaryParts.frac}
+                            </span>
+                          ) : null}
+                        </>
+                      ) : (
+                        <span>{formattedPrimary}</span>
+                      )}
+                    </span>
+                    <span
+                      className="mill-balance-unit font-medium"
+                      style={{ color: 'var(--text-subtle)' }}
+                    >
+                      {unit === 'xsl' ? XSL_TICKER : 'grains'}
+                    </span>
+                  </span>
                 </HiddenValue>
-                <ArrowLeftRight className="h-2.5 w-2.5 opacity-60 transition-opacity group-hover:opacity-100" />
-              </span>
-              {hasImmature ? (
-                <span className="font-mono text-[10px]" style={{ color: 'var(--warning-text)' }}>
-                  · +{' '}
-                  <HiddenValue hidden={metadata.hideBalances} size="sm" grains={2}>
-                    <span className="select-text">{formattedImmature}</span>
-                  </HiddenValue>{' '}
-                  immature
-                </span>
-              ) : null}
-            </div>
-          </button>
-        </div>
+              </div>
 
-        {/* Receive · Scan · Send Action Bar */}
-        <div className="grid grid-cols-[1fr_auto_1fr] gap-2">
-          <Button
-            variant="primary"
-            size="lg"
-            onClick={() => {
-              setRevealReceiveInModal(false);
-              setReceiveOpen(true);
-            }}
-          >
-            <ArrowDownLeft className="h-4 w-4 shrink-0" />
-            <span>Receive</span>
-          </Button>
-          <Button
-            variant="secondary"
-            size="lg"
-            className="w-10 !px-0"
-            aria-label="Scan QR code"
-            title="Scan QR code"
-            onClick={() => {
-              void openScannerTab();
-            }}
-          >
-            <ScanLine className="h-[17px] w-[17px] shrink-0" />
-          </Button>
-          <Button
-            variant="secondary"
-            size="lg"
-            onClick={() => {
-              setSendReceipt(null);
-              setSendError(null);
-              setSendOpen(true);
-            }}
-          >
-            <ArrowUpRight className="h-4 w-4 shrink-0" />
-            <span>Send</span>
-          </Button>
-        </div>
-      </section>
+              {/* Secondary grains & immature balance (collapses on scroll) */}
+              <div className="mill-collapse" data-open={heroCollapsed ? 'false' : 'true'}>
+                <div className="mill-collapse-inner">
+                  <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px]">
+                    <span
+                      className="inline-flex items-center gap-1 font-mono transition-colors group-hover:underline"
+                      style={{ color: 'var(--text-subtle)' }}
+                    >
+                      <HiddenValue hidden={metadata.hideBalances} size="sm" grains={3}>
+                        <span className="select-text">{formattedSecondary}</span>
+                      </HiddenValue>
+                      <ArrowLeftRight className="h-2.5 w-2.5 opacity-60 transition-opacity group-hover:opacity-100" />
+                    </span>
+                    {hasImmature ? (
+                      <span
+                        className="font-mono text-[10px]"
+                        style={{ color: 'var(--warning-text)' }}
+                      >
+                        · +{' '}
+                        <HiddenValue hidden={metadata.hideBalances} size="sm" grains={2}>
+                          <span className="select-text">{formattedImmature}</span>
+                        </HiddenValue>{' '}
+                        immature
+                      </span>
+                    ) : null}
+                  </div>
+                </div>
+              </div>
+            </button>
+
+            {/* Compact Receive · Scan · Send · Sync buttons when collapsed */}
+            <div
+              className="mill-compact-actions shrink-0"
+              aria-hidden={!heroCollapsed || undefined}
+            >
+              <button
+                type="button"
+                tabIndex={heroCollapsed ? 0 : -1}
+                aria-label="Receive"
+                title="Receive"
+                onClick={() => {
+                  setRevealReceiveInModal(false);
+                  setReceiveOpen(true);
+                }}
+                className="mill-btn-primary mill-tactile inline-flex h-7 w-7 items-center justify-center rounded-[var(--radius-control)] border cursor-pointer"
+              >
+                <ArrowDownLeft className="h-3.5 w-3.5 shrink-0" />
+              </button>
+              <button
+                type="button"
+                tabIndex={heroCollapsed ? 0 : -1}
+                aria-label="Scan QR code"
+                title="Scan QR code"
+                onClick={() => {
+                  void openScannerTab();
+                }}
+                className="mill-btn-secondary mill-tactile inline-flex h-7 w-7 items-center justify-center rounded-[var(--radius-control)] border cursor-pointer"
+              >
+                <ScanLine className="h-3.5 w-3.5 shrink-0" />
+              </button>
+              <button
+                type="button"
+                tabIndex={heroCollapsed ? 0 : -1}
+                aria-label="Send"
+                title="Send"
+                onClick={() => {
+                  setSendReceipt(null);
+                  setSendError(null);
+                  setSendOpen(true);
+                }}
+                className="mill-btn-secondary mill-tactile inline-flex h-7 w-7 items-center justify-center rounded-[var(--radius-control)] border cursor-pointer"
+              >
+                <ArrowUpRight className="h-3.5 w-3.5 shrink-0" />
+              </button>
+              <IconButton
+                quiet
+                label="Sync wallet"
+                disabled={isSyncing}
+                tabIndex={heroCollapsed ? 0 : -1}
+                onClick={() => void handleSyncWallet(false)}
+                className="h-7 w-7 shrink-0"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${isSyncing ? 'animate-spin' : ''}`} />
+              </IconButton>
+            </div>
+          </div>
+
+          {/* Receive · Scan · Send Action Bar (collapses on scroll) */}
+          <div className="mill-collapse" data-open={heroCollapsed ? 'false' : 'true'}>
+            <div className="mill-collapse-inner">
+              <div className="grid grid-cols-[1fr_auto_1fr] gap-2 pt-4">
+                <Button
+                  variant="primary"
+                  size="lg"
+                  onClick={() => {
+                    setRevealReceiveInModal(false);
+                    setReceiveOpen(true);
+                  }}
+                >
+                  <ArrowDownLeft className="h-4 w-4 shrink-0" />
+                  <span>Receive</span>
+                </Button>
+                <Button
+                  variant="secondary"
+                  size="lg"
+                  className="w-10 !px-0"
+                  aria-label="Scan QR code"
+                  title="Scan QR code"
+                  onClick={() => {
+                    void openScannerTab();
+                  }}
+                >
+                  <ScanLine className="h-[17px] w-[17px] shrink-0" />
+                </Button>
+                <Button
+                  variant="secondary"
+                  size="lg"
+                  onClick={() => {
+                    setSendReceipt(null);
+                    setSendError(null);
+                    setSendOpen(true);
+                  }}
+                >
+                  <ArrowUpRight className="h-4 w-4 shrink-0" />
+                  <span>Send</span>
+                </Button>
+              </div>
+            </div>
+          </div>
+        </section>
+      </div>
 
       {/* Slim Single-Line Clickable Notices */}
       {(needsSeedBackup ||
@@ -1014,8 +1172,12 @@ export function WalletTab({
             </div>
           </div>
         ) : (
-          <div className="mill-list">
-            {history.slice(0, 12).map((tx) => {
+          <div
+            key={activeWallet?.id ?? 'activity'}
+            className="mill-list"
+            style={{ '--stagger-base': '40ms' } as CSSProperties}
+          >
+            {history.slice(0, 12).map((tx, index) => {
               const meta = historyDirectionMeta(tx.direction);
               const rawGrains = BigInt(tx.amountGrains);
               const absGrains = rawGrains < 0n ? -rawGrains : rawGrains;
@@ -1027,7 +1189,8 @@ export function WalletTab({
               return (
                 <div
                   key={`${tx.txid}-${tx.direction}`}
-                  className="flex items-center justify-between gap-2.5 py-2.5"
+                  className="mill-stagger-item flex items-center justify-between gap-2.5 py-2.5"
+                  style={{ '--stagger-index': index } as CSSProperties}
                 >
                   <div className="flex min-w-0 items-center gap-2.5">
                     <div

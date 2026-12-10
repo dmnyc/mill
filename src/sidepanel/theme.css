@@ -221,7 +221,84 @@
   border: 1px solid var(--border-default);
   border-radius: var(--radius-card);
   box-shadow: var(--hero-shadow);
-  transition: border-color var(--dur-quick) var(--ease-out);
+  transition:
+    padding 260ms var(--ease-spring),
+    border-radius 220ms var(--ease-out),
+    border-color var(--dur-quick) var(--ease-out),
+    box-shadow var(--dur-fast) var(--ease-out),
+    transform 260ms var(--ease-spring);
+}
+
+.mill-hero-dock {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  margin-left: -14px;
+  margin-right: -14px;
+  margin-top: -14px;
+  padding: 14px 14px 0;
+  background-color: transparent;
+  border-bottom: 1px solid transparent;
+  transition:
+    padding 240ms var(--ease-spring),
+    background-color var(--dur-fast) var(--ease-out),
+    border-color var(--dur-fast) var(--ease-out),
+    backdrop-filter var(--dur-fast) var(--ease-out);
+}
+
+.mill-hero-dock[data-collapsed="true"] {
+  padding: 8px 14px;
+  background-color: var(--surface-chrome);
+  border-bottom-color: var(--border-default);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+}
+
+.mill-hero[data-collapsed="true"] {
+  border-radius: var(--radius-inset);
+  box-shadow: var(--tab-shadow);
+}
+
+.mill-balance-amount {
+  font-size: 30px;
+  line-height: 1.1;
+  transition: font-size 240ms var(--ease-spring);
+}
+
+.mill-hero[data-collapsed="true"] .mill-balance-amount {
+  font-size: 17px;
+  line-height: 1.2;
+}
+
+.mill-balance-unit {
+  font-size: 13px;
+  transition: font-size 240ms var(--ease-spring);
+}
+
+.mill-hero[data-collapsed="true"] .mill-balance-unit {
+  font-size: 11px;
+}
+
+.mill-compact-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 0;
+  opacity: 0;
+  transform: translateX(6px) scale(0.9);
+  overflow: hidden;
+  pointer-events: none;
+  transition:
+    max-width 240ms var(--ease-out),
+    opacity 180ms var(--ease-out),
+    transform 280ms var(--ease-spring);
+}
+
+.mill-hero[data-collapsed="true"] .mill-compact-actions {
+  max-width: 152px;
+  opacity: 1;
+  transform: translateX(0) scale(1);
+  pointer-events: auto;
 }
 
 .mill-section-title {
@@ -488,7 +565,7 @@
   border: 1px solid var(--accent-border);
   border-radius: var(--radius-inset);
   box-shadow: var(--tab-shadow);
-  transition: transform var(--dur-fast) var(--ease-out);
+  transition: transform 260ms var(--ease-spring);
   will-change: transform;
 }
 
@@ -546,11 +623,15 @@
 }
 
 @keyframes mill-modal-in {
-  from {
+  0% {
     opacity: 0;
-    transform: scale(0.96) translateY(6px);
+    transform: scale(0.93) translateY(10px);
   }
-  to {
+  66% {
+    opacity: 1;
+    transform: scale(1.015) translateY(-1.5px);
+  }
+  100% {
     opacity: 1;
     transform: scale(1) translateY(0);
   }
@@ -564,6 +645,38 @@
   to {
     opacity: 0;
     transform: scale(0.97) translateY(4px);
+  }
+}
+
+/* Tactile spring-bounce entrance for screen sections, cards, and notices */
+@keyframes mill-bounce-in {
+  0% {
+    opacity: 0;
+    transform: translateY(10px) scale(0.975);
+  }
+  65% {
+    opacity: 1;
+    transform: translateY(-2px) scale(1.008);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+/* Quick staggered fade + gentle spring settle for activity & list items */
+@keyframes mill-item-in {
+  0% {
+    opacity: 0;
+    transform: translateY(8px) scale(0.98);
+  }
+  68% {
+    opacity: 1;
+    transform: translateY(-1.5px) scale(1.006);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
   }
 }
 
@@ -651,7 +764,7 @@
 }
 
 .mill-modal-dialog {
-  animation: mill-modal-in var(--dur-fast) var(--ease-out) both;
+  animation: mill-modal-in 280ms var(--ease-out) both;
 }
 
 .mill-modal-dialog[data-state="closing"] {
@@ -659,7 +772,7 @@
 }
 
 .mill-overlay-enter {
-  animation: mill-modal-in var(--dur-fast) var(--ease-out) both;
+  animation: mill-modal-in 280ms var(--ease-out) both;
 }
 
 .mill-toast {
@@ -719,6 +832,12 @@
 .mill-collapse-inner {
   min-height: 0;
   overflow: hidden;
+  transform: translateY(-4px);
+  transition: transform 260ms var(--ease-spring);
+}
+
+.mill-collapse[data-open="true"] > .mill-collapse-inner {
+  transform: translateY(0);
 }
 
 .mill-pop {
@@ -733,6 +852,52 @@
 
 .mill-shake {
   animation: mill-shake 260ms var(--ease-out);
+}
+
+/* Motion-enabled spring-bounce entrances & staggered activity cascade */
+@media (prefers-reduced-motion: no-preference) {
+  /* Uses backwards fill so finished elements hold no lingering transform layer
+     (preserving position: sticky for the collapsing balance dock). */
+  .mill-view-enter > * > *:not(.mill-hero-dock) {
+    animation: mill-bounce-in 320ms var(--ease-out) backwards;
+  }
+
+  .mill-view-enter > * > *:nth-child(1):not(.mill-hero-dock) {
+    animation-delay: 0ms;
+  }
+
+  .mill-view-enter > * > *:nth-child(2):not(.mill-hero-dock) {
+    animation-delay: 35ms;
+  }
+
+  .mill-view-enter > * > *:nth-child(3):not(.mill-hero-dock) {
+    animation-delay: 70ms;
+  }
+
+  .mill-view-enter > * > *:nth-child(4):not(.mill-hero-dock) {
+    animation-delay: 105ms;
+  }
+
+  .mill-view-enter > * > *:nth-child(5):not(.mill-hero-dock) {
+    animation-delay: 135ms;
+  }
+
+  .mill-view-enter > * > *:nth-child(n + 6):not(.mill-hero-dock) {
+    animation-delay: 165ms;
+  }
+
+  .mill-bounce-in {
+    animation: mill-bounce-in 310ms var(--ease-out) backwards;
+  }
+
+  .mill-notice {
+    animation: mill-bounce-in 290ms var(--ease-out) backwards;
+  }
+
+  .mill-stagger-item {
+    animation: mill-item-in 280ms var(--ease-out) backwards;
+    animation-delay: calc(var(--stagger-base, 0ms) + min(var(--stagger-index, 0), 11) * 45ms);
+  }
 }
 
 /* Subtle custom scrollbars aligned with Mill palette */
@@ -770,8 +935,16 @@
     opacity: 0.35;
   }
 
-  .mill-shake {
+  .mill-shake,
+  .mill-bounce-in,
+  .mill-stagger-item,
+  .mill-notice,
+  .mill-view-enter > * > * {
     animation: none !important;
+  }
+
+  .mill-collapse-inner {
+    transform: none !important;
   }
 
   .mill-btn-primary:active:not(:disabled),

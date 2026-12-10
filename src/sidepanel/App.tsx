@@ -70,6 +70,7 @@ function MillSidePanelShell() {
   const [promptsMinimized, setPromptsMinimized] = useState(false);
   const seenPromptIdsRef = useRef<Set<string>>(new Set());
   const prevVaultStateRef = useRef<EngineStatusSnapshot['vaultState'] | null>(null);
+  const mainRef = useRef<HTMLElement | null>(null);
 
   const tabs = getMainTabs(__MILL_MINING__);
 
@@ -133,6 +134,12 @@ function MillSidePanelShell() {
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
   }, [theme]);
+
+  useEffect(() => {
+    if (mainRef.current) {
+      mainRef.current.scrollTop = 0;
+    }
+  }, [activeTab]);
 
   useEffect(() => {
     if (vaultState !== 'unlocked' || !activeWalletId || !activeNodeKey) return;
@@ -247,11 +254,11 @@ function MillSidePanelShell() {
       )}
 
       {status.vaultState === 'uninitialized' ? (
-        <div className="relative z-10 flex-1 overflow-y-auto">
+        <div className="mill-view-enter relative z-10 flex-1 overflow-y-auto">
           <OnboardingScreen onComplete={applyStatus} />
         </div>
       ) : status.vaultState === 'locked' ? (
-        <div className="relative z-10 flex-1 overflow-y-auto">
+        <div className="mill-view-enter relative z-10 flex-1 overflow-y-auto">
           <UnlockScreen
             walletCount={status.wallets.length}
             onUnlocked={applyStatus}
@@ -314,39 +321,41 @@ function MillSidePanelShell() {
           </header>
 
           {/* Main Tab Content */}
-          <main className="relative z-10 flex-1 overflow-y-auto px-3.5 py-3.5">
-            {activeTab === 'wallet' ? (
-              <WalletTab
-                status={status}
-                onToggleUnit={(unit) => void handleUpdateSettings({ unit })}
-                onStatusChange={applyStatus}
-                onOpenSettings={() => setActiveTab('settings')}
-                onOpenExplorer={!__MILL_MINING__ ? () => setActiveTab('explorer') : undefined}
-              />
-            ) : !__MILL_MINING__ && activeTab === 'explorer' ? (
-              <ExplorerTab
-                status={status}
-                onStatusChange={applyStatus}
-                onOpenSettings={() => setActiveTab('settings')}
-              />
-            ) : __MILL_MINING__ && activeTab === 'mine' ? (
-              <MineTabView status={status} onStatusChange={applyStatus} />
-            ) : activeTab === 'coins' ? (
-              <CoinsTab
-                status={status}
-                onStatusChange={applyStatus}
-                onOpenSettings={() => setActiveTab('settings')}
-              />
-            ) : activeTab === 'nostr' ? (
-              <NostrTab status={status} onStatusChange={applyStatus} />
-            ) : (
-              <SettingsTab
-                status={status}
-                onUpdateSettings={handleUpdateSettings}
-                onLock={handleLock}
-                onStatusChange={applyStatus}
-              />
-            )}
+          <main ref={mainRef} className="relative z-10 flex-1 overflow-y-auto px-3.5 py-3.5">
+            <div key={activeTab} className="mill-view-enter">
+              {activeTab === 'wallet' ? (
+                <WalletTab
+                  status={status}
+                  onToggleUnit={(unit) => void handleUpdateSettings({ unit })}
+                  onStatusChange={applyStatus}
+                  onOpenSettings={() => setActiveTab('settings')}
+                  onOpenExplorer={!__MILL_MINING__ ? () => setActiveTab('explorer') : undefined}
+                />
+              ) : !__MILL_MINING__ && activeTab === 'explorer' ? (
+                <ExplorerTab
+                  status={status}
+                  onStatusChange={applyStatus}
+                  onOpenSettings={() => setActiveTab('settings')}
+                />
+              ) : __MILL_MINING__ && activeTab === 'mine' ? (
+                <MineTabView status={status} onStatusChange={applyStatus} />
+              ) : activeTab === 'coins' ? (
+                <CoinsTab
+                  status={status}
+                  onStatusChange={applyStatus}
+                  onOpenSettings={() => setActiveTab('settings')}
+                />
+              ) : activeTab === 'nostr' ? (
+                <NostrTab status={status} onStatusChange={applyStatus} />
+              ) : (
+                <SettingsTab
+                  status={status}
+                  onUpdateSettings={handleUpdateSettings}
+                  onLock={handleLock}
+                  onStatusChange={applyStatus}
+                />
+              )}
+            </div>
           </main>
 
           {/* Bottom-Docked Tab Bar (5 tabs in both store and full) */}

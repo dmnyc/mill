@@ -6,7 +6,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { type CSSProperties, useCallback, useEffect, useMemo, useState } from 'react';
 import type {
   AuthorizedAppEntry,
   NostrIdentitySummary,
@@ -747,7 +747,7 @@ export function NostrAccessAndHistory({
         ) : (
           <div className="space-y-2">
             <div className="mill-list">
-              {displayedHistory.map((entry) => {
+              {displayedHistory.map((entry, index) => {
                 const expanded = expandedHistoryId === entry.id;
                 const dot = outcomeDotMeta(entry.outcome);
                 const entryIdentity = entry.pubkey
@@ -756,7 +756,11 @@ export function NostrAccessAndHistory({
                 const actionSummary = formatMethodLabel(entry.method, entry.eventKind);
 
                 return (
-                  <div key={entry.id}>
+                  <div
+                    key={entry.id}
+                    className="mill-stagger-item"
+                    style={{ '--stagger-index': index } as CSSProperties}
+                  >
                     <button
                       type="button"
                       aria-expanded={expanded}
