@@ -26,7 +26,7 @@ describe('Mill compile-time flavor split (store vs full)', () => {
 
     for (const manifest of [chrome, firefox]) {
       expect(manifest.name).toBe(MILL_STORE_NAME);
-      expect(manifest.name).toBe('Mill — Scruple Wallet');
+      expect(manifest.name).toBe('Mill | Post-Quantum Scruple Wallet');
       expect(manifest.description).not.toMatch(/\b(miner|mining)\b/i);
       expect('cross_origin_opener_policy' in manifest).toBe(false);
       expect('cross_origin_embedder_policy' in manifest).toBe(false);
@@ -45,7 +45,7 @@ describe('Mill compile-time flavor split (store vs full)', () => {
 
     for (const manifest of [chrome, firefox]) {
       expect(manifest.name).toBe(MILL_FULL_NAME);
-      expect(manifest.name).toBe('Mill — Scruple Wallet & Miner');
+      expect(manifest.name).toBe('Mill | Post-Quantum Scruple Wallet & Miner');
       expect(manifest.description).toMatch(/miner/i);
       expect('cross_origin_opener_policy' in manifest && manifest.cross_origin_opener_policy).toEqual({
         value: 'same-origin',

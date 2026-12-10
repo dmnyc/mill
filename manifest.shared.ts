@@ -15,11 +15,11 @@ export function isMiningFlavor(flavor: MillFlavor): boolean {
 export const MILL_VERSION = pkg.version;
 export const MILL_SHORT_NAME = 'Mill';
 
-export const MILL_STORE_NAME = 'Mill — Scruple Wallet';
+export const MILL_STORE_NAME = 'Mill | Post-Quantum Scruple Wallet';
 export const MILL_STORE_DESCRIPTION =
   'Independent browser extension wallet for Scruple (XSL / ℈).';
 
-export const MILL_FULL_NAME = 'Mill — Scruple Wallet & Miner';
+export const MILL_FULL_NAME = 'Mill | Post-Quantum Scruple Wallet & Miner';
 export const MILL_FULL_DESCRIPTION =
   'Independent browser extension wallet and CPU miner for Scruple (XSL / ℈).';
 

@@ -31,8 +31,8 @@ Mill compiles into two distinct, compile-time tree-shaken flavors controlled by 
 
 | Flavor | Target Distribution | Capabilities | Manifest Name & Headers |
 | --- | --- | --- | --- |
-| **`store`** *(default)* | Chrome Web Store & Firefox AMO (`mill@scruple.money`) | **Pure wallet & signer — zero mining capacity.** All miner UI, engine handlers, pool strings, and RandomX workers are excluded at compile time and verified by `scripts/check-store-bundle.mjs`. | `Mill — Scruple Wallet` · Strict CSP · **No COOP/COEP headers** |
-| **`full`** | Direct / sideloaded releases *(future)* | Full Scruple wallet & signer **plus** opt-in RandomX CPU miner (`scruple-pool-v1` & Solo RPC) + `ConnectionBar` miner telemetry. | `Mill — Scruple Wallet & Miner` · Strict CSP · COOP/COEP (`SharedArrayBuffer`) |
+| **`store`** *(default)* | Chrome Web Store & Firefox AMO (`mill@scruple.money`) | **Pure wallet & signer — zero mining capacity.** All miner UI, engine handlers, pool strings, and RandomX workers are excluded at compile time and verified by `scripts/check-store-bundle.mjs`. | `Mill \| Post-Quantum Scruple Wallet` · Strict CSP · **No COOP/COEP headers** |
+| **`full`** | Direct / sideloaded releases *(future)* | Full Scruple wallet & signer **plus** opt-in RandomX CPU miner (`scruple-pool-v1` & Solo RPC) + `ConnectionBar` miner telemetry. | `Mill \| Post-Quantum Scruple Wallet & Miner` · Strict CSP · COOP/COEP (`SharedArrayBuffer`) |
 
 ## Run Your Own Local Scruple Node *(Recommended)*
 

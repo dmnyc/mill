@@ -38,8 +38,10 @@ if (!fs.existsSync(manifestPath)) {
 } else {
   const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
 
-  if (manifest.name !== 'Mill — Scruple Wallet') {
-    fail(`Store manifest name must be "Mill — Scruple Wallet", got "${manifest.name}"`);
+  if (manifest.name !== 'Mill | Post-Quantum Scruple Wallet') {
+    fail(
+      `Store manifest name must be "Mill | Post-Quantum Scruple Wallet", got "${manifest.name}"`,
+    );
   }
 
   const metaText = `${manifest.name ?? ''} ${manifest.description ?? ''}`;
