@@ -40,3 +40,6 @@ Thumbs.db
 # Local agent directories
 .agents/
 .gemini/
+
+# Local audit reports (not published)
+docs/audits/
