@@ -1062,7 +1062,7 @@ export function WalletTab({
       )}
 
       {/* Collapsible Receive Addresses — collapsed by default, flat hairline canvas */}
-      <section className="mill-list">
+      <section className="border-b" style={{ borderColor: 'var(--divider)' }}>
         <div className="py-2">
           <button
             type="button"

@@ -321,7 +321,13 @@ function MillSidePanelShell() {
           </header>
 
           {/* Main Tab Content */}
-          <main ref={mainRef} className="relative z-10 flex-1 overflow-y-auto px-3.5 py-3.5">
+          <main
+            ref={mainRef}
+            className={[
+              'relative z-10 flex-1 overflow-y-auto px-3.5 pb-3.5',
+              activeTab === 'wallet' ? 'pt-0' : 'pt-3.5',
+            ].join(' ')}
+          >
             <div key={activeTab} className="mill-view-enter">
               {activeTab === 'wallet' ? (
                 <WalletTab

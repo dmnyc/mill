@@ -235,28 +235,41 @@
   z-index: 20;
   margin-left: -14px;
   margin-right: -14px;
-  margin-top: -14px;
   padding: 14px 14px 0;
-  background-color: transparent;
-  border-bottom: 1px solid transparent;
-  transition:
-    padding 240ms var(--ease-spring),
-    background-color var(--dur-fast) var(--ease-out),
-    border-color var(--dur-fast) var(--ease-out),
-    backdrop-filter var(--dur-fast) var(--ease-out);
+  transition: padding 240ms var(--ease-spring);
+}
+
+.mill-hero-dock::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 -10px 0;
+  z-index: -1;
+  pointer-events: none;
+  opacity: 0;
+  background: linear-gradient(
+    to bottom,
+    var(--page-bg) 0%,
+    var(--surface-chrome) 76%,
+    transparent 100%
+  );
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  mask-image: linear-gradient(to bottom, black 72%, transparent 100%);
+  -webkit-mask-image: linear-gradient(to bottom, black 72%, transparent 100%);
+  transition: opacity var(--dur-fast) var(--ease-out);
 }
 
 .mill-hero-dock[data-collapsed="true"] {
-  padding: 8px 14px;
-  background-color: var(--surface-chrome);
-  border-bottom-color: var(--border-default);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
+  padding: 10px 14px 12px;
+}
+
+.mill-hero-dock[data-collapsed="true"]::before {
+  opacity: 1;
 }
 
 .mill-hero[data-collapsed="true"] {
   border-radius: var(--radius-inset);
-  box-shadow: var(--tab-shadow);
+  box-shadow: var(--panel-shadow);
 }
 
 .mill-balance-amount {
