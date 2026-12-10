@@ -6,6 +6,7 @@ import {
   type EngineResponseMap,
   type EngineStatusSnapshot,
   type MinerMode,
+  type NostrApprovalGrant,
   type NostrProfileMetadata,
   type NostrRelayMap,
   type NostrTrustLevel,
@@ -15,9 +16,18 @@ import {
   type SendTxPayload,
   type SettingsPatch,
 } from '../engine/protocol';
-import { getRuntime, hasExtensionRuntime } from '../lib/ext';
+import { getRuntime, getWindows, hasExtensionRuntime } from '../lib/ext';
+import type {
+  PendingNostrPromptView,
+  PortPromptActionEnvelope,
+  PortPromptActionResponseEnvelope,
+  PortPromptsEnvelope,
+  PortUiHelloEnvelope,
+  PromptBgRequest,
+} from '../provider/prompt-protocol';
 
 type EventHandler = (event: EngineEvent) => void;
+type PromptsHandler = (prompts: PendingNostrPromptView[]) => void;
 
 interface PendingRequest {
   resolve: (data: unknown) => void;
@@ -45,8 +55,69 @@ const LONG_TIMEOUT_TYPES = new Set<EngineRequest['type']>([
 class ExtensionWalletClient {
   private port: chrome.runtime.Port | null = null;
   private readonly pending = new Map<string, PendingRequest>();
+  private readonly pendingPromptActions = new Map<string, PendingRequest>();
   private readonly listeners = new Set<EventHandler>();
+  private readonly promptListeners = new Set<PromptsHandler>();
+  private lastPrompts: PendingNostrPromptView[] = [];
   private reqCounter = 0;
+  private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  private visibilityBound = false;
+  private cachedWindowId: number | null = null;
+
+  private sendUiHello(port: chrome.runtime.Port): void {
+    const visible = typeof document !== 'undefined' ? document.visibilityState !== 'hidden' : true;
+    const post = (windowId: number | null) => {
+      const hello: PortUiHelloEnvelope = { kind: 'ui-hello', windowId, visible };
+      try {
+        port.postMessage(hello);
+      } catch {
+        // Ignore if port closed before hello sent.
+      }
+    };
+
+    if (this.cachedWindowId !== null) {
+      post(this.cachedWindowId);
+      return;
+    }
+
+    const windowsApi = getWindows();
+    if (windowsApi?.getCurrent) {
+      void Promise.resolve(windowsApi.getCurrent())
+        .then((win) => {
+          this.cachedWindowId = typeof win?.id === 'number' ? win.id : null;
+          post(this.cachedWindowId);
+        })
+        .catch(() => post(null));
+    } else {
+      post(null);
+    }
+  }
+
+  private bindVisibilityListener(): void {
+    if (this.visibilityBound || typeof document === 'undefined') return;
+    this.visibilityBound = true;
+    document.addEventListener('visibilitychange', () => {
+      if (this.port) {
+        this.sendUiHello(this.port);
+      }
+    });
+  }
+
+  private scheduleReconnect(): void {
+    if (this.reconnectTimer !== null) return;
+    if (!hasExtensionRuntime()) return;
+    if (this.listeners.size === 0 && this.promptListeners.size === 0) return;
+
+    this.reconnectTimer = setTimeout(() => {
+      this.reconnectTimer = null;
+      if (this.port) return;
+      try {
+        this.ensurePort();
+      } catch {
+        // Retry lazily on next interaction.
+      }
+    }, 300);
+  }
 
   private ensurePort(): chrome.runtime.Port {
     if (this.port) return this.port;
@@ -56,12 +127,38 @@ class ExtensionWalletClient {
       throw new Error('Extension runtime is unavailable');
     }
 
+    this.bindVisibilityListener();
     const port = runtime.connect({ name: MILL_UI_PORT });
     this.port = port;
+    this.sendUiHello(port);
 
     port.onMessage.addListener((raw: unknown) => {
-      const envelope = raw as PortEnvelope | undefined;
-      if (!envelope) return;
+      if (!raw || typeof raw !== 'object' || !('kind' in raw)) return;
+      const envelope = raw as
+        | PortEnvelope
+        | PortPromptsEnvelope
+        | PortPromptActionResponseEnvelope;
+
+      if (envelope.kind === 'prompts') {
+        this.lastPrompts = envelope.prompts;
+        for (const listener of this.promptListeners) {
+          listener(envelope.prompts);
+        }
+        return;
+      }
+
+      if (envelope.kind === 'prompt-action-response') {
+        const entry = this.pendingPromptActions.get(envelope.id);
+        if (!entry) return;
+        this.pendingPromptActions.delete(envelope.id);
+        clearTimeout(entry.timer);
+        if (envelope.ok) {
+          entry.resolve(envelope.data);
+        } else {
+          entry.reject(new Error(envelope.error || 'Prompt action failed'));
+        }
+        return;
+      }
 
       if (envelope.kind === 'event') {
         for (const listener of this.listeners) {
@@ -94,6 +191,12 @@ class ExtensionWalletClient {
         entry.reject(new Error('Background connection closed. Please retry.'));
         this.pending.delete(id);
       }
+      for (const [id, entry] of this.pendingPromptActions) {
+        clearTimeout(entry.timer);
+        entry.reject(new Error('Background connection closed. Please retry.'));
+        this.pendingPromptActions.delete(id);
+      }
+      this.scheduleReconnect();
     });
 
     return port;
@@ -111,6 +214,119 @@ class ExtensionWalletClient {
     return () => {
       this.listeners.delete(handler);
     };
+  }
+
+  subscribePrompts(handler: PromptsHandler): () => void {
+    this.promptListeners.add(handler);
+    handler(this.lastPrompts);
+    if (hasExtensionRuntime()) {
+      try {
+        this.ensurePort();
+      } catch {
+        // Port will be established lazily on next call.
+      }
+    }
+    return () => {
+      this.promptListeners.delete(handler);
+    };
+  }
+
+  async sendPromptAction<T = PendingNostrPromptView[]>(request: PromptBgRequest): Promise<T> {
+    if (!hasExtensionRuntime()) {
+      return [] as unknown as T;
+    }
+
+    let port = this.ensurePort();
+    this.reqCounter += 1;
+    const id = `prompt-${Date.now()}-${this.reqCounter}`;
+
+    return new Promise<T>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.pendingPromptActions.delete(id);
+        reject(new Error(`Prompt request timed out: ${request.action}`));
+      }, 25_000);
+
+      this.pendingPromptActions.set(id, {
+        resolve: resolve as (data: unknown) => void,
+        reject,
+        timer,
+      });
+
+      const envelope: PortPromptActionEnvelope = {
+        kind: 'prompt-action',
+        id,
+        request,
+      };
+
+      try {
+        port.postMessage(envelope);
+      } catch {
+        this.port = null;
+        try {
+          port = this.ensurePort();
+          port.postMessage(envelope);
+        } catch (retryErr) {
+          this.pendingPromptActions.delete(id);
+          clearTimeout(timer);
+          reject(
+            retryErr instanceof Error
+              ? retryErr
+              : new Error('Unable to reach Mill background engine'),
+          );
+        }
+      }
+    });
+  }
+
+  getPendingNostrPrompts(): Promise<PendingNostrPromptView[]> {
+    return this.sendPromptAction<PendingNostrPromptView[]>({
+      channel: 'mill-prompt-bg',
+      action: 'PROMPT_LIST',
+    });
+  }
+
+  unlockNostrPrompts(password: string): Promise<PendingNostrPromptView[]> {
+    return this.sendPromptAction<PendingNostrPromptView[]>({
+      channel: 'mill-prompt-bg',
+      action: 'PROMPT_UNLOCK',
+      password,
+    });
+  }
+
+  setNostrPromptIdentity(promptId: string, pubkey: string): Promise<PendingNostrPromptView[]> {
+    return this.sendPromptAction<PendingNostrPromptView[]>({
+      channel: 'mill-prompt-bg',
+      action: 'PROMPT_SET_IDENTITY',
+      promptId,
+      pubkey,
+    });
+  }
+
+  decideNostrPrompt(
+    promptId: string,
+    decision: 'approve' | 'deny' | 'block',
+    grant?: NostrApprovalGrant,
+  ): Promise<PendingNostrPromptView[]> {
+    return this.sendPromptAction<PendingNostrPromptView[]>({
+      channel: 'mill-prompt-bg',
+      action: 'PROMPT_DECIDE',
+      promptId,
+      decision,
+      grant,
+    });
+  }
+
+  decideNostrPromptsBulk(params: {
+    scope: 'all' | 'host';
+    host?: string;
+    decision: 'deny' | 'block';
+    pubkey?: string;
+  }): Promise<PendingNostrPromptView[]> {
+    return this.sendPromptAction<PendingNostrPromptView[]>({
+      channel: 'mill-prompt-bg',
+      action: 'PROMPT_DECIDE_BULK',
+      ...params,
+    });
   }
 
   async request<R extends EngineRequest>(
@@ -351,6 +567,17 @@ class ExtensionWalletClient {
     return this.request({ type: 'NOSTR_PERMISSIONS_GET', payload: { pubkey } });
   }
 
+  getAllNostrPermissions() {
+    return this.request({ type: 'NOSTR_PERMISSIONS_GET_ALL' });
+  }
+
+  setNostrSiteIdentity(host: string, pubkey: string) {
+    return this.request({
+      type: 'NOSTR_SITE_IDENTITY_SET',
+      payload: { host, pubkey },
+    });
+  }
+
   setNostrHostTrust(pubkey: string, host: string, level: NostrTrustLevel) {
     return this.request({
       type: 'NOSTR_PERMISSION_SET_TRUST',
@@ -384,6 +611,14 @@ class ExtensionWalletClient {
       type: 'NOSTR_RELAX_CLEAR',
       payload: { pubkey, host },
     });
+  }
+
+  getNostrSigningHistory(payload?: { pubkey?: string; host?: string; limit?: number }) {
+    return this.request({ type: 'NOSTR_HISTORY_GET', payload });
+  }
+
+  clearNostrSigningHistory(payload?: { pubkey?: string; host?: string }) {
+    return this.request({ type: 'NOSTR_HISTORY_CLEAR', payload });
   }
 
   updateSettings(patch: SettingsPatch) {
@@ -904,6 +1139,12 @@ const previewFallbackClient = (() => {
         };
         return res as unknown as EngineResponseMap[R['type']];
       }
+      case 'NOSTR_PERMISSIONS_GET_ALL':
+      case 'NOSTR_SITE_IDENTITY_SET':
+        return { apps: [] } as unknown as EngineResponseMap[R['type']];
+      case 'NOSTR_HISTORY_GET':
+      case 'NOSTR_HISTORY_CLEAR':
+        return { entries: [] } as unknown as EngineResponseMap[R['type']];
       default:
         throw new Error('Unsupported request in wallet-only build');
     }

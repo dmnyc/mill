@@ -13,15 +13,22 @@ import type {
   WalletSummary,
 } from '../keystore/migrations';
 import type { SignedNostrEvent, UnsignedNostrEvent } from '../nostr/crypto';
-import type { IdentityPermissionsSnapshot } from '../nostr/permissions';
+import type {
+  AuthorizedAppEntry,
+  IdentityPermissionsSnapshot,
+  NostrSigningHistoryEntry,
+  NostrSigningHistoryOutcome,
+} from '../nostr/permissions';
 import type {
   EventKindClassification,
   NostrProviderMethod,
   NostrTrustLevel,
   PolicyDecision,
+  PolicyDenyCode,
 } from '../nostr/policy';
 
 export type {
+  AuthorizedAppEntry,
   DerivedAddressRecord,
   DisplayUnit,
   EventKindClassification,
@@ -32,8 +39,11 @@ export type {
   NostrProviderMethod,
   NostrRelayMap,
   NostrRelayPolicy,
+  NostrSigningHistoryEntry,
+  NostrSigningHistoryOutcome,
   NostrTrustLevel,
   PolicyDecision,
+  PolicyDenyCode,
   PoolProfile,
   PublicMetadata,
   ScrupleNetwork,
@@ -45,6 +55,7 @@ export type {
 
 export const MILL_ENGINE_PORT = 'mill-engine' as const;
 export const MILL_UI_PORT = 'mill-ui' as const;
+export const MILL_PROMPT_PORT = 'mill-prompt' as const;
 export const AUTO_LOCK_ALARM_NAME = 'mill-auto-lock' as const;
 export const NOSTR_RELAX_ALARM_NAME = 'mill-nostr-relax' as const;
 
@@ -230,10 +241,25 @@ export interface NostrApprovalGrant {
   relaxMinutes?: number;
 }
 
+export type NostrIdentityResolutionSource =
+  | 'explicit_author'
+  | 'user_selected'
+  | 'site_binding'
+  | 'active_default';
+
 export interface NostrProviderEvaluateResult {
   decision: PolicyDecision;
   host: string;
   identity: NostrIdentitySummary | null;
+  identitySource: NostrIdentityResolutionSource;
+  /** True when `event.pubkey` explicitly constrains which identity may sign. */
+  identityLocked: boolean;
+  /** True when >1 distinct identity has permissions on this host. */
+  isMultiAccountHost: boolean;
+  activeIdentityPubkey: string | null;
+  availableIdentities: NostrIdentitySummary[];
+  /** Trust levels per pubkey for this host so the identity picker can indicate blocked/trusted state. */
+  hostTrustByPubkey: Record<string, NostrTrustLevel>;
   summary: string | null;
   vaultState: VaultState;
 }
@@ -412,6 +438,8 @@ export type EngineRequest =
       };
     }
   | { type: 'NOSTR_PERMISSIONS_GET'; payload?: { pubkey?: string } }
+  | { type: 'NOSTR_PERMISSIONS_GET_ALL' }
+  | { type: 'NOSTR_SITE_IDENTITY_SET'; payload: { host: string; pubkey: string } }
   | {
       type: 'NOSTR_PERMISSION_SET_TRUST';
       payload: { pubkey: string; host: string; level: NostrTrustLevel };
@@ -428,10 +456,34 @@ export type EngineRequest =
   | { type: 'NOSTR_RELAX_CLEAR'; payload: { pubkey: string; host: string } }
   | { type: 'NOSTR_RELAX_PRUNE'; payload?: { now?: number } }
   | {
+      type: 'NOSTR_HISTORY_GET';
+      payload?: { pubkey?: string; host?: string; limit?: number };
+    }
+  | {
+      type: 'NOSTR_HISTORY_CLEAR';
+      payload?: { pubkey?: string; host?: string };
+    }
+  | {
+      type: 'NOSTR_HISTORY_RECORD';
+      payload: {
+        host: string;
+        pubkey: string | null;
+        method: NostrProviderMethod;
+        outcome: NostrSigningHistoryOutcome;
+        eventKind?: number;
+        eventId?: string;
+        peerPubkey?: string;
+        summary?: string;
+        reason?: string;
+        timestamp?: number;
+      };
+    }
+  | {
       type: 'NOSTR_PROVIDER_EVALUATE';
       payload: {
         origin: string;
         method: NostrProviderMethod;
+        pubkey?: string;
         event?: UnsignedNostrEvent;
       };
     }
@@ -445,6 +497,9 @@ export type EngineRequest =
         peerPubkey?: string;
         text?: string;
         grant?: NostrApprovalGrant;
+        rememberSiteIdentity?: boolean;
+        auditOutcome?: 'approved' | 'auto_allowed';
+        auditReason?: string;
       };
     }
   | { type: 'SETTINGS_UPDATE'; payload: SettingsPatch }
@@ -570,12 +625,17 @@ export interface EngineResponseMap {
     pdfBase64: string;
   };
   NOSTR_PERMISSIONS_GET: IdentityPermissionsSnapshot;
+  NOSTR_PERMISSIONS_GET_ALL: { apps: AuthorizedAppEntry[] };
+  NOSTR_SITE_IDENTITY_SET: { apps: AuthorizedAppEntry[] };
   NOSTR_PERMISSION_SET_TRUST: IdentityPermissionsSnapshot;
   NOSTR_PERMISSION_REVOKE_KIND: IdentityPermissionsSnapshot;
   NOSTR_PERMISSION_REMOVE_HOST: IdentityPermissionsSnapshot;
   NOSTR_RELAX_START: IdentityPermissionsSnapshot;
   NOSTR_RELAX_CLEAR: IdentityPermissionsSnapshot;
   NOSTR_RELAX_PRUNE: { activeCount: number };
+  NOSTR_HISTORY_GET: { entries: NostrSigningHistoryEntry[] };
+  NOSTR_HISTORY_CLEAR: { entries: NostrSigningHistoryEntry[] };
+  NOSTR_HISTORY_RECORD: NostrSigningHistoryEntry;
   NOSTR_PROVIDER_EVALUATE: NostrProviderEvaluateResult;
   NOSTR_PROVIDER_EXECUTE: { result: unknown };
   SETTINGS_UPDATE: EngineStatusSnapshot;
@@ -619,6 +679,16 @@ export type EngineEvent =
       type: 'AUTO_LOCKED';
       reason: 'inactivity' | 'manual';
       at: number;
+    }
+  | {
+      type: 'NOSTR_PERMISSIONS_CHANGED';
+      pubkey?: string;
+      host?: string;
+    }
+  | {
+      type: 'NOSTR_HISTORY_CHANGED';
+      pubkey?: string;
+      host?: string;
     };
 
 export interface PortEventEnvelope {

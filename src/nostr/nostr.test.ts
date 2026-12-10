@@ -16,7 +16,7 @@ import {
   verifyNostrEvent,
 } from './crypto';
 import { nip49Decrypt, nip49Encrypt } from './nip49';
-import { NostrPermissionsStore } from './permissions';
+import { MAX_NOSTR_HISTORY_ENTRIES, NostrPermissionsStore } from './permissions';
 import {
   classifyEventKind,
   evaluateNostrPolicy,
@@ -170,7 +170,19 @@ describe('Canonical Nostr Signing Policy & Per-Identity Permissions', () => {
     };
     expect(isValidNip42AuthEvent(validAuth, nowSec)).toBe(true);
 
-    // Authorized host + structurally valid NIP-42 => auto-allow
+    // Authorized host + structurally valid NIP-42 => auto-allow (including omitted created_at)
+    const validAuthNoTimestamp = {
+      kind: 22242,
+      tags: [
+        ['relay', 'wss://relay.example.com'],
+        ['challenge', 'abc123'],
+      ],
+      content: '',
+    } as unknown as Parameters<typeof isValidNip42AuthEvent>[0];
+    expect(isValidNip42AuthEvent(validAuthNoTimestamp, nowSec)).toBe(true);
+    // Out-of-window created_at (>600s skew) is rejected as invalid NIP-42
+    expect(isValidNip42AuthEvent({ ...validAuth, created_at: nowSec - 1200 }, nowSec)).toBe(false);
+
     const allowed = evaluateNostrPolicy({
       method: 'signEvent',
       host: 'client.example.com',
@@ -179,12 +191,12 @@ describe('Canonical Nostr Signing Policy & Per-Identity Permissions', () => {
       permission: { level: 'readonly', updatedAt: nowSec * 1000, allowedKinds: [] },
       isMultiAccountHost: false,
       activeRelaxWindow: null,
-      event: validAuth,
+      event: validAuthNoTimestamp,
       nowMs: nowSec * 1000,
     });
     expect(allowed.outcome).toBe('allow');
 
-    // Unauthorized host (`ask`) => prompt
+    // Unauthorized host (`ask`) => prompt with allowReadOnlyUpgrade enabled
     const askDecision = evaluateNostrPolicy({
       method: 'signEvent',
       host: 'client.example.com',
@@ -197,8 +209,12 @@ describe('Canonical Nostr Signing Policy & Per-Identity Permissions', () => {
       nowMs: nowSec * 1000,
     });
     expect(askDecision.outcome).toBe('prompt');
+    if (askDecision.outcome === 'prompt') {
+      expect(askDecision.allowReadOnlyUpgrade).toBe(true);
+      expect(askDecision.allowStandingKindGrant).toBe(false);
+    }
 
-    // Mismatched author pubkey => deny (fail closed)
+    // Mismatched author pubkey => deny (fail closed) with explicit code
     const denied = evaluateNostrPolicy({
       method: 'signEvent',
       host: 'client.example.com',
@@ -211,17 +227,25 @@ describe('Canonical Nostr Signing Policy & Per-Identity Permissions', () => {
       nowMs: nowSec * 1000,
     });
     expect(denied.outcome).toBe('deny');
+    if (denied.outcome === 'deny') {
+      expect(denied.code).toBe('author_mismatch');
+    }
   });
 
-  it('isolates trust per identity, suppresses standing grants on multi-account hosts, and purges on delete', async () => {
+  it('isolates trust per identity, tracks per-site default identity bindings, suppresses standing grants on multi-account hosts, and purges on delete', async () => {
     const store = new NostrPermissionsStore({
       localArea: new MemoryStorageArea(),
       sessionArea: new MemoryStorageArea(),
     });
 
     await store.setHostTrustLevel(pubA, 'snort.social', 'readonly');
+    await store.setSiteIdentity('snort.social', pubA);
     await store.grantStandingKind(pubA, 'snort.social', 1);
     await store.startRelaxWindow(pubA, 'snort.social', 15);
+
+    expect(await store.getSiteIdentity('snort.social')).toBe(pubA);
+    const snapA = await store.getSnapshotForIdentity(pubA);
+    expect(snapA.hosts[0]?.isDefaultForSite).toBe(true);
 
     // High-risk kind cannot be granted standing permission
     await expect(store.grantStandingKind(pubA, 'snort.social', 3)).rejects.toThrow(/High-risk/);
@@ -247,10 +271,76 @@ describe('Canonical Nostr Signing Policy & Per-Identity Permissions', () => {
     });
     expect(multiDecision.outcome).toBe('prompt');
 
-    // Purging identity A deletes all its host permissions and relax windows without touching B
+    // Purging identity A deletes all its host permissions, site bindings, and relax windows without touching B
     await store.purgeIdentity(pubA);
     expect(await store.getHostPermission(pubA, 'snort.social')).toBeNull();
+    expect(await store.getSiteIdentity('snort.social')).toBeNull();
     expect(await store.getActiveRelaxWindow(pubA, 'snort.social')).toBeNull();
     expect((await store.getHostPermission(pubB, 'snort.social'))?.level).toBe('readonly');
+
+    // Removing host permission for bound identity also clears site binding
+    await store.setSiteIdentity('snort.social', pubB);
+    expect(await store.getSiteIdentity('snort.social')).toBe(pubB);
+    await store.removeHostPermission(pubB, 'snort.social');
+    expect(await store.getSiteIdentity('snort.social')).toBeNull();
+  });
+
+  it('lists all authorized apps across identities and maintains a bounded, filterable signing history', async () => {
+    let now = 1_700_000_000_000;
+    const store = new NostrPermissionsStore({
+      localArea: new MemoryStorageArea(),
+      sessionArea: new MemoryStorageArea(),
+    });
+
+    await store.setHostTrustLevel(pubA, 'primal.net', 'trusted', now);
+    await store.setSiteIdentity('primal.net', pubA);
+    await store.grantStandingKind(pubA, 'primal.net', 1, now);
+    await store.startRelaxWindow(pubA, 'primal.net', 15, now);
+    now += 1000;
+    await store.setHostTrustLevel(pubB, 'jumble.social', 'readonly', now);
+
+    const allApps = await store.getAllHostPermissions(now);
+    expect(allApps).toHaveLength(2);
+    expect(allApps[0]?.host).toBe('jumble.social');
+    expect(allApps[0]?.pubkey).toBe(pubB);
+    expect(allApps[0]?.isDefaultForSite).toBe(false);
+    expect(allApps[1]?.host).toBe('primal.net');
+    expect(allApps[1]?.pubkey).toBe(pubA);
+    expect(allApps[1]?.isDefaultForSite).toBe(true);
+    expect(allApps[1]?.relaxExpiresAt).not.toBeNull();
+    expect(allApps[1]?.allowedKinds).toEqual([1]);
+
+    // Record > MAX_NOSTR_HISTORY_ENTRIES items to verify newest-first order and cap
+    for (let i = 0; i < MAX_NOSTR_HISTORY_ENTRIES + 15; i += 1) {
+      now += 100;
+      await store.recordSigningHistory({
+        timestamp: now,
+        host: i % 2 === 0 ? 'primal.net' : 'jumble.social',
+        pubkey: i % 2 === 0 ? pubA : pubB,
+        method: 'signEvent',
+        outcome: i % 3 === 0 ? 'denied' : 'approved',
+        eventKind: 1,
+        summary: `note #${i}`,
+      });
+    }
+
+    const fullHistory = await store.getSigningHistory();
+    expect(fullHistory).toHaveLength(MAX_NOSTR_HISTORY_ENTRIES);
+    expect(fullHistory[0]?.summary).toBe(`note #${MAX_NOSTR_HISTORY_ENTRIES + 14}`);
+    expect(fullHistory[fullHistory.length - 1]?.summary).toBe('note #15');
+
+    const primalOnly = await store.getSigningHistory({ host: 'primal.net', limit: 5 });
+    expect(primalOnly).toHaveLength(5);
+    expect(primalOnly.every((e) => e.host === 'primal.net' && e.pubkey === pubA)).toBe(true);
+
+    // Purging pubA cleans only pubA history
+    await store.purgeIdentity(pubA);
+    const remainingAfterPurge = await store.getSigningHistory();
+    expect(remainingAfterPurge.length).toBeGreaterThan(0);
+    expect(remainingAfterPurge.every((e) => e.pubkey === pubB)).toBe(true);
+
+    // Scoped clear by host empties jumble.social
+    await store.clearSigningHistory({ host: 'jumble.social' });
+    expect(await store.getSigningHistory()).toHaveLength(0);
   });
 });

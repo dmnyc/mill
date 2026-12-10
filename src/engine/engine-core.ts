@@ -57,9 +57,11 @@ import { decodeBase64Bytes, uploadImageToBlossom } from '../nostr/blossom';
 import { nip49DecryptOffThread, nip49EncryptOffThread } from '../nostr/nip49';
 import { NostrPermissionsStore } from '../nostr/permissions';
 import {
+  classifyEventKind,
   evaluateNostrPolicy,
   normalizeOriginHost,
   summarizeNostrEvent,
+  type NostrTrustLevel,
 } from '../nostr/policy';
 import {
   buildKind10002Tags,
@@ -90,6 +92,8 @@ import type {
   EngineRequest,
   EngineResponseMap,
   EngineStatusSnapshot,
+  NostrIdentityResolutionSource,
+  NostrProviderEvaluateResult,
   NodeStatusSnapshot,
   SendTxResult,
   SettingsPatch,
@@ -2386,6 +2390,11 @@ export class MillEngine {
           request.payload.pubkey,
           this.now(),
         );
+        this.emit({
+          type: 'NOSTR_PERMISSIONS_CHANGED',
+          pubkey: request.payload.pubkey,
+          host: normalizeOriginHost(request.payload.host),
+        });
         return perms as EngineResponseMap[R['type']];
       }
 
@@ -2401,6 +2410,11 @@ export class MillEngine {
           request.payload.pubkey,
           this.now(),
         );
+        this.emit({
+          type: 'NOSTR_PERMISSIONS_CHANGED',
+          pubkey: request.payload.pubkey,
+          host: normalizeOriginHost(request.payload.host),
+        });
         return perms as EngineResponseMap[R['type']];
       }
 
@@ -2414,6 +2428,11 @@ export class MillEngine {
           request.payload.pubkey,
           this.now(),
         );
+        this.emit({
+          type: 'NOSTR_PERMISSIONS_CHANGED',
+          pubkey: request.payload.pubkey,
+          host: normalizeOriginHost(request.payload.host),
+        });
         return perms as EngineResponseMap[R['type']];
       }
 
@@ -2429,6 +2448,11 @@ export class MillEngine {
           request.payload.pubkey,
           this.now(),
         );
+        this.emit({
+          type: 'NOSTR_PERMISSIONS_CHANGED',
+          pubkey: request.payload.pubkey,
+          host: normalizeOriginHost(request.payload.host),
+        });
         return perms as EngineResponseMap[R['type']];
       }
 
@@ -2439,6 +2463,11 @@ export class MillEngine {
           request.payload.pubkey,
           this.now(),
         );
+        this.emit({
+          type: 'NOSTR_PERMISSIONS_CHANGED',
+          pubkey: request.payload.pubkey,
+          host: normalizeOriginHost(request.payload.host),
+        });
         return perms as EngineResponseMap[R['type']];
       }
 
@@ -2449,37 +2478,192 @@ export class MillEngine {
         return { activeCount } as EngineResponseMap[R['type']];
       }
 
+      case 'NOSTR_PERMISSIONS_GET_ALL': {
+        const apps = await this.nostrPermissions.getAllHostPermissions(this.now());
+        return { apps } as EngineResponseMap[R['type']];
+      }
+
+      case 'NOSTR_SITE_IDENTITY_SET': {
+        await this.touchActivity();
+        const host = normalizeOriginHost(request.payload.host);
+        await this.nostrPermissions.setSiteIdentity(host, request.payload.pubkey);
+        const apps = await this.nostrPermissions.getAllHostPermissions(this.now());
+        this.emit({
+          type: 'NOSTR_PERMISSIONS_CHANGED',
+          pubkey: request.payload.pubkey,
+          host,
+        });
+        return { apps } as EngineResponseMap[R['type']];
+      }
+
+      case 'NOSTR_HISTORY_GET': {
+        const entries = await this.nostrPermissions.getSigningHistory(request.payload);
+        return { entries } as EngineResponseMap[R['type']];
+      }
+
+      case 'NOSTR_HISTORY_CLEAR': {
+        await this.touchActivity();
+        await this.nostrPermissions.clearSigningHistory(request.payload);
+        const entries = await this.nostrPermissions.getSigningHistory(request.payload);
+        this.emit({
+          type: 'NOSTR_HISTORY_CHANGED',
+          pubkey: request.payload?.pubkey,
+          host: request.payload?.host ? normalizeOriginHost(request.payload.host) : undefined,
+        });
+        return { entries } as EngineResponseMap[R['type']];
+      }
+
+      case 'NOSTR_HISTORY_RECORD': {
+        const entry = await this.nostrPermissions.recordSigningHistory({
+          host: request.payload.host,
+          pubkey: request.payload.pubkey,
+          method: request.payload.method,
+          outcome: request.payload.outcome,
+          eventKind: request.payload.eventKind,
+          eventId: request.payload.eventId,
+          peerPubkey: request.payload.peerPubkey,
+          summary: request.payload.summary,
+          reason: request.payload.reason,
+          timestamp: request.payload.timestamp ?? this.now(),
+        });
+        this.emit({
+          type: 'NOSTR_HISTORY_CHANGED',
+          pubkey: entry.pubkey ?? undefined,
+          host: entry.host,
+        });
+        return entry as EngineResponseMap[R['type']];
+      }
+
       case 'NOSTR_PROVIDER_EVALUATE': {
         const ts = this.now();
         await this.checkAutoLock(ts);
         const host = normalizeOriginHost(request.payload.origin);
         const status = this.getStatusSnapshot();
+        const availableIdentities = status.nostrIdentities;
         const activeIdentity = status.activeNostrIdentity;
-        if (!activeIdentity) {
-          return {
+        const activeIdentityPubkey = activeIdentity?.pubkey ?? null;
+
+        if (availableIdentities.length === 0 || !activeIdentity) {
+          const result: NostrProviderEvaluateResult = {
             decision: {
               outcome: 'deny',
-              reason: 'no_identity',
+              code: 'no_identity',
+              reason: 'No Nostr identity configured in Mill',
               classification: null,
             },
             host,
             identity: null,
+            identitySource: 'active_default',
+            identityLocked: false,
+            isMultiAccountHost: false,
+            activeIdentityPubkey: null,
+            availableIdentities: [],
+            hostTrustByPubkey: {},
             summary: null,
             vaultState: status.vaultState,
-          } as EngineResponseMap[R['type']];
+          };
+          return result as EngineResponseMap[R['type']];
         }
 
-        const [permission, isMultiAccountHost, activeRelaxWindow] = await Promise.all([
-          this.nostrPermissions.getHostPermission(activeIdentity.pubkey, host),
-          this.nostrPermissions.isMultiAccountHost(host),
-          this.nostrPermissions.getActiveRelaxWindow(activeIdentity.pubkey, host, ts),
+        const [allPerms, siteBoundPubkey] = await Promise.all([
+          this.nostrPermissions.loadAll(),
+          this.nostrPermissions.getSiteIdentity(host),
         ]);
+
+        const hostTrustByPubkey: Record<string, NostrTrustLevel> = {};
+        let hostRecordCount = 0;
+        for (const hostMap of Object.values(allPerms)) {
+          if (hostMap[host]) hostRecordCount += 1;
+        }
+        const isMultiAccountHost = hostRecordCount > 1;
+        for (const idItem of availableIdentities) {
+          const normPub = idItem.pubkey.toLowerCase();
+          hostTrustByPubkey[normPub] = allPerms[normPub]?.[host]?.level ?? 'ask';
+        }
+
+        const summary =
+          request.payload.method === 'signEvent' && request.payload.event
+            ? summarizeNostrEvent(request.payload.event)
+            : null;
+
+        // Resolve target identity:
+        // 1. Explicit `event.pubkey` on `signEvent` -> match against known vault identities (locked)
+        // 2. User-selected override `payload.pubkey` from the approval dialog
+        // 3. Remembered per-site identity binding for `host`
+        // 4. Global active Nostr identity
+        const rawExplicitAuthor =
+          request.payload.method === 'signEvent' &&
+          typeof request.payload.event?.pubkey === 'string' &&
+          request.payload.event.pubkey.trim().length > 0
+            ? request.payload.event.pubkey.trim().toLowerCase()
+            : null;
+
+        let targetIdentity = activeIdentity;
+        let identitySource: NostrIdentityResolutionSource = 'active_default';
+        let identityLocked = false;
+
+        if (rawExplicitAuthor) {
+          identityLocked = true;
+          identitySource = 'explicit_author';
+          const matchedAuthor = availableIdentities.find(
+            (n) => n.pubkey.toLowerCase() === rawExplicitAuthor,
+          );
+          if (!matchedAuthor) {
+            return {
+              decision: {
+                outcome: 'deny',
+                code: 'author_mismatch',
+                reason: 'Event author pubkey does not match any Nostr identity in Mill',
+                classification:
+                  request.payload.event && typeof request.payload.event.kind === 'number'
+                    ? classifyEventKind(request.payload.event.kind)
+                    : null,
+              },
+              host,
+              identity: activeIdentity,
+              identitySource,
+              identityLocked,
+              isMultiAccountHost,
+              activeIdentityPubkey,
+              availableIdentities,
+              hostTrustByPubkey,
+              summary,
+              vaultState: status.vaultState,
+            } as EngineResponseMap[R['type']];
+          }
+          targetIdentity = matchedAuthor;
+        } else if (request.payload.pubkey) {
+          const requestedPub = request.payload.pubkey.trim().toLowerCase();
+          const matchedSelected = availableIdentities.find(
+            (n) => n.pubkey.toLowerCase() === requestedPub,
+          );
+          if (matchedSelected) {
+            targetIdentity = matchedSelected;
+            identitySource = 'user_selected';
+          }
+        } else if (siteBoundPubkey) {
+          const matchedBound = availableIdentities.find(
+            (n) => n.pubkey.toLowerCase() === siteBoundPubkey.toLowerCase(),
+          );
+          if (matchedBound) {
+            targetIdentity = matchedBound;
+            identitySource = 'site_binding';
+          }
+        }
+
+        const targetPubLower = targetIdentity.pubkey.toLowerCase();
+        const permission = allPerms[targetPubLower]?.[host] ?? null;
+        const activeRelaxWindow = await this.nostrPermissions.getActiveRelaxWindow(
+          targetPubLower,
+          host,
+          ts,
+        );
 
         const decision = evaluateNostrPolicy({
           method: request.payload.method,
           host,
-          targetPubkey: activeIdentity.pubkey,
-          knownPubkeys: status.nostrIdentities.map((n) => n.pubkey),
+          targetPubkey: targetPubLower,
+          knownPubkeys: availableIdentities.map((n) => n.pubkey),
           permission,
           isMultiAccountHost,
           activeRelaxWindow,
@@ -2487,15 +2671,16 @@ export class MillEngine {
           nowMs: ts,
         });
 
-        const summary =
-          request.payload.method === 'signEvent' && request.payload.event
-            ? summarizeNostrEvent(request.payload.event)
-            : null;
-
         return {
           decision,
           host,
-          identity: activeIdentity,
+          identity: targetIdentity,
+          identitySource,
+          identityLocked,
+          isMultiAccountHost,
+          activeIdentityPubkey,
+          availableIdentities,
+          hostTrustByPubkey,
           summary,
           vaultState: status.vaultState,
         } as EngineResponseMap[R['type']];
@@ -2513,6 +2698,8 @@ export class MillEngine {
           throw new Error('No active Nostr identity in Mill');
         }
 
+        let permissionsChanged = false;
+
         // Apply any grant selected by the user during approval.
         if (request.payload.grant) {
           if (request.payload.grant.trustLevel) {
@@ -2522,6 +2709,7 @@ export class MillEngine {
               request.payload.grant.trustLevel,
               ts,
             );
+            permissionsChanged = true;
           }
           if (typeof request.payload.grant.standingKind === 'number') {
             await this.nostrPermissions.grantStandingKind(
@@ -2530,6 +2718,7 @@ export class MillEngine {
               request.payload.grant.standingKind,
               ts,
             );
+            permissionsChanged = true;
           }
           if (
             typeof request.payload.grant.relaxMinutes === 'number' &&
@@ -2541,71 +2730,132 @@ export class MillEngine {
               request.payload.grant.relaxMinutes,
               ts,
             );
+            permissionsChanged = true;
           }
         }
 
+        // Remember per-site identity binding on interactive approvals or initial auto-allow.
+        const existingSiteIdentity = await this.nostrPermissions.getSiteIdentity(host);
+        if (
+          (request.payload.rememberSiteIdentity || !existingSiteIdentity) &&
+          existingSiteIdentity !== identity.pubkey.toLowerCase()
+        ) {
+          await this.nostrPermissions.setSiteIdentity(host, identity.pubkey);
+          permissionsChanged = true;
+        }
+
+        if (permissionsChanged) {
+          this.emit({
+            type: 'NOSTR_PERMISSIONS_CHANGED',
+            pubkey: identity.pubkey,
+            host,
+          });
+        }
+
+        let result: unknown;
+        let eventKind: number | undefined;
+        let eventId: string | undefined;
+        let summary: string | undefined;
+
         switch (request.payload.method) {
           case 'getPublicKey':
-            return { result: identity.pubkey } as EngineResponseMap[R['type']];
+            result = identity.pubkey;
+            summary = 'Shared public identity (npub)';
+            break;
           case 'getRelays':
-            return { result: structuredClone(identity.relays) } as EngineResponseMap[R['type']];
+            result = structuredClone(identity.relays);
+            summary = 'Shared relay preferences';
+            break;
           case 'signEvent': {
             const event = request.payload.event;
             if (!event || typeof event.kind !== 'number' || typeof event.content !== 'string') {
               throw new Error('Invalid Nostr event payload');
             }
             if (event.pubkey && event.pubkey.toLowerCase() !== identity.pubkey.toLowerCase()) {
-              throw new Error('Event pubkey does not match active Nostr identity');
+              throw new Error('Event pubkey does not match the selected Nostr identity');
             }
             const signed = signNostrEvent(event, identity.privkeyHex);
-            return { result: signed } as EngineResponseMap[R['type']];
+            result = signed;
+            eventKind = signed.kind;
+            eventId = signed.id;
+            // Redact DM / gift-wrap content in persistent local history for privacy.
+            summary =
+              signed.kind === 4 || signed.kind === 14 || signed.kind === 1059
+                ? classifyEventKind(signed.kind).label
+                : summarizeNostrEvent(event);
+            break;
           }
           case 'nip44.encrypt': {
             if (!request.payload.peerPubkey || typeof request.payload.text !== 'string') {
               throw new Error('Missing peer pubkey or plaintext for nip44.encrypt');
             }
-            const ciphertext = nip44Encrypt(
+            result = nip44Encrypt(
               request.payload.text,
               identity.privkeyHex,
               request.payload.peerPubkey,
             );
-            return { result: ciphertext } as EngineResponseMap[R['type']];
+            summary = 'Encrypted NIP-44 message';
+            break;
           }
           case 'nip44.decrypt': {
             if (!request.payload.peerPubkey || typeof request.payload.text !== 'string') {
               throw new Error('Missing peer pubkey or ciphertext for nip44.decrypt');
             }
-            const plaintext = nip44Decrypt(
+            result = nip44Decrypt(
               request.payload.text,
               identity.privkeyHex,
               request.payload.peerPubkey,
             );
-            return { result: plaintext } as EngineResponseMap[R['type']];
+            summary = 'Decrypted NIP-44 message';
+            break;
           }
           case 'nip04.encrypt': {
             if (!request.payload.peerPubkey || typeof request.payload.text !== 'string') {
               throw new Error('Missing peer pubkey or plaintext for nip04.encrypt');
             }
-            const ciphertext = nip04Encrypt(
+            result = nip04Encrypt(
               request.payload.text,
               identity.privkeyHex,
               request.payload.peerPubkey,
             );
-            return { result: ciphertext } as EngineResponseMap[R['type']];
+            summary = 'Encrypted NIP-04 message';
+            break;
           }
           case 'nip04.decrypt': {
             if (!request.payload.peerPubkey || typeof request.payload.text !== 'string') {
               throw new Error('Missing peer pubkey or ciphertext for nip04.decrypt');
             }
-            const plaintext = nip04Decrypt(
+            result = nip04Decrypt(
               request.payload.text,
               identity.privkeyHex,
               request.payload.peerPubkey,
             );
-            return { result: plaintext } as EngineResponseMap[R['type']];
+            summary = 'Decrypted NIP-04 message';
+            break;
           }
+          default:
+            throw new Error(`Unsupported Nostr provider method`);
         }
-        throw new Error(`Unsupported Nostr provider method`);
+
+        await this.nostrPermissions.recordSigningHistory({
+          timestamp: ts,
+          host,
+          pubkey: identity.pubkey,
+          method: request.payload.method,
+          outcome: request.payload.auditOutcome ?? 'approved',
+          eventKind,
+          eventId,
+          peerPubkey: request.payload.peerPubkey,
+          summary,
+          reason: request.payload.auditReason,
+        });
+        this.emit({
+          type: 'NOSTR_HISTORY_CHANGED',
+          pubkey: identity.pubkey,
+          host,
+        });
+
+        return { result } as EngineResponseMap[R['type']];
       }
 
       case 'SETTINGS_UPDATE': {

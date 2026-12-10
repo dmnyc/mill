@@ -195,7 +195,8 @@ export function classifyEventKind(kind: number): EventKindClassification {
         label: 'Relay Authentication (Kind 22242)',
         category: 'relay_auth',
         highRisk: true,
-        warning: 'Authenticates your identity to a Nostr relay (NIP-42).',
+        warning:
+          'Authenticates your identity to a Nostr relay (NIP-42). Valid relay auth auto-approves once a site has Read-Only or Trusted access.',
       };
     case 23194:
     case 23195:
@@ -247,7 +248,8 @@ export function classifyEventKind(kind: number): EventKindClassification {
 /**
  * Validate structural integrity of a NIP-42 Relay Authentication event (kind 22242):
  * must contain both `relay` (ws:// or wss://) and non-empty `challenge` tags, empty content,
- * and a `created_at` within ±10 minutes of `nowSeconds`.
+ * and a `created_at` within ±10 minutes of `nowSeconds` (when provided; omitted `created_at`
+ * is filled in with `nowSeconds` by `signNostrEvent`).
  */
 export function isValidNip42AuthEvent(
   event: UnsignedNostrEvent,
@@ -257,8 +259,15 @@ export function isValidNip42AuthEvent(
   if (!Array.isArray(event.tags)) return false;
   if (typeof event.content === 'string' && event.content.length > 0) return false;
 
-  const createdAt = typeof event.created_at === 'number' ? event.created_at : 0;
-  if (Math.abs(nowSeconds - createdAt) > NIP42_MAX_CLOCK_SKEW_SECONDS) return false;
+  const rawCreatedAt = (event as { created_at?: unknown }).created_at;
+  if (rawCreatedAt !== undefined && rawCreatedAt !== null) {
+    if (typeof rawCreatedAt !== 'number' || !Number.isFinite(rawCreatedAt)) {
+      return false;
+    }
+    if (Math.abs(nowSeconds - rawCreatedAt) > NIP42_MAX_CLOCK_SKEW_SECONDS) {
+      return false;
+    }
+  }
 
   const relayTag = event.tags.find((t) => Array.isArray(t) && t[0] === 'relay' && typeof t[1] === 'string');
   const challengeTag = event.tags.find(
@@ -313,6 +322,13 @@ export interface PolicyEvaluationInput {
   nowMs?: number;
 }
 
+export type PolicyDenyCode =
+  | 'no_identity'
+  | 'unknown_identity'
+  | 'malformed_event'
+  | 'author_mismatch'
+  | 'blocked';
+
 export type PolicyDecision =
   | {
       outcome: 'allow';
@@ -321,6 +337,7 @@ export type PolicyDecision =
     }
   | {
       outcome: 'deny';
+      code?: PolicyDenyCode;
       reason: string;
       classification: EventKindClassification | null;
     }
@@ -331,6 +348,8 @@ export type PolicyDecision =
       /** Whether UI may offer "Allow this kind" or timed relax for this request. */
       allowStandingKindGrant: boolean;
       allowTimedRelax: boolean;
+      /** Whether UI may offer upgrading the host to Read-Only (e.g. getPublicKey/getRelays or valid NIP-42). */
+      allowReadOnlyUpgrade?: boolean;
     };
 
 /**
@@ -345,6 +364,7 @@ export function evaluateNostrPolicy(input: PolicyEvaluationInput): PolicyDecisio
   if (!input.knownPubkeys.map((p) => p.toLowerCase()).includes(targetPubkey)) {
     return {
       outcome: 'deny',
+      code: 'unknown_identity',
       reason: 'Target Nostr identity does not exist in keystore',
       classification: input.event ? classifyEventKind(input.event.kind) : null,
     };
@@ -355,6 +375,7 @@ export function evaluateNostrPolicy(input: PolicyEvaluationInput): PolicyDecisio
     if (!input.event || typeof input.event.kind !== 'number' || !Number.isInteger(input.event.kind)) {
       return {
         outcome: 'deny',
+        code: 'malformed_event',
         reason: 'Malformed Nostr event payload',
         classification: null,
       };
@@ -364,6 +385,7 @@ export function evaluateNostrPolicy(input: PolicyEvaluationInput): PolicyDecisio
       if (requestedAuthor !== targetPubkey) {
         return {
           outcome: 'deny',
+          code: 'author_mismatch',
           reason: 'Event author pubkey does not match the authorized Nostr identity',
           classification: classifyEventKind(input.event.kind),
         };
@@ -375,6 +397,7 @@ export function evaluateNostrPolicy(input: PolicyEvaluationInput): PolicyDecisio
   if (level === 'blocked') {
     return {
       outcome: 'deny',
+      code: 'blocked',
       reason: `Host "${input.host}" is blocked for this identity`,
       classification: input.event ? classifyEventKind(input.event.kind) : null,
     };
@@ -395,6 +418,7 @@ export function evaluateNostrPolicy(input: PolicyEvaluationInput): PolicyDecisio
       classification: null,
       allowStandingKindGrant: false,
       allowTimedRelax: false,
+      allowReadOnlyUpgrade: true,
     };
   }
 
@@ -435,7 +459,8 @@ export function evaluateNostrPolicy(input: PolicyEvaluationInput): PolicyDecisio
   // NIP-42 Relay Authentication (22242): auto-allowed ONLY when structurally valid AND host is authorized (`readonly` or `trusted`).
   if (event.kind === 22242) {
     const hostAuthorized = level === 'readonly' || level === 'trusted';
-    if (hostAuthorized && isValidNip42AuthEvent(event, Math.floor(nowMs / 1000))) {
+    const validNip42 = isValidNip42AuthEvent(event, Math.floor(nowMs / 1000));
+    if (hostAuthorized && validNip42) {
       return {
         outcome: 'allow',
         reason: 'Valid NIP-42 relay authentication on authorized host',
@@ -445,11 +470,14 @@ export function evaluateNostrPolicy(input: PolicyEvaluationInput): PolicyDecisio
     return {
       outcome: 'prompt',
       reason: hostAuthorized
-        ? 'NIP-42 relay authentication failed structural auto-allow checks. Review manually.'
-        : 'Site requests NIP-42 relay authentication',
+        ? 'NIP-42 relay authentication failed structural checks (missing relay/challenge tag, non-empty content, or clock skew). Review manually.'
+        : validNip42
+          ? 'Site is not yet authorized for Read-Only or relay auth. Approve once or allow Read-Only to auto-sign valid relay auth.'
+          : 'NIP-42 relay authentication failed structural checks. Review manually.',
       classification,
       allowStandingKindGrant: false,
       allowTimedRelax: false,
+      allowReadOnlyUpgrade: !hostAuthorized && validNip42,
     };
   }
 

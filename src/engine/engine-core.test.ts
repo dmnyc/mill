@@ -745,6 +745,233 @@ describe('MillEngine protocol & lock/unlock/auto-lock transitions', () => {
     expect(dec.result).toBe('encrypted via mill provider');
   });
 
+  it('resolves per-site remembered identities, routes explicit event.pubkey, fails closed on unknown authors, and emits NOSTR_PERMISSIONS_CHANGED', async () => {
+    const localArea = new MemoryStorageArea();
+    const sessionArea = new MemoryStorageArea();
+    const now = 1_700_000_000_000;
+    const engine = new MillEngine({
+      localArea,
+      sessionArea,
+      kdfIterations: 100_000,
+      now: () => now,
+    });
+
+    const permissionEvents: Array<{ pubkey?: string; host?: string }> = [];
+    engine.subscribe((event) => {
+      if (event.type === 'NOSTR_PERMISSIONS_CHANGED') {
+        permissionEvents.push({ pubkey: event.pubkey, host: event.host });
+      }
+    });
+
+    await engine.handle({
+      type: 'VAULT_CREATE',
+      payload: { password: 'multi-id-test-pass' },
+    });
+    const idA = await engine.handle({ type: 'NOSTR_CREATE', payload: { name: 'Personal' } });
+    const idB = await engine.handle({ type: 'NOSTR_CREATE', payload: { name: 'Work' } });
+    await engine.handle({ type: 'NOSTR_SELECT', payload: { identityId: idA.identity.id } });
+
+    // Interactive execution with rememberSiteIdentity binds jumble.social -> Personal (idA)
+    await engine.handle({
+      type: 'NOSTR_PROVIDER_EXECUTE',
+      payload: {
+        origin: 'https://jumble.social',
+        method: 'getPublicKey',
+        pubkey: idA.identity.pubkey,
+        grant: { trustLevel: 'readonly' },
+        rememberSiteIdentity: true,
+      },
+    });
+    expect(permissionEvents.some((e) => e.host === 'jumble.social')).toBe(true);
+
+    // Switch global active identity to Work (idB)
+    await engine.handle({ type: 'NOSTR_SELECT', payload: { identityId: idB.identity.id } });
+
+    // jumble.social still resolves to Personal via site_binding and auto-allows getPublicKey
+    const boundEval = await engine.handle({
+      type: 'NOSTR_PROVIDER_EVALUATE',
+      payload: { origin: 'https://jumble.social', method: 'getPublicKey' },
+    });
+    expect(boundEval.identity?.pubkey).toBe(idA.identity.pubkey);
+    expect(boundEval.identitySource).toBe('site_binding');
+    expect(boundEval.activeIdentityPubkey).toBe(idB.identity.pubkey);
+    expect(boundEval.decision.outcome).toBe('allow');
+
+    // Explicit event.pubkey targeting idB overrides site_binding and locks identity
+    const explicitKnown = await engine.handle({
+      type: 'NOSTR_PROVIDER_EVALUATE',
+      payload: {
+        origin: 'https://jumble.social',
+        method: 'signEvent',
+        event: {
+          pubkey: idB.identity.pubkey,
+          kind: 1,
+          created_at: 1_700_000_000,
+          tags: [],
+          content: 'Work post',
+        },
+      },
+    });
+    expect(explicitKnown.identity?.pubkey).toBe(idB.identity.pubkey);
+    expect(explicitKnown.identitySource).toBe('explicit_author');
+    expect(explicitKnown.identityLocked).toBe(true);
+    expect(explicitKnown.decision.outcome).toBe('prompt');
+
+    // Explicit event.pubkey targeting an unknown pubkey fails closed with author_mismatch
+    const explicitUnknown = await engine.handle({
+      type: 'NOSTR_PROVIDER_EVALUATE',
+      payload: {
+        origin: 'https://jumble.social',
+        method: 'signEvent',
+        event: {
+          pubkey: 'ff'.repeat(32),
+          kind: 1,
+          created_at: 1_700_000_000,
+          tags: [],
+          content: 'Spoofed author',
+        },
+      },
+    });
+    expect(explicitUnknown.decision.outcome).toBe('deny');
+    if (explicitUnknown.decision.outcome === 'deny') {
+      expect(explicitUnknown.decision.code).toBe('author_mismatch');
+    }
+  });
+
+  it('lists all authorized Nostr apps across identities, updates default site bindings, and records privacy-safe signing history', async () => {
+    const localArea = new MemoryStorageArea();
+    const sessionArea = new MemoryStorageArea();
+    let now = 1_700_000_000_000;
+    const engine = new MillEngine({
+      localArea,
+      sessionArea,
+      kdfIterations: 100_000,
+      now: () => now,
+    });
+
+    const historyEvents: Array<{ pubkey?: string; host?: string }> = [];
+    engine.subscribe((event) => {
+      if (event.type === 'NOSTR_HISTORY_CHANGED') {
+        historyEvents.push({ pubkey: event.pubkey, host: event.host });
+      }
+    });
+
+    await engine.handle({
+      type: 'VAULT_CREATE',
+      payload: { password: 'nostr-history-pass' },
+    });
+    const idA = await engine.handle({ type: 'NOSTR_CREATE', payload: { name: 'Personal' } });
+    const idB = await engine.handle({ type: 'NOSTR_CREATE', payload: { name: 'Work' } });
+
+    // Authorize primal.net for Personal (and bind default) + Work
+    await engine.handle({
+      type: 'NOSTR_PROVIDER_EXECUTE',
+      payload: {
+        origin: 'https://primal.net',
+        method: 'signEvent',
+        pubkey: idA.identity.pubkey,
+        event: {
+          kind: 1,
+          created_at: 1_700_000_000,
+          tags: [],
+          content: 'Public hello note',
+        },
+        grant: { trustLevel: 'trusted', standingKind: 1 },
+        rememberSiteIdentity: true,
+        auditOutcome: 'approved',
+        auditReason: 'Trusted host + standing kind 1',
+      },
+    });
+    now += 1000;
+    await engine.handle({
+      type: 'NOSTR_PERMISSION_SET_TRUST',
+      payload: { pubkey: idB.identity.pubkey, host: 'primal.net', level: 'readonly' },
+    });
+
+    // Cross-identity list returns both entries with trust & default binding
+    const allApps1 = await engine.handle({ type: 'NOSTR_PERMISSIONS_GET_ALL' });
+    expect(allApps1.apps).toHaveLength(2);
+    const appA = allApps1.apps.find((a) => a.pubkey === idA.identity.pubkey)!;
+    const appB = allApps1.apps.find((a) => a.pubkey === idB.identity.pubkey)!;
+    expect(appA.level).toBe('trusted');
+    expect(appA.allowedKinds).toEqual([1]);
+    expect(appA.isDefaultForSite).toBe(true);
+    expect(appB.level).toBe('readonly');
+    expect(appB.isDefaultForSite).toBe(false);
+
+    // Switch default identity for primal.net to Work
+    await engine.handle({
+      type: 'NOSTR_SITE_IDENTITY_SET',
+      payload: { host: 'primal.net', pubkey: idB.identity.pubkey },
+    });
+    const allApps2 = await engine.handle({ type: 'NOSTR_PERMISSIONS_GET_ALL' });
+    expect(allApps2.apps.find((a) => a.pubkey === idB.identity.pubkey)?.isDefaultForSite).toBe(true);
+    expect(allApps2.apps.find((a) => a.pubkey === idA.identity.pubkey)?.isDefaultForSite).toBe(false);
+
+    // Sign a DM (kind 14) and run nip44.encrypt -> neither secret text may appear in persisted history!
+    const secretDmText = 'SUPER_SECRET_DM_PAYLOAD_999';
+    const secretNip44Text = 'SUPER_SECRET_NIP44_PAYLOAD_777';
+    now += 1000;
+    await engine.handle({
+      type: 'NOSTR_PROVIDER_EXECUTE',
+      payload: {
+        origin: 'https://primal.net',
+        method: 'signEvent',
+        pubkey: idA.identity.pubkey,
+        event: {
+          kind: 14,
+          created_at: 1_700_000_002,
+          tags: [['p', idB.identity.pubkey]],
+          content: secretDmText,
+        },
+        auditOutcome: 'approved',
+      },
+    });
+    now += 1000;
+    await engine.handle({
+      type: 'NOSTR_PROVIDER_EXECUTE',
+      payload: {
+        origin: 'https://primal.net',
+        method: 'nip44.encrypt',
+        pubkey: idA.identity.pubkey,
+        peerPubkey: idB.identity.pubkey,
+        text: secretNip44Text,
+        auditOutcome: 'approved',
+      },
+    });
+
+    expect(historyEvents.length).toBeGreaterThanOrEqual(3);
+
+    const historyRes = await engine.handle({
+      type: 'NOSTR_HISTORY_GET',
+      payload: { pubkey: idA.identity.pubkey },
+    });
+    expect(historyRes.entries).toHaveLength(3);
+    // Newest first: nip44.encrypt, kind 14 DM, kind 1 note
+    expect(historyRes.entries[0]?.method).toBe('nip44.encrypt');
+    expect(historyRes.entries[0]?.peerPubkey).toBe(idB.identity.pubkey);
+    expect(historyRes.entries[0]?.summary).toBe('Encrypted NIP-44 message');
+    expect(historyRes.entries[1]?.eventKind).toBe(14);
+    expect(historyRes.entries[1]?.summary).not.toContain(secretDmText);
+    expect(historyRes.entries[2]?.eventKind).toBe(1);
+    expect(historyRes.entries[2]?.summary).toContain('Public hello note');
+    expect(historyRes.entries[2]?.eventId).toMatch(/^[0-9a-f]{64}$/);
+    expect(historyRes.entries[2]?.reason).toBe('Trusted host + standing kind 1');
+
+    // Verify raw persisted storage contains ZERO secret plaintext
+    const rawHistory = await localArea.get(['mill:nostr_history']);
+    const serialized = JSON.stringify(rawHistory);
+    expect(serialized).not.toContain(secretDmText);
+    expect(serialized).not.toContain(secretNip44Text);
+
+    // Clear history for idA
+    const cleared = await engine.handle({
+      type: 'NOSTR_HISTORY_CLEAR',
+      payload: { pubkey: idA.identity.pubkey },
+    });
+    expect(cleared.entries).toHaveLength(0);
+  });
+
   it('bootstraps read-only balances and history via Scruple Explorer API and rejects TX_SEND', async () => {
     const { deriveScrupleAddress, mnemonicToMasterSeedHex } = await import('../crypto/scruple-wasm');
     const localArea = new MemoryStorageArea();
