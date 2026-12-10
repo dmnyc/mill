@@ -3,6 +3,7 @@ import { useState, type FormEvent } from 'react';
 import type { EngineStatusSnapshot } from '../../engine/protocol';
 import { BlankSheetPrompt } from '../components/BlankSheetPrompt';
 import { RecoveryWords } from '../components/RecoveryWords';
+import { SeedPhraseQrImport } from '../components/SeedPhraseQrImport';
 import { useToast } from '../components/Toast';
 import {
   Button,
@@ -349,6 +350,16 @@ export function OnboardingScreen({ onComplete }: OnboardingScreenProps) {
               className="font-mono"
             />
           </Field>
+        ) : null}
+        {mode === 'import' ? (
+          <SeedPhraseQrImport
+            disabled={busy}
+            onPhrase={(phrase) => {
+              setImportPhrase(phrase);
+              pushToast('Recovery phrase loaded from QR code', 'success');
+            }}
+            onError={setError}
+          />
         ) : null}
 
         <Field

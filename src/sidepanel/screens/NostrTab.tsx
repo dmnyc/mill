@@ -14,6 +14,7 @@ import {
   Eye,
   EyeOff,
   FileDown,
+  FileUp,
   Globe,
   HelpCircle,
   Info,
@@ -35,7 +36,6 @@ import {
   X,
   Zap,
 } from 'lucide-react';
-import { QRCodeSVG } from 'qrcode.react';
 import {
   useCallback,
   useEffect,
@@ -51,7 +51,8 @@ import type {
   NostrProfileMetadata,
   NostrRelayMap,
 } from '../../engine/protocol';
-import { openScannerTab, storageSessionGet, storageSessionRemove } from '../../lib/ext';
+import { openScannerTab } from '../../lib/ext';
+import { claimScannedSecret } from '../../lib/scanned-secret';
 import { pickGrainName } from '../../nostr/grain-names';
 import {
   normalizeRelayUrl,
@@ -73,19 +74,16 @@ import {
   InlineCopyText,
   Input,
   Modal,
+  Segmented,
   Spinner,
   StatusDot,
   Textarea,
 } from '../components/ui';
+import { QrDisplay, SecretQr } from '../components/QrDisplay';
+import { readNostrSecretFromFile } from '../qr-image';
 import { walletClient } from '../wallet-client';
 
-const STORAGE_KEY_SCANNED_QR = 'mill:scanned_qr';
-
-interface ScannedQrRecord {
-  payload: string;
-  purpose?: string;
-  detectedAt: number;
-}
+const NSEC_REVEAL_SECONDS = 45;
 
 export type NostrTabSubview = 'main' | 'security';
 export type NostrKeyPreviewResult = EngineResponseMap['NOSTR_PREVIEW_KEY'];
@@ -103,12 +101,6 @@ export interface NostrTabProps {
   initialSubview?: NostrTabSubview;
   /** Optional initial state for the Kind 0 profile editor modal (used by the Design Board). */
   initialEditProfileOpen?: boolean;
-}
-
-function readComputedToken(token: string, fallback: string): string {
-  if (typeof window === 'undefined') return fallback;
-  const val = getComputedStyle(document.documentElement).getPropertyValue(token).trim();
-  return val || fallback;
 }
 
 function shortenKey(key: string, lead = 12, tail = 8): string {
@@ -547,7 +539,7 @@ export function NostrTab({
   initialEditProfileOpen = false,
 }: NostrTabProps) {
   const { pushToast } = useToast();
-  const { nostrIdentities, activeNostrIdentity, metadata } = status;
+  const { nostrIdentities, activeNostrIdentity } = status;
 
   const [subview, setSubview] = useState<NostrTabSubview>(initialSubview);
   const [switcherOpen, setSwitcherOpen] = useState(false);
@@ -648,13 +640,7 @@ export function NostrTab({
   const [relaysDirty, setRelaysDirty] = useState(false);
   const [suggestionsOpen, setSuggestionsOpen] = useState(false);
 
-  const qrColors = useMemo(() => {
-    void metadata.theme;
-    return {
-      bg: readComputedToken('--surface-card', 'transparent'),
-      fg: readComputedToken('--text-strong', 'currentColor'),
-    };
-  }, [metadata.theme]);
+  const [npubQrFormat, setNpubQrFormat] = useState<'uri' | 'bare'>('uri');
 
   // The engine sends a fresh identity object with every status snapshot (several per
   // sync, plus setting toggles), so key the relay draft on stable values instead of the
@@ -711,21 +697,25 @@ export function NostrTab({
   }, [initialEditProfileOpen, activeNostrIdentity, openProfileEditor]);
 
   // Auto-hide revealed nsec after 45 seconds for shoulder-surfing safety
+  const [nsecSecondsLeft, setNsecSecondsLeft] = useState(NSEC_REVEAL_SECONDS);
   useEffect(() => {
     if (!revealedNsec) return;
-    const timer = setTimeout(() => {
-      setRevealedNsec(null);
-    }, 45_000);
-    return () => clearTimeout(timer);
+    const hideAt = Date.now() + NSEC_REVEAL_SECONDS * 1000;
+    setNsecSecondsLeft(NSEC_REVEAL_SECONDS);
+    const tick = setInterval(() => {
+      const left = Math.max(0, Math.ceil((hideAt - Date.now()) / 1000));
+      setNsecSecondsLeft(left);
+      if (left === 0) setRevealedNsec(null);
+    }, 250);
+    return () => clearInterval(tick);
   }, [revealedNsec]);
 
   // Consume QR codes scanned specifically in 'nostr-secret' mode
   const consumeNostrQr = useCallback(async () => {
     try {
-      const record = await storageSessionGet<ScannedQrRecord>(STORAGE_KEY_SCANNED_QR);
-      if (!record?.payload || record.purpose !== 'nostr-secret') return;
-      await storageSessionRemove(STORAGE_KEY_SCANNED_QR);
-      setImportSecret(record.payload.trim());
+      const secret = await claimScannedSecret('nostr-secret');
+      if (!secret) return;
+      setImportSecret(secret.trim());
       setImportError(null);
       setAddMode('import');
       setAddOpen(true);
@@ -734,6 +724,28 @@ export function NostrTab({
       // Ignore transient storage errors.
     }
   }, [pushToast]);
+
+  const importFileRef = useRef<HTMLInputElement | null>(null);
+  const [importFileBusy, setImportFileBusy] = useState(false);
+  // Read a key from a backup PDF or QR image. Stays in the side panel: nothing is uploaded.
+  const importSecretFromFile = useCallback(
+    async (file: File) => {
+      setImportFileBusy(true);
+      setImportError(null);
+      try {
+        const result = await readNostrSecretFromFile(file);
+        if (result.ok) {
+          setImportSecret(result.value);
+          pushToast('Key loaded from file', 'success');
+        } else {
+          setImportError(result.error);
+        }
+      } finally {
+        setImportFileBusy(false);
+      }
+    },
+    [pushToast],
+  );
 
   useEffect(() => {
     void consumeNostrQr();
@@ -1627,8 +1639,8 @@ export function NostrTab({
                   className="text-[11px] font-medium leading-relaxed text-pretty"
                   style={{ color: 'var(--danger-text)' }}
                 >
-                  Anyone who sees this nsec controls your Nostr identity permanently. Auto-hides in
-                  45 seconds.
+                  Anyone who sees this nsec controls your Nostr identity permanently. Hides in{' '}
+                  <span className="tabular-nums">{nsecSecondsLeft}</span> seconds.
                 </p>
                 <code
                   className="block break-all rounded-lg border px-2.5 py-2 font-mono text-[11px] select-all cursor-text"
@@ -1641,6 +1653,7 @@ export function NostrTab({
                   {revealedNsec}
                 </code>
               </div>
+              <SecretQr value={revealedNsec} label="Private key (nsec) QR code" />
               <div className="flex gap-2">
                 <CopyButton
                   value={revealedNsec}
@@ -1772,6 +1785,11 @@ export function NostrTab({
               >
                 {exportedNip49}
               </code>
+              <SecretQr
+                value={exportedNip49}
+                label="Encrypted private key (ncryptsec) QR code"
+                note="Encrypted. Importing it also needs your passphrase."
+              />
               <div className="flex gap-2">
                 <CopyButton
                   value={exportedNip49}
@@ -2933,19 +2951,47 @@ export function NostrTab({
                 label="Private Key"
                 htmlFor="mill-nostr-import-secret"
                 trailing={
-                  <button
-                    type="button"
-                    onClick={() => void openScannerTab('nostr-secret')}
-                    className="inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors hover:brightness-110"
-                    style={{
-                      backgroundColor: 'var(--accent-soft)',
-                      borderColor: 'var(--accent-border)',
-                      color: 'var(--accent-strong)',
-                    }}
-                  >
-                    <ScanLine className="h-3 w-3 shrink-0" />
-                    <span>Scan QR</span>
-                  </button>
+                  <span className="inline-flex shrink-0 items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => void openScannerTab('nostr-secret')}
+                      className="inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors hover:brightness-110"
+                      style={{
+                        backgroundColor: 'var(--accent-soft)',
+                        borderColor: 'var(--accent-border)',
+                        color: 'var(--accent-strong)',
+                      }}
+                    >
+                      <ScanLine className="h-3 w-3 shrink-0" />
+                      <span>Scan QR</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => importFileRef.current?.click()}
+                      disabled={importFileBusy}
+                      title="Open a Mill backup PDF, or a photo or screenshot of a key QR code"
+                      className="inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors hover:brightness-110 disabled:opacity-60"
+                      style={{
+                        backgroundColor: 'var(--surface-soft)',
+                        borderColor: 'var(--border-default)',
+                        color: 'var(--text-secondary)',
+                      }}
+                    >
+                      <FileUp className="h-3 w-3 shrink-0" />
+                      <span>{importFileBusy ? 'Reading…' : 'Open File'}</span>
+                    </button>
+                    <input
+                      ref={importFileRef}
+                      type="file"
+                      accept="image/*,application/pdf,.pdf"
+                      className="hidden"
+                      onChange={(e) => {
+                        const file = e.target.files?.[0];
+                        e.target.value = '';
+                        if (file) void importSecretFromFile(file);
+                      }}
+                    />
+                  </span>
                 }
                 hint={
                   <span className="inline-flex flex-wrap items-center gap-1.5">
@@ -3745,20 +3791,29 @@ export function NostrTab({
       >
         {activeNostrIdentity && (
           <div className="flex flex-col items-center gap-3">
-            <div
-              className="rounded-xl border p-3"
-              style={{
-                backgroundColor: 'var(--surface-card)',
-                borderColor: 'var(--border-default)',
-              }}
-            >
-              <QRCodeSVG
-                value={`nostr:${activeNostrIdentity.npub}`}
-                size={180}
-                bgColor={qrColors.bg}
-                fgColor={qrColors.fg}
-              />
-            </div>
+            <Segmented
+              label="QR code format"
+              value={npubQrFormat}
+              onChange={setNpubQrFormat}
+              options={[
+                { value: 'uri', label: 'nostr: link' },
+                { value: 'bare', label: 'npub only' },
+              ]}
+            />
+            <QrDisplay
+              value={
+                npubQrFormat === 'uri'
+                  ? `nostr:${activeNostrIdentity.npub}`
+                  : activeNostrIdentity.npub
+              }
+              logo
+              label="Public key QR code"
+            />
+            <p className="text-[11px] text-center leading-snug" style={{ color: 'var(--text-subtle)' }}>
+              {npubQrFormat === 'uri'
+                ? 'Opens in Nostr apps that handle nostr: links.'
+                : 'For apps that expect the bare npub.'}
+            </p>
             <code
               className="w-full break-all rounded-lg border px-2.5 py-2 font-mono text-[10px] select-all cursor-text"
               style={{
