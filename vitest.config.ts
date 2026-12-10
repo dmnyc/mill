@@ -28,5 +28,8 @@ export default defineConfig({
     environment: 'node',
     include: ['src/**/*.test.ts'],
     clearMocks: true,
+    // Engine tests derive dozens of SQIsign addresses through WASM (~60 ms each locally,
+    // slower on shared CI runners), so the 5 s default is too tight.
+    testTimeout: 30_000,
   },
 });
