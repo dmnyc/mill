@@ -7,6 +7,7 @@ import {
   ChevronDown,
   ChevronRight,
   Compass,
+  Dices,
   Download,
   Edit3,
   ExternalLink,
@@ -51,6 +52,7 @@ import type {
   NostrRelayMap,
 } from '../../engine/protocol';
 import { openScannerTab, storageSessionGet, storageSessionRemove } from '../../lib/ext';
+import { pickGrainName } from '../../nostr/grain-names';
 import {
   normalizeRelayUrl,
   starterRelayMapFor,
@@ -804,8 +806,13 @@ export function NostrTab({
     runImportKeyPreview,
   ]);
 
+  function suggestIdentityName(): string {
+    return pickGrainName(nostrIdentities.map((n) => n.name));
+  }
+
   function openAddModal(mode: 'create' | 'import') {
     setAddMode(mode);
+    if (mode === 'create') setCreateName(suggestIdentityName());
     setImportError(null);
     setShowImportSecret(false);
     if (mode === 'import' && !importSecret.trim()) {
@@ -2850,6 +2857,7 @@ export function NostrTab({
               onClick={() => {
                 setAddMode('create');
                 setImportError(null);
+                if (!createName.trim()) setCreateName(suggestIdentityName());
               }}
               className="inline-flex items-center justify-center gap-1.5 rounded-lg py-1.5 text-xs font-semibold cursor-pointer transition-colors"
               style={{
@@ -2883,17 +2891,24 @@ export function NostrTab({
                 label="Identity Name"
                 htmlFor="mill-nostr-create-name"
                 trailing={
-                  <span className="text-[11px]" style={{ color: 'var(--text-subtle)' }}>
-                    Optional
-                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setCreateName(suggestIdentityName())}
+                    className="inline-flex items-center gap-1 text-[11px] font-semibold cursor-pointer"
+                    style={{ color: 'var(--accent-strong)' }}
+                    title="Suggest another grain name"
+                  >
+                    <Dices className="h-3 w-3" aria-hidden />
+                    <span>Shuffle</span>
+                  </button>
                 }
-                hint="You can edit and publish your full kind:0 profile right after creating."
+                hint="A local label only. You can edit and publish your full kind:0 profile right after creating."
               >
                 <Input
                   id="mill-nostr-create-name"
                   value={createName}
                   onChange={(e) => setCreateName(e.target.value)}
-                  placeholder={`Identity ${nostrIdentities.length + 1}`}
+                  placeholder="Leave blank for a grain name"
                   autoFocus
                 />
               </Field>

@@ -54,6 +54,7 @@ import {
   signNostrEvent,
 } from '../nostr/crypto';
 import { decodeBase64Bytes, uploadImageToBlossom } from '../nostr/blossom';
+import { pickGrainName } from '../nostr/grain-names';
 import { nip49DecryptOffThread, nip49EncryptOffThread } from '../nostr/nip49';
 import { NostrPermissionsStore } from '../nostr/permissions';
 import {
@@ -1875,7 +1876,7 @@ export class MillEngine {
         await this.touchActivity();
         const ts = this.now();
         const kp = generateNostrKeypair();
-        const defaultName = `Identity ${this.unlockedPayload.nostrIdentities.length + 1}`;
+        const defaultName = pickGrainName(this.unlockedPayload.nostrIdentities.map((n) => n.name));
         const record: NostrIdentitySecretRecord = {
           id: generateNostrId(),
           name: request.payload?.name?.trim() || defaultName,
@@ -1996,7 +1997,7 @@ export class MillEngine {
           }
         }
 
-        const defaultName = `Identity ${this.unlockedPayload.nostrIdentities.length + 1}`;
+        const defaultName = pickGrainName(this.unlockedPayload.nostrIdentities.map((n) => n.name));
         const discoveredName = fetchedProfile?.displayName || fetchedProfile?.name;
         const resolvedName = request.payload.name?.trim() || discoveredName || defaultName;
 
