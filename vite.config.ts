@@ -59,7 +59,7 @@ export default defineConfig({
     __MILL_MINING__: JSON.stringify(miningEnabled),
   },
   build: {
-    outDir: 'dist',
+    outDir: miningEnabled ? 'dist-full' : 'dist',
     emptyOutDir: true,
     target: 'es2022',
     rollupOptions: {

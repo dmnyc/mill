@@ -16,7 +16,6 @@ import {
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(__dirname, '..');
-const outDir = path.join(rootDir, 'dist-firefox');
 
 function millHtmlTitlePlugin(activeFlavor: MillFlavor): Plugin {
   const title = isMiningFlavor(activeFlavor) ? MILL_FULL_NAME : MILL_STORE_NAME;
@@ -31,8 +30,10 @@ function millHtmlTitlePlugin(activeFlavor: MillFlavor): Plugin {
 async function buildFirefox() {
   const flavor = resolveMillFlavor();
   const miningEnabled = isMiningFlavor(flavor);
+  const outDirName = miningEnabled ? 'dist-firefox-full' : 'dist-firefox';
+  const outDir = path.join(rootDir, outDirName);
 
-  console.log(`Building Mill ${MILL_VERSION} (${flavor}) for Firefox MV3 -> dist-firefox/`);
+  console.log(`Building Mill ${MILL_VERSION} (${flavor}) for Firefox MV3 -> ${outDirName}/`);
 
   await build({
     root: rootDir,
@@ -96,7 +97,7 @@ async function buildFirefox() {
   const manifestPath = path.join(outDir, 'manifest.json');
   fs.writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`, 'utf8');
 
-  // Verify every asset referenced in the Firefox manifest exists in dist-firefox/.
+  // Verify every asset referenced in the Firefox manifest exists in the output directory.
   const requiredFiles = [
     manifest.sidebar_action.default_panel,
     'src/prompt/prompt.html',
@@ -113,7 +114,7 @@ async function buildFirefox() {
     }
   }
 
-  console.log(`Firefox MV3 (${flavor}) build verified -> dist-firefox/manifest.json`);
+  console.log(`Firefox MV3 (${flavor}) build verified -> ${outDirName}/manifest.json`);
 }
 
 buildFirefox().catch((err) => {
