@@ -38,6 +38,7 @@ import type {
   WalletHistoryRecord,
 } from '../../engine/protocol';
 import {
+  formatCompactScruple,
   formatScruple,
   GRAINS_PER_XSL,
   parseScrupleToGrains,
@@ -367,6 +368,15 @@ export function WalletTab({
   });
 
   const primaryParts = useMemo(() => splitDecimal(formattedPrimary), [formattedPrimary]);
+  const compactPrimary = useMemo(
+    () => formatCompactScruple(balanceGrains, unit),
+    [balanceGrains, unit],
+  );
+  const fullBalanceLabel = formatScruple(balanceGrains, {
+    unit,
+    showSymbol: true,
+    minDecimals: unit === 'xsl' ? 2 : 0,
+  });
 
   const formattedSecondary = formatScruple(balanceGrains, {
     unit: unit === 'xsl' ? 'grains' : 'xsl',
@@ -743,7 +753,11 @@ export function WalletTab({
                 onToggleUnit(nextUnit);
               }}
               aria-label={`Switch display unit to ${nextUnit === 'xsl' ? 'XSL' : 'grains'}`}
-              title="Tap to switch between ℈ XSL and grains"
+              title={
+                heroCollapsed && compactPrimary.abbreviated && !metadata.hideBalances
+                  ? `${fullBalanceLabel} · Tap to switch between ${XSL_GLYPH} ${XSL_TICKER} and grains`
+                  : `Tap to switch between ${XSL_GLYPH} ${XSL_TICKER} and grains`
+              }
               className={[
                 'mill-tactile group block min-w-0 flex-1 text-left cursor-pointer rounded-[var(--radius-control)] focus-visible:outline-offset-4',
                 heroCollapsed ? 'py-0' : 'py-1',
@@ -769,7 +783,20 @@ export function WalletTab({
                 >
                   <span className="mill-telemetry inline-flex items-baseline gap-1.5 whitespace-nowrap select-text">
                     <span className="mill-balance-amount font-semibold tracking-tight">
-                      {unit === 'xsl' ? (
+                      {heroCollapsed ? (
+                        <>
+                          <span>
+                            {unit === 'xsl' ? `${XSL_GLYPH} ` : ''}
+                            {compactPrimary.whole}
+                          </span>
+                          {compactPrimary.frac ? (
+                            <span style={{ color: 'var(--text-secondary)' }}>
+                              {compactPrimary.frac}
+                            </span>
+                          ) : null}
+                          {compactPrimary.suffix ? <span>{compactPrimary.suffix}</span> : null}
+                        </>
+                      ) : unit === 'xsl' ? (
                         <>
                           <span>
                             {XSL_GLYPH} {primaryParts.whole}

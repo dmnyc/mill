@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  formatCompactScruple,
   formatHashrate,
   formatScruple,
   GRAINS_PER_XSL,
@@ -16,6 +17,79 @@ describe('Scruple exact BigInt formatting & parsing (1 ℈ = 100,000,000 grains)
     expect(formatScruple(1_234_567_890_123n)).toBe('℈ 12,345.67890123 XSL');
     expect(formatScruple(-50_000_000n)).toBe('-℈ 0.50 XSL');
     expect(formatScruple(50_000_000n, { showPlus: true })).toBe('+℈ 0.50 XSL');
+  });
+
+  it('formats compact balances for mini bar without rounding up spendable funds', () => {
+    expect(formatCompactScruple(0n, 'xsl')).toEqual({
+      whole: '0',
+      frac: '.00',
+      suffix: null,
+      text: '0.00',
+      abbreviated: false,
+    });
+    expect(formatCompactScruple(1n, 'xsl')).toEqual({
+      whole: '0',
+      frac: '.00000001',
+      suffix: null,
+      text: '0.00000001',
+      abbreviated: false,
+    });
+    expect(formatCompactScruple(800_515_863n, 'xsl')).toEqual({
+      whole: '8',
+      frac: '.0051',
+      suffix: null,
+      text: '8.0051',
+      abbreviated: true,
+    });
+    expect(formatCompactScruple(123_499_999_999n, 'xsl')).toEqual({
+      whole: '1,234',
+      frac: '.99',
+      suffix: null,
+      text: '1,234.99',
+      abbreviated: true,
+    });
+    expect(formatCompactScruple(42_069_000_515_863n, 'xsl')).toEqual({
+      whole: '420',
+      frac: '.69',
+      suffix: 'K',
+      text: '420.69K',
+      abbreviated: true,
+    });
+    expect(formatCompactScruple(2_100_000_000_515_863n, 'xsl')).toEqual({
+      whole: '21',
+      frac: null,
+      suffix: 'M',
+      text: '21M',
+      abbreviated: true,
+    });
+    expect(formatCompactScruple(1_234_567_800_515_863n, 'xsl')).toEqual({
+      whole: '12',
+      frac: '.34',
+      suffix: 'M',
+      text: '12.34M',
+      abbreviated: true,
+    });
+    expect(formatCompactScruple(9_999n, 'grains')).toEqual({
+      whole: '9,999',
+      frac: null,
+      suffix: null,
+      text: '9,999',
+      abbreviated: false,
+    });
+    expect(formatCompactScruple(800_515_863n, 'grains')).toEqual({
+      whole: '800',
+      frac: '.51',
+      suffix: 'M',
+      text: '800.51M',
+      abbreviated: true,
+    });
+    expect(formatCompactScruple(2_100_000_000_515_863n, 'grains')).toEqual({
+      whole: '2,100',
+      frac: null,
+      suffix: 'T',
+      text: '2,100T',
+      abbreviated: true,
+    });
   });
 
   it('formats grains unit with singular/plural labels and grouping', () => {

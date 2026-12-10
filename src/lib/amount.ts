@@ -89,6 +89,98 @@ export function formatScruple(
   return `${sign}${XSL_GLYPH} ${numberPart} ${XSL_TICKER}`;
 }
 
+export interface CompactAmountParts {
+  whole: string;
+  frac: string | null;
+  suffix: string | null;
+  /** Compact formatted number string without unit symbol (e.g. `"8.0051"`, `"420.69K"`, `"800.51M"`). */
+  text: string;
+  /** True when the compact value abbreviates precision compared to full display. */
+  abbreviated: boolean;
+}
+
+function formatScaledTruncated(
+  abs: bigint,
+  divisor: bigint,
+  maxDecimals: number,
+  minDecimals: number,
+  sign: string,
+  suffix: string | null,
+): { whole: string; frac: string | null; suffix: string | null; text: string } {
+  const wholeVal = abs / divisor;
+  const rem = abs % divisor;
+  let fracStr = '';
+  if (maxDecimals > 0) {
+    const scale = 10n ** BigInt(maxDecimals);
+    const scaled = (rem * scale) / divisor;
+    fracStr = scaled.toString().padStart(maxDecimals, '0');
+    let end = fracStr.length;
+    while (end > minDecimals && fracStr[end - 1] === '0') {
+      end -= 1;
+    }
+    fracStr = fracStr.slice(0, end);
+  }
+  const whole = `${sign}${addGrouping(wholeVal.toString())}`;
+  const frac = fracStr.length > 0 ? `.${fracStr}` : null;
+  const text = `${whole}${frac ?? ''}${suffix ?? ''}`;
+  return { whole, frac, suffix, text };
+}
+
+/**
+ * Format an exact integer grain amount into a compact, single-line representation
+ * suitable for tight spaces like the collapsed mini balance bar.
+ * Always truncates toward zero (never overstates spendable balance) and uses
+ * exact BigInt arithmetic.
+ */
+export function formatCompactScruple(
+  grainsInput: bigint | string,
+  unit: DisplayUnit = 'xsl',
+): CompactAmountParts {
+  const grains = toGrainsBigInt(grainsInput);
+  const negative = grains < 0n;
+  const abs = negative ? -grains : grains;
+  const sign = negative ? '-' : '';
+  const fullText = formatScruple(grains, {
+    unit,
+    showSymbol: false,
+    minDecimals: unit === 'xsl' ? 2 : 0,
+  });
+
+  if (unit === 'grains') {
+    let parts: { whole: string; frac: string | null; suffix: string | null; text: string };
+    if (abs >= 1_000_000_000_000n) {
+      parts = formatScaledTruncated(abs, 1_000_000_000_000n, 2, 0, sign, 'T');
+    } else if (abs >= 1_000_000_000n) {
+      parts = formatScaledTruncated(abs, 1_000_000_000n, 2, 0, sign, 'B');
+    } else if (abs >= 1_000_000n) {
+      parts = formatScaledTruncated(abs, 1_000_000n, 2, 0, sign, 'M');
+    } else if (abs >= 10_000n) {
+      parts = formatScaledTruncated(abs, 1_000n, 2, 0, sign, 'K');
+    } else {
+      const whole = `${sign}${addGrouping(abs.toString())}`;
+      parts = { whole, frac: null, suffix: null, text: whole };
+    }
+    return { ...parts, abbreviated: parts.text !== fullText };
+  }
+
+  const wholeXsl = abs / GRAINS_PER_XSL;
+  let parts: { whole: string; frac: string | null; suffix: string | null; text: string };
+  if (wholeXsl >= 1_000_000_000n) {
+    parts = formatScaledTruncated(abs, 1_000_000_000n * GRAINS_PER_XSL, 2, 0, sign, 'B');
+  } else if (wholeXsl >= 1_000_000n) {
+    parts = formatScaledTruncated(abs, 1_000_000n * GRAINS_PER_XSL, 2, 0, sign, 'M');
+  } else if (wholeXsl >= 10_000n) {
+    parts = formatScaledTruncated(abs, 1_000n * GRAINS_PER_XSL, 2, 0, sign, 'K');
+  } else if (wholeXsl >= 1_000n) {
+    parts = formatScaledTruncated(abs, GRAINS_PER_XSL, 2, 2, sign, null);
+  } else if (wholeXsl >= 1n) {
+    parts = formatScaledTruncated(abs, GRAINS_PER_XSL, 4, 2, sign, null);
+  } else {
+    parts = formatScaledTruncated(abs, GRAINS_PER_XSL, XSL_DECIMALS, 2, sign, null);
+  }
+  return { ...parts, abbreviated: parts.text !== fullText };
+}
+
 /**
  * Parse a decimal XSL string (e.g. `"1.25"`, `"0.00000001"`, `"1,000.5"`)
  * or integer grain string into an exact `bigint` grain amount.
