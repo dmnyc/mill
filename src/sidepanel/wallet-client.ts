@@ -1010,7 +1010,15 @@ const previewFallbackClient = (() => {
       case 'TX_SEND':
         throw new Error('Transaction signing requires the Mill extension WASM engine');
       case 'SETTINGS_UPDATE': {
-        const metadata = { ...snapshot.metadata, ...req.payload };
+        const patch = { ...req.payload };
+        if (patch.network && !patch.activeNodeId) {
+          const profiles = patch.nodeProfiles ?? snapshot.metadata.nodeProfiles;
+          const matchingNode = profiles.find((n) => n.network === patch.network);
+          if (matchingNode) {
+            patch.activeNodeId = matchingNode.id;
+          }
+        }
+        const metadata = { ...snapshot.metadata, ...patch };
         const profile =
           metadata.nodeProfiles.find((n) => n.id === metadata.activeNodeId) ??
           metadata.nodeProfiles[0]!;
@@ -1023,6 +1031,7 @@ const previewFallbackClient = (() => {
             label: profile.label,
             url: profile.url,
             network: profile.network,
+            readOnly: profile.mode === 'explorer-readonly',
           },
         };
         return structuredClone(snapshot) as EngineResponseMap[R['type']];

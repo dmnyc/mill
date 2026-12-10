@@ -116,8 +116,12 @@ export function SettingsTab({
   const { pushToast } = useToast();
   const { metadata, node } = status;
 
+  const networkProfiles = metadata.nodeProfiles.filter((n) => n.network === metadata.network);
+  const visibleNodeProfiles = networkProfiles.length > 0 ? networkProfiles : metadata.nodeProfiles;
   const activeProfile =
-    metadata.nodeProfiles.find((n) => n.id === metadata.activeNodeId) ?? metadata.nodeProfiles[0]!;
+    visibleNodeProfiles.find((n) => n.id === metadata.activeNodeId) ??
+    visibleNodeProfiles[0] ??
+    metadata.nodeProfiles[0]!;
 
   const [nodeUrlInput, setNodeUrlInput] = useState(activeProfile.url);
   const [rpcTokenInput, setRpcTokenInput] = useState(activeProfile.rpcToken ?? '');
@@ -562,10 +566,10 @@ export function SettingsTab({
           })}
         </div>
 
-        {/* Hairline-divided Node Profiles */}
+        {/* Hairline-divided Node Profiles (scoped to active network tab) */}
         <div className="mill-list">
-          {metadata.nodeProfiles.map((profile) => {
-            const selected = profile.id === metadata.activeNodeId;
+          {visibleNodeProfiles.map((profile) => {
+            const selected = profile.id === activeProfile.id;
             const isReadOnlyProfile = profile.mode === 'explorer-readonly';
             const displayLabel = isReadOnlyProfile
               ? profile.label.replace(/\s*\(read-only\)\s*$/i, '')
@@ -588,15 +592,14 @@ export function SettingsTab({
                     >
                       {displayLabel}
                     </span>
-                    <span
-                      className="font-mono text-[10px] shrink-0"
-                      style={{ color: 'var(--text-subtle)' }}
-                    >
-                      · {profile.network}
-                      {!isReadOnlyProfile && profile.rpcToken ? (
-                        <span style={{ color: 'var(--success-text)' }}> · auth</span>
-                      ) : null}
-                    </span>
+                    {!isReadOnlyProfile && profile.rpcToken ? (
+                      <span
+                        className="font-mono text-[10px] shrink-0"
+                        style={{ color: 'var(--success-text)' }}
+                      >
+                        · auth
+                      </span>
+                    ) : null}
                   </div>
                   <p
                     className="truncate font-mono text-[10px]"
@@ -672,7 +675,7 @@ export function SettingsTab({
               placeholder={
                 activeProfile.mode === 'explorer-readonly'
                   ? 'https://explorer.scruple.money'
-                  : 'http://127.0.0.1:18332'
+                  : `http://127.0.0.1:${DEFAULT_RPC_PORTS[activeProfile.network]}`
               }
               className="font-mono text-xs"
               disabled={syncBusy}
