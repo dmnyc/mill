@@ -18,8 +18,10 @@ import type {
   NodeStatusSnapshot,
   NostrApprovalGrant,
   SettingsPatch,
+  ThemeMode,
 } from '../engine/protocol';
 import type { PendingNostrPromptView } from '../provider/prompt-protocol';
+import { hasExtensionRuntime } from '../lib/ext';
 import { MillLogo } from './components/MillLogo';
 import { MillScene } from './components/MillScene';
 import { NostrApprovalQueue } from './components/NostrApprovalQueue';
@@ -34,6 +36,31 @@ import { SettingsTab } from './screens/SettingsTab';
 import { UnlockScreen } from './screens/Unlock';
 import { WalletTab } from './screens/WalletTab';
 import { walletClient } from './wallet-client';
+
+/** Short theme names flashed in the title bar after a switch. */
+const THEME_NAMES: Record<ThemeMode, string> = {
+  dark: 'Umber',
+  light: 'Vellum',
+  pitch: 'Pitch',
+};
+const THEME_FLASH_MS = 1600;
+
+/** Header quick toggle cycles Umber → Vellum → Pitch → Umber. */
+const THEME_CYCLE: Record<ThemeMode, { next: ThemeMode; label: string }> = {
+  dark: { next: 'light', label: 'Light Vellum' },
+  light: { next: 'pitch', label: 'Pitch blackout' },
+  pitch: { next: 'dark', label: 'Dark Umber' },
+};
+
+function resolveInitialTab(tabs: ReturnType<typeof getMainTabs>): MainTabId {
+  if (import.meta.env.DEV && !hasExtensionRuntime() && typeof window !== 'undefined') {
+    const requested = new URLSearchParams(window.location.search).get('tab');
+    if (requested && tabs.some((t) => t.id === requested)) {
+      return requested as MainTabId;
+    }
+  }
+  return 'wallet';
+}
 
 function renderTabIcon(id: MainTabId, node: NodeStatusSnapshot) {
   switch (id) {
@@ -63,16 +90,15 @@ function renderTabIcon(id: MainTabId, node: NodeStatusSnapshot) {
 
 function MillSidePanelShell() {
   const { pushToast, hasActiveToast } = useToast();
+  const tabs = getMainTabs(__MILL_MINING__);
   const [status, setStatus] = useState<EngineStatusSnapshot | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [activeTab, setActiveTab] = useState<MainTabId>('wallet');
+  const [activeTab, setActiveTab] = useState<MainTabId>(() => resolveInitialTab(tabs));
   const [pendingPrompts, setPendingPrompts] = useState<PendingNostrPromptView[]>([]);
   const [promptsMinimized, setPromptsMinimized] = useState(false);
   const seenPromptIdsRef = useRef<Set<string>>(new Set());
   const prevVaultStateRef = useRef<EngineStatusSnapshot['vaultState'] | null>(null);
   const mainRef = useRef<HTMLElement | null>(null);
-
-  const tabs = getMainTabs(__MILL_MINING__);
 
   const applyStatus = useCallback(
     (next: EngineStatusSnapshot) => {
@@ -134,6 +160,20 @@ function MillSidePanelShell() {
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
   }, [theme]);
+
+  // Flash the new theme's name in the title bar after a switch (not on first load).
+  const hasStatus = status !== null;
+  const lastThemeRef = useRef<ThemeMode | null>(null);
+  const [themeFlash, setThemeFlash] = useState<{ name: string; key: number } | null>(null);
+  useEffect(() => {
+    if (!hasStatus) return;
+    const previous = lastThemeRef.current;
+    lastThemeRef.current = theme;
+    if (previous === null || previous === theme) return;
+    setThemeFlash((current) => ({ name: THEME_NAMES[theme], key: (current?.key ?? 0) + 1 }));
+    const timer = setTimeout(() => setThemeFlash(null), THEME_FLASH_MS);
+    return () => clearTimeout(timer);
+  }, [theme, hasStatus]);
 
   useEffect(() => {
     if (mainRef.current) {
@@ -279,6 +319,17 @@ function MillSidePanelShell() {
             >
               <MillLogo className="h-6 w-auto shrink-0" accentStalk />
 
+              {themeFlash && (
+                <span
+                  key={themeFlash.key}
+                  role="status"
+                  className="mill-theme-flash pointer-events-none absolute left-1/2 top-1/2 whitespace-nowrap text-xs font-medium tracking-wide"
+                  style={{ color: 'var(--text-subtle)' }}
+                >
+                  Theme: <span style={{ color: 'var(--text-strong)' }}>{themeFlash.name}</span>
+                </span>
+              )}
+
               <div className="flex shrink-0 items-center gap-0.5">
                 <IconButton
                   quiet
@@ -301,13 +352,13 @@ function MillSidePanelShell() {
 
                 <IconButton
                   quiet
-                  label={theme === 'dark' ? 'Switch to Light Parchment' : 'Switch to Dark Umber'}
-                  onClick={() =>
-                    void handleUpdateSettings({ theme: theme === 'dark' ? 'light' : 'dark' })
-                  }
+                  label={`Switch to ${THEME_CYCLE[theme].label}`}
+                  onClick={() => void handleUpdateSettings({ theme: THEME_CYCLE[theme].next })}
                 >
                   {theme === 'dark' ? (
                     <Sun className="h-3.5 w-3.5" />
+                  ) : theme === 'light' ? (
+                    <Moon className="h-3.5 w-3.5" fill="currentColor" />
                   ) : (
                     <Moon className="h-3.5 w-3.5" />
                   )}
@@ -324,7 +375,7 @@ function MillSidePanelShell() {
           <main
             ref={mainRef}
             className={[
-              'relative z-10 flex-1 overflow-y-auto px-3.5 pb-3.5',
+              'relative z-10 flex-1 overflow-y-auto [overflow-anchor:none] px-3.5 pb-3.5',
               activeTab === 'wallet' ? 'pt-0' : 'pt-3.5',
             ].join(' ')}
           >

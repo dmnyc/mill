@@ -63,6 +63,7 @@ import {
   summarizeNostrEvent,
   type NostrTrustLevel,
 } from '../nostr/policy';
+import { inspectDecryptedPlaintext } from '../nostr/threat-guard';
 import {
   buildKind10002Tags,
   createDefaultNostrRelayClient,
@@ -103,6 +104,7 @@ import type {
   WalletSyncSnapshot,
   WalletUtxoRecord,
 } from './protocol';
+import { WALLET_NAME_MAX_LENGTH } from './protocol';
 
 const FULL_RESCAN_GAP_LIMIT = 10;
 const INCREMENTAL_LOOKAHEAD = 4;
@@ -404,7 +406,7 @@ export class MillEngine {
     const isImported = Boolean(suppliedWords && suppliedWords.length > 0);
     const record: WalletSecretRecord = {
       id: generateWalletId(),
-      name: name.trim() || 'Primary Harvest',
+      name: name.trim() || 'Primary Stash',
       createdAt: ts,
       network,
       derivationScheme: 'scruple-hd-v1',
@@ -1062,7 +1064,7 @@ export class MillEngine {
         const ts = this.now();
         const network = this.metadata!.network;
         const { record: wallet, words } = await this.createWalletRecord(
-          walletName?.trim() || 'Primary Harvest',
+          walletName?.trim() || 'Primary Stash',
           network,
           ts,
           recoveryWords,
@@ -1459,6 +1461,36 @@ export class MillEngine {
           throw new Error('No wallet available in vault');
         }
         wallet.backedUpAt = ts;
+        this.metadata = await this.store.persistUnlockedPayload(
+          this.unlockedPayload,
+          this.sessionKey,
+          ts,
+        );
+        const status = this.getStatusSnapshot();
+        this.emit({ type: 'STATE_CHANGED', snapshot: status });
+        return status as EngineResponseMap[R['type']];
+      }
+
+      case 'WALLET_RENAME': {
+        if (this.getVaultState() !== 'unlocked' || !this.unlockedPayload || !this.sessionKey) {
+          throw new Error('Vault must be unlocked to rename a wallet');
+        }
+        await this.touchActivity();
+        const ts = this.now();
+        const wallet = this.unlockedPayload.scrupleWallets.find(
+          (w) => w.id === request.payload.walletId,
+        );
+        if (!wallet) {
+          throw new Error(`Wallet not found: ${request.payload.walletId}`);
+        }
+        const nextName = request.payload.name.trim();
+        if (!nextName) {
+          throw new Error('Wallet name cannot be empty');
+        }
+        if (nextName.length > WALLET_NAME_MAX_LENGTH) {
+          throw new Error(`Wallet name must be ${WALLET_NAME_MAX_LENGTH} characters or fewer`);
+        }
+        wallet.name = nextName;
         this.metadata = await this.store.persistUnlockedPayload(
           this.unlockedPayload,
           this.sessionKey,
@@ -2094,6 +2126,17 @@ export class MillEngine {
         } as EngineResponseMap[R['type']];
       }
 
+      case 'NOSTR_LOOKUP_PROFILES': {
+        const pubkeys = Array.isArray(request.payload.pubkeys) ? request.payload.pubkeys : [];
+        const relayHints = Array.isArray(request.payload.relayHints)
+          ? request.payload.relayHints
+          : [];
+        const profiles = this.nostrRelayClient.fetchProfilesByPubkeys
+          ? await this.nostrRelayClient.fetchProfilesByPubkeys(pubkeys, relayHints)
+          : {};
+        return { profiles } as EngineResponseMap[R['type']];
+      }
+
       case 'NOSTR_UPDATE_PROFILE': {
         if (this.getVaultState() !== 'unlocked' || !this.unlockedPayload || !this.sessionKey) {
           throw new Error('Vault must be unlocked to update a Nostr profile');
@@ -2668,6 +2711,8 @@ export class MillEngine {
           isMultiAccountHost,
           activeRelaxWindow,
           event: request.payload.event,
+          peerPubkey: request.payload.peerPubkey,
+          text: request.payload.text,
           nowMs: ts,
         });
 
@@ -2801,11 +2846,22 @@ export class MillEngine {
             if (!request.payload.peerPubkey || typeof request.payload.text !== 'string') {
               throw new Error('Missing peer pubkey or ciphertext for nip44.decrypt');
             }
-            result = nip44Decrypt(
+            const plaintext = nip44Decrypt(
               request.payload.text,
               identity.privkeyHex,
               request.payload.peerPubkey,
             );
+            if (request.payload.auditOutcome === 'auto_allowed') {
+              const securityAlerts = inspectDecryptedPlaintext(plaintext);
+              if (securityAlerts.length > 0) {
+                return {
+                  result: undefined,
+                  blockedByGuard: true,
+                  securityAlerts,
+                } as EngineResponseMap[R['type']];
+              }
+            }
+            result = plaintext;
             summary = 'Decrypted NIP-44 message';
             break;
           }
@@ -2825,11 +2881,22 @@ export class MillEngine {
             if (!request.payload.peerPubkey || typeof request.payload.text !== 'string') {
               throw new Error('Missing peer pubkey or ciphertext for nip04.decrypt');
             }
-            result = nip04Decrypt(
+            const plaintext = nip04Decrypt(
               request.payload.text,
               identity.privkeyHex,
               request.payload.peerPubkey,
             );
+            if (request.payload.auditOutcome === 'auto_allowed') {
+              const securityAlerts = inspectDecryptedPlaintext(plaintext);
+              if (securityAlerts.length > 0) {
+                return {
+                  result: undefined,
+                  blockedByGuard: true,
+                  securityAlerts,
+                } as EngineResponseMap[R['type']];
+              }
+            }
+            result = plaintext;
             summary = 'Decrypted NIP-04 message';
             break;
           }

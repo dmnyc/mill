@@ -32,6 +32,7 @@ import type {
   PromptBgRequest,
 } from '../provider/prompt-protocol';
 import { NostrPromptManager } from './nostr-prompt-manager';
+import { validateNostrMessageSender } from './sender-guard';
 
 const uiPorts = new Set<chrome.runtime.Port>();
 
@@ -272,24 +273,6 @@ function attachPromptPort(port: chrome.runtime.Port): void {
   });
 }
 
-function deriveSenderOrigin(sender: chrome.runtime.MessageSender): string | null {
-  if (typeof sender.origin === 'string' && /^https?:\/\//i.test(sender.origin)) {
-    return sender.origin;
-  }
-  const url = sender.url ?? sender.tab?.url;
-  if (typeof url === 'string') {
-    try {
-      const parsed = new URL(url);
-      if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
-        return parsed.origin;
-      }
-    } catch {
-      return null;
-    }
-  }
-  return null;
-}
-
 async function handleNostrPageRequest(
   rawMsg: {
     method: NostrProviderMethod;
@@ -301,13 +284,13 @@ async function handleNostrPageRequest(
   },
   sender: chrome.runtime.MessageSender,
 ): Promise<{ ok: boolean; result?: unknown; error?: string }> {
-  const origin = deriveSenderOrigin(sender);
-  if (!origin) {
-    return { ok: false, error: 'Mill Nostr requests are only allowed on http/https origins' };
+  const senderCheck = validateNostrMessageSender(sender);
+  if (!senderCheck.ok) {
+    return { ok: false, error: senderCheck.error };
   }
 
   return promptManager.handlePageRequest({
-    origin,
+    origin: senderCheck.origin,
     tabId: typeof sender.tab?.id === 'number' ? sender.tab.id : null,
     windowId: typeof sender.tab?.windowId === 'number' ? sender.tab.windowId : null,
     method: rawMsg.method,

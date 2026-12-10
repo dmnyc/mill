@@ -22,6 +22,9 @@ import type {
 import type {
   EventKindClassification,
   NostrProviderMethod,
+  NostrSecurityAlert,
+  NostrSecurityAlertCode,
+  NostrSecurityAlertSeverity,
   NostrTrustLevel,
   PolicyDecision,
   PolicyDenyCode,
@@ -39,6 +42,9 @@ export type {
   NostrProviderMethod,
   NostrRelayMap,
   NostrRelayPolicy,
+  NostrSecurityAlert,
+  NostrSecurityAlertCode,
+  NostrSecurityAlertSeverity,
   NostrSigningHistoryEntry,
   NostrSigningHistoryOutcome,
   NostrTrustLevel,
@@ -58,6 +64,8 @@ export const MILL_UI_PORT = 'mill-ui' as const;
 export const MILL_PROMPT_PORT = 'mill-prompt' as const;
 export const AUTO_LOCK_ALARM_NAME = 'mill-auto-lock' as const;
 export const NOSTR_RELAX_ALARM_NAME = 'mill-nostr-relax' as const;
+/** Longest wallet label accepted at creation and rename. */
+export const WALLET_NAME_MAX_LENGTH = 40;
 
 export type VaultState = 'uninitialized' | 'locked' | 'unlocked';
 export type MinerMode = 'pool' | 'solo';
@@ -346,6 +354,7 @@ export type EngineRequest =
     }
   | { type: 'WALLET_EXPORT_WORDS'; payload?: { walletId?: string } }
   | { type: 'WALLET_MARK_BACKED_UP'; payload?: { walletId?: string } }
+  | { type: 'WALLET_RENAME'; payload: { walletId: string; name: string } }
   | { type: 'WALLET_SYNC'; payload?: { walletId?: string; rescan?: boolean } }
   | {
       type: 'ADDRESS_VALIDATE';
@@ -397,6 +406,13 @@ export type EngineRequest =
         identityId?: string;
         applyRelays?: boolean;
         autoName?: boolean;
+      };
+    }
+  | {
+      type: 'NOSTR_LOOKUP_PROFILES';
+      payload: {
+        pubkeys: string[];
+        relayHints?: string[];
       };
     }
   | {
@@ -485,6 +501,8 @@ export type EngineRequest =
         method: NostrProviderMethod;
         pubkey?: string;
         event?: UnsignedNostrEvent;
+        peerPubkey?: string;
+        text?: string;
       };
     }
   | {
@@ -553,6 +571,7 @@ export interface EngineResponseMap {
     words: string[];
   };
   WALLET_MARK_BACKED_UP: EngineStatusSnapshot;
+  WALLET_RENAME: EngineStatusSnapshot;
   WALLET_SYNC: EngineStatusSnapshot;
   ADDRESS_VALIDATE: AddressValidationResult;
   MNEMONIC_VALIDATE: {
@@ -589,6 +608,9 @@ export interface EngineResponseMap {
     foundProfile: boolean;
     foundRelays: boolean;
     respondedRelays: string[];
+  };
+  NOSTR_LOOKUP_PROFILES: {
+    profiles: Record<string, NostrProfileMetadata>;
   };
   NOSTR_UPDATE_PROFILE: {
     status: EngineStatusSnapshot;
@@ -637,7 +659,11 @@ export interface EngineResponseMap {
   NOSTR_HISTORY_CLEAR: { entries: NostrSigningHistoryEntry[] };
   NOSTR_HISTORY_RECORD: NostrSigningHistoryEntry;
   NOSTR_PROVIDER_EVALUATE: NostrProviderEvaluateResult;
-  NOSTR_PROVIDER_EXECUTE: { result: unknown };
+  NOSTR_PROVIDER_EXECUTE: {
+    result: unknown;
+    blockedByGuard?: boolean;
+    securityAlerts?: NostrSecurityAlert[];
+  };
   SETTINGS_UPDATE: EngineStatusSnapshot;
   MINER_STATUS: MinerStatusSnapshot;
   MINER_CONFIGURE: MinerStatusSnapshot;

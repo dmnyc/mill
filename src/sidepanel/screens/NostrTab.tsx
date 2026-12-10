@@ -58,6 +58,7 @@ import {
   type SuggestedRelayInfo,
 } from '../../nostr/relays';
 import { NostrAccessAndHistory } from '../components/NostrAccessAndHistory';
+import { NostrBio } from '../components/NostrBio';
 import { NostrAvatar } from '../components/NostrAvatar';
 import { useToast } from '../components/Toast';
 import {
@@ -2329,12 +2330,11 @@ export function NostrTab({
 
             {/* Bio + Lightning / Website metadata */}
             {activeProfile?.about ? (
-              <p
-                className="text-[11px] leading-relaxed text-pretty select-text cursor-text"
-                style={{ color: 'var(--text-secondary)' }}
-              >
-                {activeProfile.about}
-              </p>
+              <NostrBio
+                about={activeProfile.about}
+                identities={nostrIdentities}
+                relayHints={Object.keys(activeNostrIdentity.relays)}
+              />
             ) : (
               <p
                 className="text-[11px] leading-relaxed text-pretty"
@@ -3123,12 +3123,13 @@ export function NostrTab({
                         </div>
 
                         {p?.about ? (
-                          <p
-                            className="text-[11px] leading-relaxed line-clamp-2 text-pretty"
-                            style={{ color: 'var(--text-secondary)' }}
-                          >
-                            {p.about}
-                          </p>
+                          <NostrBio
+                            about={p.about}
+                            identities={nostrIdentities}
+                            relayHints={Object.keys(importPreview.relays ?? {})}
+                            collapsible={false}
+                            compactClampClass="line-clamp-3"
+                          />
                         ) : !p ? (
                           <p
                             className="text-[10.5px] leading-relaxed text-pretty"
@@ -3325,13 +3326,13 @@ export function NostrTab({
                   </button>
 
                   {/* Overlapping clickable profile photo */}
-                  <div className="relative z-10 flex items-end gap-2.5 px-2.5 -mt-7">
+                  <div className="relative z-10 flex items-start gap-3 px-2.5">
                     <button
                       type="button"
                       disabled={preparingBlossom || uploadingBlossom}
                       onClick={() => avatarInputRef.current?.click()}
                       aria-label="Upload profile picture"
-                      className="group relative flex h-14 w-14 shrink-0 items-center justify-center rounded-full border-2 font-semibold text-base cursor-pointer disabled:opacity-60"
+                      className="group relative -mt-7 flex h-14 w-14 shrink-0 items-center justify-center rounded-full border-2 font-semibold text-base cursor-pointer disabled:opacity-60"
                       style={{
                         backgroundColor: 'var(--accent-soft)',
                         borderColor:
@@ -3372,7 +3373,7 @@ export function NostrTab({
                       </span>
                     </button>
 
-                    <div className="min-w-0 flex-1 pb-0.5 pt-7">
+                    <div className="min-w-0 flex-1 space-y-0.5 pt-2.5">
                       <p
                         className="truncate text-xs font-semibold leading-snug"
                         style={{ color: 'var(--text-strong)' }}

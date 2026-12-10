@@ -1,4 +1,13 @@
 import type { UnsignedNostrEvent } from './crypto';
+import {
+  inspectEncryptPlaintext,
+  inspectUnsignedEvent,
+  type NostrSecurityAlert,
+  type NostrSecurityAlertCode,
+  type NostrSecurityAlertSeverity,
+} from './threat-guard';
+
+export type { NostrSecurityAlert, NostrSecurityAlertCode, NostrSecurityAlertSeverity };
 
 export type NostrTrustLevel = 'blocked' | 'ask' | 'readonly' | 'trusted';
 
@@ -59,15 +68,15 @@ export function normalizeOriginHost(originOrUrl: string): string {
 
 export function isHighRiskKind(kind: number): boolean {
   if (!Number.isInteger(kind) || kind < 0) return true;
-  // Account / remote wallet control: NIP-46 (24133), NWC (23194 / 23195)
-  if (kind === 24133 || kind === 23194 || kind === 23195) return true;
+  // Account / remote wallet control: NIP-46 (24133), NWC (13194 / 23194 / 23195)
+  if (kind === 13194 || kind === 24133 || kind === 23194 || kind === 23195) return true;
   // Replaceable state overwrites (no merge/undo): Profile (0), Follow List (3), 10000-19999
   if (kind === 0 || kind === 3 || (kind >= 10_000 && kind <= 19_999)) return true;
   // Destructive actions: NIP-09 deletion (5), NIP-62 request to vanish (62)
   if (kind === 5 || kind === 62) return true;
   // Payment commitments: NIP-57 zap request (9734)
   if (kind === 9734) return true;
-  // Relay authentication: NIP-42 (22242) — special auto-allow rule only when structurally valid + authorized host
+  // Relay authentication: NIP-42 (22242) - special auto-allow rule only when structurally valid + authorized host
   if (kind === 22242) return true;
   return false;
 }
@@ -189,6 +198,14 @@ export function classifyEventKind(kind: number): EventKindClassification {
         highRisk: true,
         warning: 'This overwrites your NIP-17 DM inbox relay list.',
       };
+    case 13194:
+      return {
+        kind,
+        label: 'Nostr Wallet Connect Info (Kind 13194)',
+        category: 'control',
+        highRisk: true,
+        warning: 'Wallet control event (NWC info). Always verify NWC declarations manually.',
+      };
     case 22242:
       return {
         kind,
@@ -223,6 +240,14 @@ export function classifyEventKind(kind: number): EventKindClassification {
         highRisk: false,
         warning: null,
       };
+    case 30078:
+      return {
+        kind,
+        label: 'App-Specific Data (Kind 30078)',
+        category: 'standard',
+        highRisk: false,
+        warning: null,
+      };
     default: {
       if (kind >= 10_000 && kind <= 19_999) {
         return {
@@ -231,7 +256,16 @@ export function classifyEventKind(kind: number): EventKindClassification {
           category: 'replaceable',
           highRisk: true,
           warning:
-            'Replaceable event (kind 10000–19999): overwrites previous state with no automatic undo.',
+            'Replaceable event (kind 10000-19999): overwrites previous state with no automatic undo.',
+        };
+      }
+      if (kind >= 30_000 && kind <= 39_999) {
+        return {
+          kind,
+          label: `Addressable Event (Kind ${kind})`,
+          category: 'standard',
+          highRisk: false,
+          warning: null,
         };
       }
       return {
@@ -297,6 +331,14 @@ export function summarizeNostrEvent(event: UnsignedNostrEvent): string {
     const count = event.tags.filter((t) => t[0] === 'e' || t[0] === 'a').length;
     return `Delete ${count} referenced ${count === 1 ? 'event' : 'events'}${trimmed ? ` (${trimmed.slice(0, 80)})` : ''}`;
   }
+  if (event.kind === 30078) {
+    const dTag = event.tags.find((t) => t[0] === 'd');
+    const scope = dTag ? dTag.slice(1).filter(Boolean).join(' / ') : '';
+    const base = scope ? `App data (${scope})` : 'App-specific data';
+    if (!trimmed) return base;
+    const preview = trimmed.length > 100 ? `${trimmed.slice(0, 97)}…` : trimmed;
+    return `${base}: ${preview}`;
+  }
   if (!trimmed) {
     return event.tags.length > 0
       ? `Empty content · ${event.tags.length} ${event.tags.length === 1 ? 'tag' : 'tags'}`
@@ -319,6 +361,10 @@ export interface PolicyEvaluationInput {
   activeRelaxWindow: EphemeralRelaxWindow | null;
   /** Unsigned event (required when `method === 'signEvent'`). */
   event?: UnsignedNostrEvent;
+  /** Peer pubkey for nip04/nip44 encrypt/decrypt requests (used in-memory for threat checks). */
+  peerPubkey?: string;
+  /** Plaintext/ciphertext payload for nip04/nip44 requests (used in-memory for threat checks, never logged). */
+  text?: string;
   nowMs?: number;
 }
 
@@ -350,6 +396,8 @@ export type PolicyDecision =
       allowTimedRelax: boolean;
       /** Whether UI may offer upgrading the host to Read-Only (e.g. getPublicKey/getRelays or valid NIP-42). */
       allowReadOnlyUpgrade?: boolean;
+      /** Security alerts that escalated this request (overriding standing trust/grants). */
+      securityAlerts?: NostrSecurityAlert[];
     };
 
 /**
@@ -429,6 +477,24 @@ export function evaluateNostrPolicy(input: PolicyEvaluationInput): PolicyDecisio
     input.method === 'nip04.encrypt' ||
     input.method === 'nip04.decrypt'
   ) {
+    if (input.method === 'nip44.encrypt' || input.method === 'nip04.encrypt') {
+      const securityAlerts = inspectEncryptPlaintext({
+        plaintext: input.text,
+        peerPubkey: input.peerPubkey,
+        targetPubkey,
+      });
+      if (securityAlerts.length > 0) {
+        return {
+          outcome: 'prompt',
+          reason: securityAlerts[0]!.detail,
+          classification: null,
+          allowStandingKindGrant: false,
+          allowTimedRelax: false,
+          securityAlerts,
+        };
+      }
+    }
+
     if (level === 'trusted') {
       return {
         outcome: 'allow',
@@ -455,6 +521,20 @@ export function evaluateNostrPolicy(input: PolicyEvaluationInput): PolicyDecisio
   // 6. `signEvent`: classify kind via the single canonical Signing Policy.
   const event = input.event!;
   const classification = classifyEventKind(event.kind);
+
+  // Content & payload threat inspection overrides Trusted, standing kind grants, NIP-42, and timed relax.
+  const securityAlerts = inspectUnsignedEvent(event);
+  if (securityAlerts.length > 0) {
+    return {
+      outcome: 'prompt',
+      reason: securityAlerts[0]!.detail,
+      classification,
+      allowStandingKindGrant: false,
+      allowTimedRelax: false,
+      allowReadOnlyUpgrade: false,
+      securityAlerts,
+    };
+  }
 
   // NIP-42 Relay Authentication (22242): auto-allowed ONLY when structurally valid AND host is authorized (`readonly` or `trusted`).
   if (event.kind === 22242) {

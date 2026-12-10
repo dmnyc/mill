@@ -98,7 +98,7 @@
 ### Phase 0 — Clean-Room Repo Scaffold, Flavor Split, Mill Theme & UI Primitives *(Completed)*
 - Initialize repository, finalized SVG wordmark (`mill-logo.svg`) and grain symbol (`mill-symbol.svg`), and crisp raster PNG extension icons (`16`, `32`, `48`, `128`).
 - Dual-target Chrome MV3 (`dist/`) and Firefox MV3 (`dist-firefox/`) build pipeline with compile-time `store` (default, wallet-only) vs `full` (wallet + opt-in miner) flavor split, plus `scripts/check-prebuild.mjs` and `scripts/check-store-bundle.mjs`.
-- Earth-tone design token system (`src/sidepanel/theme.css`) in **Dark Umber** (default) and **Light Parchment** (`[data-theme="light"]`), self-hosted variable fonts (Plus Jakarta Sans & JetBrains Mono), zero hardcoded colors in UI components.
+- Earth-tone design token system (`src/sidepanel/theme.css`) in **Dark Umber** (default), **Light Vellum** (`[data-theme="light"]`), and **Pitch** blackout (`[data-theme="pitch"]`), self-hosted variable fonts (Plus Jakarta Sans & JetBrains Mono), zero hardcoded colors in UI components.
 - Core runtime seams, UI primitives, and standalone `src/scanner/` QR tab scaffold.
 
 ### Phase 1 — Post-Quantum Scruple Wallet Core (`crates/scruple-wasm`) *(Completed)*

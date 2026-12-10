@@ -5,6 +5,10 @@
  * can load it cleanly at `document_start`.
  */
 (() => {
+  // Never inject or bridge window.nostr inside subframes (iframes).
+  if (window !== window.top) {
+    return;
+  }
   if (window.location.protocol !== 'http:' && window.location.protocol !== 'https:') {
     return;
   }
@@ -81,7 +85,7 @@
   }
 
   window.addEventListener('message', (event: MessageEvent) => {
-    if (event.source !== window) return;
+    if (event.source !== window || event.origin !== window.location.origin) return;
     const data = event.data as
       | {
           channel?: string;

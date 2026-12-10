@@ -112,6 +112,7 @@ export function buildChromeManifest(flavor: MillFlavor = resolveMillFlavor()) {
         matches: ['http://*/*', 'https://*/*'],
         js: ['src/provider/nostr-content.ts'],
         run_at: 'document_start' as const,
+        all_frames: false,
       },
     ],
   };
@@ -138,6 +139,7 @@ export function buildFirefoxManifest(flavor: MillFlavor = resolveMillFlavor()) {
         matches: ['http://*/*', 'https://*/*'],
         js: ['nostr-content.js'],
         run_at: 'document_start' as const,
+        all_frames: false,
       },
     ],
     browser_specific_settings: {

@@ -15,7 +15,7 @@ import {
 
 export { KEYSTORE_SCHEMA_VERSION };
 
-export type ThemeMode = 'dark' | 'light';
+export type ThemeMode = 'dark' | 'light' | 'pitch';
 export type ScrupleNetwork = 'mainnet' | 'testnet' | 'devnet';
 export type NodeProfileMode = 'rpc' | 'explorer-readonly';
 
@@ -704,7 +704,7 @@ export function migratePublicMetadata(raw: unknown): PublicMetadata {
   const defaults = createDefaultPublicMetadata();
   if (!isRecord(raw)) return defaults;
 
-  const theme: ThemeMode = raw.theme === 'light' ? 'light' : 'dark';
+  const theme: ThemeMode = raw.theme === 'light' || raw.theme === 'pitch' ? raw.theme : 'dark';
   const unit: DisplayUnit = raw.unit === 'grains' ? 'grains' : 'xsl';
   const network = normalizeNetwork(raw.network);
   const hideBalances = typeof raw.hideBalances === 'boolean' ? raw.hideBalances : defaults.hideBalances;

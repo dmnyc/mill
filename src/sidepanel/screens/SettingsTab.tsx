@@ -412,8 +412,8 @@ export function SettingsTab({
               <p className="text-xs font-medium" style={{ color: 'var(--text-strong)' }}>
                 Theme
               </p>
-              <p className="text-[11px]" style={{ color: 'var(--text-subtle)' }}>
-                Dark Umber or Light Parchment
+              <p className="text-[11px] truncate" style={{ color: 'var(--text-subtle)' }}>
+                Color scheme
               </p>
             </div>
             <div
@@ -425,10 +425,12 @@ export function SettingsTab({
             >
               {(
                 [
-                  { id: 'dark' as ThemeMode, label: 'Umber', Icon: Moon },
-                  { id: 'light' as ThemeMode, label: 'Parchment', Icon: Sun },
+                  { id: 'dark' as ThemeMode, label: 'Umber', Icon: Moon, filled: false },
+                  { id: 'light' as ThemeMode, label: 'Vellum', Icon: Sun, filled: false },
+                  // Pitch is "darker than dark": the Umber moon, drawn solid.
+                  { id: 'pitch' as ThemeMode, label: 'Pitch', Icon: Moon, filled: true },
                 ] as const
-              ).map(({ id, label, Icon }) => {
+              ).map(({ id, label, Icon, filled }) => {
                 const active = metadata.theme === id;
                 return (
                   <button
@@ -441,7 +443,7 @@ export function SettingsTab({
                       color: active ? 'var(--text-strong)' : 'var(--text-subtle)',
                     }}
                   >
-                    <Icon className="h-3 w-3" />
+                    <Icon className="h-3 w-3" fill={filled ? 'currentColor' : 'none'} />
                     <span>{label}</span>
                   </button>
                 );

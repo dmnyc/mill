@@ -17,6 +17,7 @@ import {
   type SettingsPatch,
 } from '../engine/protocol';
 import { getRuntime, getWindows, hasExtensionRuntime } from '../lib/ext';
+import { buildDevGalleryState, type DevGalleryState } from './dev-gallery-fixture';
 import type {
   PendingNostrPromptView,
   PortPromptActionEnvelope,
@@ -499,6 +500,10 @@ class ExtensionWalletClient {
     return this.request({ type: 'NOSTR_SELECT', payload: { identityId } });
   }
 
+  renameWallet(walletId: string, name: string) {
+    return this.request({ type: 'WALLET_RENAME', payload: { walletId, name } });
+  }
+
   renameNostrIdentity(identityId: string, name: string) {
     return this.request({ type: 'NOSTR_RENAME', payload: { identityId, name } });
   }
@@ -517,6 +522,10 @@ class ExtensionWalletClient {
     autoName?: boolean;
   }) {
     return this.request({ type: 'NOSTR_FETCH_PROFILE', payload });
+  }
+
+  lookupNostrProfiles(payload: { pubkeys: string[]; relayHints?: string[] }) {
+    return this.request({ type: 'NOSTR_LOOKUP_PROFILES', payload });
   }
 
   updateNostrProfile(payload: {
@@ -777,6 +786,14 @@ const previewFallbackClient = (() => {
     lastActivityAt: null,
   };
 
+  let devGallery: DevGalleryState | null = null;
+  if (import.meta.env.DEV) {
+    devGallery = buildDevGalleryState(snapshot);
+    if (devGallery) {
+      snapshot = devGallery.snapshot;
+    }
+  }
+
   async function request<R extends EngineRequest>(
     req: R,
   ): Promise<EngineResponseMap[R['type']]> {
@@ -811,7 +828,7 @@ const previewFallbackClient = (() => {
         const isImported = req.payload.recoveryWords?.length === 24;
         const wallet = {
           id: 'xsl-w-preview-1',
-          name: req.payload.walletName?.trim() || 'Primary Harvest',
+          name: req.payload.walletName?.trim() || 'Primary Stash',
           createdAt: now,
           network: snapshot.metadata.network,
           derivationScheme: 'scruple-hd-v1' as const,
@@ -980,6 +997,21 @@ const previewFallbackClient = (() => {
         };
         return structuredClone(snapshot) as EngineResponseMap[R['type']];
       }
+      case 'WALLET_RENAME': {
+        const nextName = req.payload.name.trim();
+        if (!nextName) throw new Error('Wallet name cannot be empty');
+        const wallets = snapshot.wallets.map((w) =>
+          w.id === req.payload.walletId ? { ...w, name: nextName } : w,
+        );
+        const activeWallet = wallets.find((w) => w.id === snapshot.activeWallet?.id) ?? null;
+        snapshot = {
+          ...snapshot,
+          activeWallet,
+          wallets,
+          metadata: { ...snapshot.metadata, wallets },
+        };
+        return structuredClone(snapshot) as EngineResponseMap[R['type']];
+      }
       case 'WALLET_SYNC':
         return structuredClone(snapshot) as EngineResponseMap[R['type']];
       case 'ADDRESS_VALIDATE': {
@@ -1060,13 +1092,25 @@ const previewFallbackClient = (() => {
         };
         return structuredClone(snapshot) as EngineResponseMap[R['type']];
       case 'NOSTR_PERMISSIONS_GET': {
-        const res: EngineResponseMap['NOSTR_PERMISSIONS_GET'] = {
-          pubkey: req.payload?.pubkey ?? snapshot.activeNostrIdentity?.pubkey ?? '',
-          hosts: [],
-        };
-        return res as unknown as EngineResponseMap[R['type']];
+        const pubkey = req.payload?.pubkey ?? snapshot.activeNostrIdentity?.pubkey ?? '';
+        const res: EngineResponseMap['NOSTR_PERMISSIONS_GET'] =
+          devGallery?.permissionsByPubkey[pubkey] ?? {
+            pubkey,
+            hosts: [],
+          };
+        return structuredClone(res) as unknown as EngineResponseMap[R['type']];
       }
-      case 'NOSTR_SELECT':
+      case 'NOSTR_SELECT': {
+        const nextIdentity =
+          snapshot.nostrIdentities.find((n) => n.id === req.payload.identityId) ??
+          snapshot.activeNostrIdentity;
+        snapshot = {
+          ...snapshot,
+          activeNostrIdentity: nextIdentity,
+          metadata: { ...snapshot.metadata, activeNostrId: nextIdentity?.id ?? null },
+        };
+        return structuredClone(snapshot) as EngineResponseMap[R['type']];
+      }
       case 'NOSTR_RENAME':
       case 'NOSTR_UPDATE_RELAYS':
       case 'NOSTR_DELETE':
@@ -1077,19 +1121,16 @@ const previewFallbackClient = (() => {
           npub: 'npub1u3538rnda4ze2uanytmhzr2vnr39ynpg8rzkn8zpc26rux6y3wzq36x6e0',
           alreadyImported: false,
           profile: {
-            displayName: 'Alice Miller',
-            name: 'alice',
-            nip05: 'alice@scruple.money',
-            about: 'Building self-custodial post-quantum wallets and local-first Nostr tools.',
-            lud16: 'alice@getalby.com',
-            website: 'https://scruple.money',
+            displayName: 'anon',
+            name: 'anon',
+            about: 'Milling grain, signing notes.',
           },
           relays: {
             'wss://relay.btcforplebs.com': { read: true, write: true },
             'wss://nostr.data.haus': { read: true, write: true },
             'wss://nostr.bitcoiner.social': { read: true, write: true },
           },
-          respondedRelays: ['wss://purplepag.es', 'wss://relay.nostr.band'],
+          respondedRelays: ['wss://purplepag.es', 'wss://relay.primal.net'],
         };
         return res as unknown as EngineResponseMap[R['type']];
       }
@@ -1099,6 +1140,12 @@ const previewFallbackClient = (() => {
           foundProfile: false,
           foundRelays: false,
           respondedRelays: [],
+        };
+        return res as unknown as EngineResponseMap[R['type']];
+      }
+      case 'NOSTR_LOOKUP_PROFILES': {
+        const res: EngineResponseMap['NOSTR_LOOKUP_PROFILES'] = {
+          profiles: {},
         };
         return res as unknown as EngineResponseMap[R['type']];
       }
@@ -1150,8 +1197,13 @@ const previewFallbackClient = (() => {
       }
       case 'NOSTR_PERMISSIONS_GET_ALL':
       case 'NOSTR_SITE_IDENTITY_SET':
-        return { apps: [] } as unknown as EngineResponseMap[R['type']];
+        return {
+          apps: structuredClone(devGallery?.authorizedApps ?? []),
+        } as unknown as EngineResponseMap[R['type']];
       case 'NOSTR_HISTORY_GET':
+        return {
+          entries: structuredClone(devGallery?.signingHistory ?? []),
+        } as unknown as EngineResponseMap[R['type']];
       case 'NOSTR_HISTORY_CLEAR':
         return { entries: [] } as unknown as EngineResponseMap[R['type']];
       default:

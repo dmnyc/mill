@@ -339,6 +339,10 @@ export interface NostrRelayNetworkClient {
     signedEvent: SignedNostrEvent,
     relayUrls: string[],
   ) => Promise<PublishNostrEventResult>;
+  fetchProfilesByPubkeys?: (
+    pubkeys: string[],
+    extraRelays?: string[],
+  ) => Promise<Record<string, NostrProfileMetadata>>;
 }
 
 type WebSocketCtor = new (url: string) => WebSocket;
@@ -638,10 +642,161 @@ export async function publishNostrEventToRelays(
   return { okRelays, failedRelays };
 }
 
+function queryProfilesBatchSingleRelay(
+  url: string,
+  pubkeys: string[],
+  timeoutMs: number,
+  WsCtor: WebSocketCtor,
+): Promise<Map<string, SignedNostrEvent>> {
+  return new Promise((resolve) => {
+    let settled = false;
+    const found = new Map<string, SignedNostrEvent>();
+    const wanted = new Set(pubkeys);
+    let ws: WebSocket | null = null;
+
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (ws) {
+        try {
+          ws.close();
+        } catch {
+          // Ignore close error.
+        }
+      }
+      resolve(found);
+    };
+
+    const timer = setTimeout(finish, timeoutMs);
+
+    try {
+      ws = new WsCtor(url);
+    } catch {
+      finish();
+      return;
+    }
+
+    const subId = `mill-bio-${Math.random().toString(36).slice(2, 10)}`;
+
+    ws.onopen = () => {
+      try {
+        ws?.send(
+          JSON.stringify([
+            'REQ',
+            subId,
+            { authors: pubkeys, kinds: [0], limit: Math.max(pubkeys.length * 3, 12) },
+          ]),
+        );
+      } catch {
+        finish();
+      }
+    };
+
+    ws.onmessage = (msg) => {
+      try {
+        const payload = JSON.parse(String(msg.data)) as unknown;
+        if (!Array.isArray(payload) || payload.length < 2) return;
+        const [type, msgSubId, ev] = payload;
+        if (type === 'EOSE' && msgSubId === subId) {
+          try {
+            ws?.send(JSON.stringify(['CLOSE', subId]));
+          } catch {
+            // Ignore close send error.
+          }
+          finish();
+          return;
+        }
+        if (type === 'EVENT' && msgSubId === subId && isSignedNostrEventShape(ev)) {
+          if (ev.kind !== 0) return;
+          const pub = ev.pubkey.toLowerCase();
+          if (!wanted.has(pub)) return;
+          if (!verifyNostrEvent(ev)) return;
+          const existing = found.get(pub);
+          if (!existing || ev.created_at > existing.created_at) {
+            found.set(pub, ev);
+          }
+        }
+      } catch {
+        // Ignore malformed relay frames.
+      }
+    };
+
+    ws.onerror = () => finish();
+    ws.onclose = () => finish();
+  });
+}
+
+/**
+ * Batch-resolve `kind:0` profile metadata for a list of 64-char hex pubkeys
+ * (used to translate `nostr:npub1...` / `nostr:nprofile1...` mentions in bios).
+ */
+export async function fetchNostrProfilesByPubkeys(
+  pubkeys: string[],
+  options?: {
+    extraRelays?: string[];
+    timeoutMs?: number;
+    WebSocketImpl?: WebSocketCtor;
+  },
+): Promise<Record<string, NostrProfileMetadata>> {
+  const WsCtor =
+    options?.WebSocketImpl ??
+    (typeof globalThis.WebSocket === 'function' ? globalThis.WebSocket : undefined);
+  if (!WsCtor) return {};
+
+  const normalized = Array.from(
+    new Set(
+      pubkeys
+        .map((p) => p.trim().toLowerCase())
+        .filter((p) => /^[0-9a-f]{64}$/.test(p)),
+    ),
+  ).slice(0, 16);
+  if (normalized.length === 0) return {};
+
+  const timeoutMs = options?.timeoutMs ?? 3500;
+  const urlSet = new Set<string>();
+  for (const raw of [
+    ...INDEXER_RELAYS,
+    'wss://relay.primal.net',
+    ...(options?.extraRelays ?? []),
+  ]) {
+    const u = normalizeRelayUrl(raw);
+    if (u) urlSet.add(u);
+  }
+
+  const relayMaps = await Promise.all(
+    Array.from(urlSet).map((url) =>
+      queryProfilesBatchSingleRelay(url, normalized, timeoutMs, WsCtor),
+    ),
+  );
+
+  const newestByPubkey = new Map<string, SignedNostrEvent>();
+  for (const relayMap of relayMaps) {
+    for (const [pub, ev] of relayMap) {
+      const existing = newestByPubkey.get(pub);
+      if (!existing || ev.created_at > existing.created_at) {
+        newestByPubkey.set(pub, ev);
+      }
+    }
+  }
+
+  const profiles: Record<string, NostrProfileMetadata> = {};
+  for (const [pub, ev] of newestByPubkey) {
+    const parsed = parseKind0Content(ev.content, ev.created_at);
+    if (parsed) {
+      profiles[pub] = parsed;
+    }
+  }
+  return profiles;
+}
+
+
 export function createDefaultNostrRelayClient(): NostrRelayNetworkClient {
   return {
     fetchProfileAndRelays: (pubkeyHex, extraRelays) =>
       fetchNostrProfileAndRelays(pubkeyHex, { extraRelays }),
+    fetchProfilesByPubkeys: (pubkeys, extraRelays) =>
+      fetchNostrProfilesByPubkeys(pubkeys, { extraRelays }),
     publishEvent: (signedEvent, relayUrls) => publishNostrEventToRelays(signedEvent, relayUrls),
   };
 }

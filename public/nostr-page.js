@@ -1,4 +1,5 @@
 (() => {
+  if (window !== window.top) return;
   if (window.__millNostrInstalled) return;
   Object.defineProperty(window, '__millNostrInstalled', {
     value: true,
@@ -20,7 +21,7 @@
   }
 
   window.addEventListener('message', (event) => {
-    if (event.source !== window) return;
+    if (event.source !== window || event.origin !== window.location.origin) return;
     const data = event.data;
     if (!data || data.channel !== CHANNEL || data.direction !== 'ext-to-page') return;
     const entry = pending.get(data.id);
@@ -57,7 +58,7 @@
     });
   }
 
-  const provider = {
+  const provider = Object.freeze({
     getPublicKey() {
       return call('getPublicKey');
     },
@@ -67,23 +68,23 @@
     signEvent(event) {
       return call('signEvent', { event });
     },
-    nip44: {
+    nip44: Object.freeze({
       encrypt(pubkey, plaintext) {
         return call('nip44.encrypt', { peerPubkey: pubkey, text: plaintext });
       },
       decrypt(pubkey, ciphertext) {
         return call('nip44.decrypt', { peerPubkey: pubkey, text: ciphertext });
       },
-    },
-    nip04: {
+    }),
+    nip04: Object.freeze({
       encrypt(pubkey, plaintext) {
         return call('nip04.encrypt', { peerPubkey: pubkey, text: plaintext });
       },
       decrypt(pubkey, ciphertext) {
         return call('nip04.decrypt', { peerPubkey: pubkey, text: ciphertext });
       },
-    },
-  };
+    }),
+  });
 
   try {
     Object.defineProperty(window, '__millNostr', {

@@ -14,7 +14,7 @@ interface GrainParticle {
 export interface MillSceneProps {
   enabled: boolean;
   /** Re-reads CSS particle tokens whenever theme switches. */
-  theme: 'dark' | 'light';
+  theme: string;
 }
 
 /**

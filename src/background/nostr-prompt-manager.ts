@@ -5,9 +5,11 @@ import type {
   NostrApprovalGrant,
   NostrProviderEvaluateResult,
   NostrProviderMethod,
+  NostrSecurityAlert,
   NostrSigningHistoryOutcome,
   UnsignedNostrEvent,
 } from '../engine/protocol';
+import { detectSensitiveSecrets } from '../nostr/threat-guard';
 import type {
   PendingNostrPromptView,
   PortPromptsEnvelope,
@@ -55,6 +57,7 @@ interface PendingNostrPrompt {
   text?: string;
   selectedPubkey: string | null;
   evalResult: NostrProviderEvaluateResult;
+  escalatedAlerts?: NostrSecurityAlert[];
   createdAt: number;
   timer: ReturnType<typeof setTimeout> | null;
   waiters: Array<(value: NostrPageRequestResult) => void>;
@@ -74,10 +77,18 @@ export interface NostrPromptManagerOptions {
   now?: () => number;
   maxQueueSize?: number;
   promptTtlMs?: number;
+  burstWindowMs?: number;
+  maxAutoSignBurst?: number;
+  maxAutoCryptoBurst?: number;
+  maxAutoSelfDecryptBurst?: number;
 }
 
 export const DEFAULT_MAX_PENDING_PROMPTS = 25;
 export const DEFAULT_PROMPT_TTL_MS = 5 * 60 * 1000;
+export const DEFAULT_BURST_WINDOW_MS = 30_000;
+export const DEFAULT_MAX_AUTO_SIGN_BURST = 5;
+export const DEFAULT_MAX_AUTO_CRYPTO_BURST = 20;
+export const DEFAULT_MAX_AUTO_SELF_DECRYPT_BURST = 4;
 
 function makePromptId(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -90,6 +101,9 @@ function buildTextPreview(method: NostrProviderMethod, text?: string): string | 
   if (typeof text !== 'string') return undefined;
   if (method === 'nip44.decrypt' || method === 'nip04.decrypt') {
     return `Encrypted payload (${text.length} chars)`;
+  }
+  if (detectSensitiveSecrets(text).length > 0) {
+    return 'Contains sensitive wallet or key credential (redacted)';
   }
   const trimmed = text.trim();
   if (!trimmed) return '(empty message)';
@@ -125,10 +139,15 @@ export class NostrPromptManager {
   private readonly now: () => number;
   private readonly maxQueueSize: number;
   private readonly promptTtlMs: number;
+  private readonly burstWindowMs: number;
+  private readonly maxAutoSignBurst: number;
+  private readonly maxAutoCryptoBurst: number;
+  private readonly maxAutoSelfDecryptBurst: number;
 
   private readonly queue: PendingNostrPrompt[] = [];
   private readonly panelPorts = new Map<PromptPortLike, PanelPortMeta>();
   private readonly popupPorts = new Set<PromptPortLike>();
+  private readonly autoAllowHistory = new Map<string, number[]>();
 
   private promptWindowId: number | null = null;
   private creatingPopupWindow = false;
@@ -147,6 +166,10 @@ export class NostrPromptManager {
     this.now = options.now ?? (() => Date.now());
     this.maxQueueSize = options.maxQueueSize ?? DEFAULT_MAX_PENDING_PROMPTS;
     this.promptTtlMs = options.promptTtlMs ?? DEFAULT_PROMPT_TTL_MS;
+    this.burstWindowMs = options.burstWindowMs ?? DEFAULT_BURST_WINDOW_MS;
+    this.maxAutoSignBurst = options.maxAutoSignBurst ?? DEFAULT_MAX_AUTO_SIGN_BURST;
+    this.maxAutoCryptoBurst = options.maxAutoCryptoBurst ?? DEFAULT_MAX_AUTO_CRYPTO_BURST;
+    this.maxAutoSelfDecryptBurst = options.maxAutoSelfDecryptBurst ?? DEFAULT_MAX_AUTO_SELF_DECRYPT_BURST;
   }
 
   getPendingCount(): number {
@@ -278,12 +301,14 @@ export class NostrPromptManager {
   }
 
   async handlePageRequest(input: NostrPageRequestInput): Promise<NostrPageRequestResult> {
-    const evaluated = (await this.dispatch({
+    let evaluated = (await this.dispatch({
       type: 'NOSTR_PROVIDER_EVALUATE',
       payload: {
         origin: input.origin,
         method: input.method,
         event: input.event,
+        peerPubkey: input.peerPubkey,
+        text: input.text,
       },
     })) as NostrProviderEvaluateResult;
 
@@ -302,28 +327,61 @@ export class NostrPromptManager {
       return { ok: false, error: reason };
     }
 
-    // Auto-allow immediately only when vault is unlocked and policy explicitly allows.
+    let escalatedAlerts: NostrSecurityAlert[] | undefined;
+
+    // Auto-allow immediately only when vault is unlocked, policy explicitly allows,
+    // burst limits have not been tripped, and post-decryption guard passes.
     if (evaluated.decision.outcome === 'allow' && evaluated.vaultState === 'unlocked') {
-      try {
-        const executed = (await this.dispatch({
-          type: 'NOSTR_PROVIDER_EXECUTE',
-          payload: {
-            origin: input.origin,
-            method: input.method,
-            pubkey: evaluated.identity?.pubkey,
-            event: input.event,
-            peerPubkey: input.peerPubkey,
-            text: input.text,
-            auditOutcome: 'auto_allowed',
-            auditReason: evaluated.decision.reason,
-          },
-        })) as { result: unknown };
-        return { ok: true, result: executed.result };
-      } catch (err) {
-        return {
-          ok: false,
-          error: err instanceof Error ? err.message : 'Mill Nostr execution failed',
-        };
+      const burstAlert = this.checkAutoAllowBurst(
+        evaluated.host,
+        evaluated.identity?.pubkey ?? null,
+        input.method,
+        input.event,
+        input.peerPubkey,
+      );
+
+      if (burstAlert) {
+        escalatedAlerts = [burstAlert];
+        evaluated = this.applyEscalatedAlerts(evaluated, escalatedAlerts);
+      } else {
+        try {
+          const executed = (await this.dispatch({
+            type: 'NOSTR_PROVIDER_EXECUTE',
+            payload: {
+              origin: input.origin,
+              method: input.method,
+              pubkey: evaluated.identity?.pubkey,
+              event: input.event,
+              peerPubkey: input.peerPubkey,
+              text: input.text,
+              auditOutcome: 'auto_allowed',
+              auditReason: evaluated.decision.reason,
+            },
+          })) as {
+            result: unknown;
+            blockedByGuard?: boolean;
+            securityAlerts?: NostrSecurityAlert[];
+          };
+
+          if (executed.blockedByGuard && executed.securityAlerts?.length) {
+            escalatedAlerts = executed.securityAlerts;
+            evaluated = this.applyEscalatedAlerts(evaluated, escalatedAlerts);
+          } else {
+            this.recordAutoAllow(
+              evaluated.host,
+              evaluated.identity?.pubkey ?? null,
+              input.method,
+              input.event,
+              input.peerPubkey,
+            );
+            return { ok: true, result: executed.result };
+          }
+        } catch (err) {
+          return {
+            ok: false,
+            error: err instanceof Error ? err.message : 'Mill Nostr execution failed',
+          };
+        }
       }
     }
 
@@ -359,6 +417,7 @@ export class NostrPromptManager {
         text: input.text,
         selectedPubkey: null,
         evalResult: evaluated,
+        escalatedAlerts,
         createdAt: this.now(),
         timer: null,
         waiters: [resolve],
@@ -443,11 +502,16 @@ export class NostrPromptManager {
             method: pending.method,
             pubkey: msg.pubkey,
             event: pending.event,
+            peerPubkey: pending.peerPubkey,
+            text: pending.text,
           },
         })) as NostrProviderEvaluateResult;
 
         pending.selectedPubkey = msg.pubkey;
-        pending.evalResult = nextEval;
+        pending.evalResult =
+          pending.escalatedAlerts?.length && nextEval.decision.outcome !== 'deny'
+            ? this.applyEscalatedAlerts(nextEval, pending.escalatedAlerts)
+            : nextEval;
         await this.broadcastQueue();
         const views = await this.getPromptViews();
         return { ok: true, data: views };
@@ -482,6 +546,7 @@ export class NostrPromptManager {
           this.queue.splice(idx, 1);
           this.clearTimer(pending);
           const blockPubkey = pending.evalResult.identity?.pubkey;
+          this.clearBurstHistory(pending.evalResult.host, blockPubkey ?? null);
           if (blockPubkey) {
             this.suppressEngineEvents += 1;
             try {
@@ -522,6 +587,13 @@ export class NostrPromptManager {
           return { ok: false, error: formatPolicyDenyError(pending.evalResult) };
         }
 
+        // Never attach standing trust, per-kind, or relax grants when security alerts are active.
+        const hasSecurityAlerts =
+          Boolean(pending.escalatedAlerts?.length) ||
+          (pending.evalResult.decision.outcome === 'prompt' &&
+            Boolean(pending.evalResult.decision.securityAlerts?.length));
+        const effectiveGrant = hasSecurityAlerts ? undefined : msg.grant;
+
         this.suppressEngineEvents += 1;
         try {
           const executed = (await this.dispatch({
@@ -533,14 +605,14 @@ export class NostrPromptManager {
               event: pending.event,
               peerPubkey: pending.peerPubkey,
               text: pending.text,
-              grant: msg.grant,
+              grant: effectiveGrant,
               rememberSiteIdentity: true,
               auditOutcome: 'approved',
-              auditReason: this.describeGrantAuditReason(msg.grant),
+              auditReason: this.describeGrantAuditReason(effectiveGrant),
             },
           })) as { result: unknown };
 
-          if (msg.grant?.relaxMinutes && msg.grant.relaxMinutes > 0) {
+          if (effectiveGrant?.relaxMinutes && effectiveGrant.relaxMinutes > 0) {
             await this.ensureRelaxAlarm?.();
           }
 
@@ -597,6 +669,7 @@ export class NostrPromptManager {
         if (msg.scope === 'host' && msg.host) {
           const targetHost = msg.host.toLowerCase();
           if (msg.decision === 'block' && msg.pubkey) {
+            this.clearBurstHistory(targetHost, msg.pubkey);
             this.suppressEngineEvents += 1;
             try {
               await this.dispatch({
@@ -691,6 +764,8 @@ export class NostrPromptManager {
                   method: item.method,
                   pubkey: item.selectedPubkey ?? undefined,
                   event: item.event,
+                  peerPubkey: item.peerPubkey,
+                  text: item.text,
                 },
               })) as NostrProviderEvaluateResult;
             } catch {
@@ -698,9 +773,8 @@ export class NostrPromptManager {
               continue;
             }
 
-            item.evalResult = evaluated;
-
             if (evaluated.decision.outcome === 'deny') {
+              item.evalResult = evaluated;
               const reason = formatPolicyDenyError(evaluated);
               this.queue.splice(i, 1);
               this.clearTimer(item);
@@ -718,7 +792,30 @@ export class NostrPromptManager {
               continue;
             }
 
+            // Never silently auto-allow a prompt that was previously escalated by a security guard.
+            if (item.escalatedAlerts?.length) {
+              item.evalResult = this.applyEscalatedAlerts(evaluated, item.escalatedAlerts);
+              i += 1;
+              continue;
+            }
+
+            item.evalResult = evaluated;
+
             if (evaluated.decision.outcome === 'allow' && evaluated.vaultState === 'unlocked') {
+              const burstAlert = this.checkAutoAllowBurst(
+                evaluated.host,
+                evaluated.identity?.pubkey ?? null,
+                item.method,
+                item.event,
+                item.peerPubkey,
+              );
+              if (burstAlert) {
+                item.escalatedAlerts = [burstAlert];
+                item.evalResult = this.applyEscalatedAlerts(evaluated, item.escalatedAlerts);
+                i += 1;
+                continue;
+              }
+
               try {
                 const executed = (await this.dispatch({
                   type: 'NOSTR_PROVIDER_EXECUTE',
@@ -732,7 +829,26 @@ export class NostrPromptManager {
                     auditOutcome: 'auto_allowed',
                     auditReason: evaluated.decision.reason,
                   },
-                })) as { result: unknown };
+                })) as {
+                  result: unknown;
+                  blockedByGuard?: boolean;
+                  securityAlerts?: NostrSecurityAlert[];
+                };
+
+                if (executed.blockedByGuard && executed.securityAlerts?.length) {
+                  item.escalatedAlerts = executed.securityAlerts;
+                  item.evalResult = this.applyEscalatedAlerts(evaluated, item.escalatedAlerts);
+                  i += 1;
+                  continue;
+                }
+
+                this.recordAutoAllow(
+                  evaluated.host,
+                  evaluated.identity?.pubkey ?? null,
+                  item.method,
+                  item.event,
+                  item.peerPubkey,
+                );
                 this.queue.splice(i, 1);
                 this.clearTimer(item);
                 this.resolveWaiters(item, { ok: true, result: executed.result });
@@ -762,6 +878,152 @@ export class NostrPromptManager {
 
     this.reevaluatePromise = run;
     return run;
+  }
+
+  private applyEscalatedAlerts(
+    evaluated: NostrProviderEvaluateResult,
+    alerts: NostrSecurityAlert[],
+  ): NostrProviderEvaluateResult {
+    const existingAlerts =
+      evaluated.decision.outcome === 'prompt' ? (evaluated.decision.securityAlerts ?? []) : [];
+    const merged: NostrSecurityAlert[] = [...existingAlerts];
+    for (const alert of alerts) {
+      if (!merged.some((a) => a.code === alert.code && a.title === alert.title)) {
+        merged.push(alert);
+      }
+    }
+    return {
+      ...evaluated,
+      decision: {
+        outcome: 'prompt',
+        reason: merged[0]?.detail ?? evaluated.decision.reason,
+        classification: evaluated.decision.classification,
+        allowStandingKindGrant: false,
+        allowTimedRelax: false,
+        allowReadOnlyUpgrade: false,
+        securityAlerts: merged,
+      },
+    };
+  }
+
+  private getBurstBuckets(
+    method: NostrProviderMethod,
+    event: UnsignedNostrEvent | undefined,
+    peerPubkey: string | undefined,
+    targetPubkey: string | null,
+  ): Array<{ bucket: 'sign' | 'crypto' | 'self_decrypt'; limit: number }> {
+    if (method === 'getPublicKey' || method === 'getRelays') {
+      return [];
+    }
+    if (method === 'signEvent') {
+      // Exclude NIP-42 relay auth (kind 22242) because clients legitimately auth to many relays on startup.
+      if (event?.kind === 22242) {
+        return [];
+      }
+      return this.maxAutoSignBurst > 0
+        ? [{ bucket: 'sign', limit: this.maxAutoSignBurst }]
+        : [];
+    }
+    const buckets: Array<{ bucket: 'sign' | 'crypto' | 'self_decrypt'; limit: number }> = [];
+    const isSelfDecrypt =
+      (method === 'nip04.decrypt' || method === 'nip44.decrypt') &&
+      typeof peerPubkey === 'string' &&
+      typeof targetPubkey === 'string' &&
+      peerPubkey.trim().toLowerCase() === targetPubkey.trim().toLowerCase();
+    if (isSelfDecrypt && this.maxAutoSelfDecryptBurst > 0) {
+      buckets.push({ bucket: 'self_decrypt', limit: this.maxAutoSelfDecryptBurst });
+    }
+    if (this.maxAutoCryptoBurst > 0) {
+      buckets.push({ bucket: 'crypto', limit: this.maxAutoCryptoBurst });
+    }
+    return buckets;
+  }
+
+  private getRecentBurstTimestamps(key: string, nowMs: number): number[] {
+    const cutoff = nowMs - this.burstWindowMs;
+    const prev = this.autoAllowHistory.get(key);
+    if (!prev || prev.length === 0) return [];
+    const recent = prev.filter((ts) => ts > cutoff);
+    if (recent.length === 0) {
+      this.autoAllowHistory.delete(key);
+    } else if (recent.length !== prev.length) {
+      this.autoAllowHistory.set(key, recent);
+    }
+    return recent;
+  }
+
+  private checkAutoAllowBurst(
+    host: string,
+    targetPubkey: string | null,
+    method: NostrProviderMethod,
+    event: UnsignedNostrEvent | undefined,
+    peerPubkey: string | undefined,
+  ): NostrSecurityAlert | null {
+    if (this.burstWindowMs <= 0 || !targetPubkey) return null;
+    const nowMs = this.now();
+    const normHost = host.toLowerCase();
+    const normPub = targetPubkey.toLowerCase();
+    const windowSec = Math.max(1, Math.round(this.burstWindowMs / 1000));
+
+    for (const { bucket, limit } of this.getBurstBuckets(method, event, peerPubkey, normPub)) {
+      const key = `${normHost}::${normPub}::${bucket}`;
+      const recent = this.getRecentBurstTimestamps(key, nowMs);
+      if (recent.length >= limit) {
+        if (bucket === 'self_decrypt') {
+          return {
+            code: 'burst_anomaly',
+            severity: 'danger',
+            title: 'Unusual burst of self-decryption requests',
+            detail: `${host} automatically requested ${recent.length + 1} self-decryptions within ${windowSec} seconds. Compromised scripts use rapid self-decryption to harvest stored wallet connections and private settings.`,
+          };
+        }
+        if (bucket === 'sign') {
+          return {
+            code: 'burst_anomaly',
+            severity: 'danger',
+            title: 'Unusual burst of background signing requests',
+            detail: `${host} automatically requested ${recent.length + 1} event signatures within ${windowSec} seconds. Review carefully or block this site if you did not initiate this activity.`,
+          };
+        }
+        return {
+          code: 'burst_anomaly',
+          severity: 'warning',
+          title: 'Unusual burst of encryption requests',
+          detail: `${host} automatically requested ${recent.length + 1} encryption or decryption calls within ${windowSec} seconds. Review carefully or block this site if you did not initiate this activity.`,
+        };
+      }
+    }
+    return null;
+  }
+
+  private recordAutoAllow(
+    host: string,
+    targetPubkey: string | null,
+    method: NostrProviderMethod,
+    event: UnsignedNostrEvent | undefined,
+    peerPubkey: string | undefined,
+  ): void {
+    if (this.burstWindowMs <= 0 || !targetPubkey) return;
+    const nowMs = this.now();
+    const normHost = host.toLowerCase();
+    const normPub = targetPubkey.toLowerCase();
+    for (const { bucket } of this.getBurstBuckets(method, event, peerPubkey, normPub)) {
+      const key = `${normHost}::${normPub}::${bucket}`;
+      const recent = this.getRecentBurstTimestamps(key, nowMs);
+      recent.push(nowMs);
+      this.autoAllowHistory.set(key, recent);
+    }
+  }
+
+  private clearBurstHistory(host: string, targetPubkey: string | null): void {
+    const prefix = targetPubkey
+      ? `${host.toLowerCase()}::${targetPubkey.toLowerCase()}::`
+      : `${host.toLowerCase()}::`;
+    for (const key of [...this.autoAllowHistory.keys()]) {
+      if (key.startsWith(prefix)) {
+        this.autoAllowHistory.delete(key);
+      }
+    }
   }
 
   private describeGrantAuditReason(grant?: NostrApprovalGrant): string {

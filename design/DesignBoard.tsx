@@ -45,7 +45,7 @@ function makeBaseStatus(theme: ThemeMode, overrides?: Partial<EngineStatusSnapsh
 
   const wallet = {
     id: 'xsl-w-1',
-    name: 'Primary Harvest',
+    name: 'Primary Stash',
     createdAt: now - 86_400_000 * 5,
     network: 'mainnet' as const,
     derivationScheme: 'scruple-hd-v1' as const,
@@ -641,7 +641,7 @@ export function DesignBoard() {
               }}
             >
               {theme === 'dark' ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
-              <span>{theme === 'dark' ? 'Umber' : 'Parchment'}</span>
+              <span>{theme === 'dark' ? 'Umber' : 'Vellum'}</span>
             </button>
           </div>
         </header>
@@ -660,7 +660,7 @@ export function DesignBoard() {
               className="font-mono text-[10px] font-semibold uppercase tracking-wider"
               style={{ color: 'var(--text-subtle)' }}
             >
-              Palette ({theme === 'dark' ? 'Dark Umber' : 'Light Parchment'})
+              Palette ({theme === 'dark' ? 'Dark Umber' : 'Light Vellum'})
             </span>
             {SWATCH_TOKENS.map((t) => (
               <div key={t.cssVar} className="inline-flex items-center gap-1.5">
@@ -785,7 +785,7 @@ export function DesignBoard() {
                     'wss://nostr.data.haus': { read: true, write: true },
                     'wss://nostr.bitcoiner.social': { read: true, write: true },
                   },
-                  respondedRelays: ['wss://purplepag.es', 'wss://relay.nostr.band'],
+                  respondedRelays: ['wss://purplepag.es', 'wss://relay.primal.net'],
                 }}
               />
             </SidePanelFrame>

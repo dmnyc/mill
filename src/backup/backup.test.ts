@@ -74,7 +74,7 @@ describe('mill-vault-backup-v1 encrypted archive (.mill-vault.json)', () => {
 describe('Zero-dependency vector PDF 1.4 paper backups', () => {
   it('generates valid vector PDF 1.4 documents with QR modules for Scruple and Nostr (nsec + ncryptsec)', async () => {
     const scruplePdf = buildScruplePaperBackupPdf({
-      walletName: 'Primary Harvest',
+      walletName: 'Primary Stash',
       network: 'mainnet',
       primaryAddress: 'xsl1ptest0000000000000000000000000000000000',
       recoveryWords: Array.from({ length: 24 }, (_, i) => `word${i + 1}`),

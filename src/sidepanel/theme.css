@@ -19,11 +19,11 @@
   --accent: #c4923f;
   --accent-hover: #d4a14d;
   --accent-strong: #d49b4b;
-  --accent-earth: #c0562f;
+  --accent-earth: #d8764f;
   --telemetry-fg: #e8c47a;
   --success-text: #82a878;
   --warning-text: #d49b4b;
-  --danger-text: #d66a50;
+  --danger-text: #e47d62;
 
   /* Semantic Surface & State Derivations */
   --surface-elevated: #231e15;
@@ -36,12 +36,14 @@
   --accent-fg: #12100b;
   --accent-soft: rgba(196, 146, 63, 0.14);
   --accent-border: rgba(196, 146, 63, 0.34);
-  --earth-soft: rgba(192, 86, 47, 0.14);
+  --earth-soft: rgba(216, 118, 79, 0.11);
   --success-soft: rgba(130, 168, 120, 0.14);
   --warning-soft: rgba(212, 155, 75, 0.14);
-  --danger-soft: rgba(214, 106, 80, 0.14);
-  --danger-hover: rgba(214, 106, 80, 0.22);
+  --danger-soft: rgba(228, 125, 98, 0.12);
+  --danger-hover: rgba(228, 125, 98, 0.18);
   --focus-ring: rgba(212, 155, 75, 0.45);
+  /* Solid keyboard focus outline: >= 3:1 against page and surfaces in every theme. */
+  --focus-outline: var(--accent-strong);
   --panel-highlight: inset 0 1px 0 rgba(243, 239, 228, 0.06);
   --panel-shadow: var(--panel-highlight), 0 8px 24px rgba(0, 0, 0, 0.34);
   --toast-shadow: 0 6px 18px rgba(0, 0, 0, 0.28);
@@ -70,24 +72,24 @@
 [data-theme="light"] {
   color-scheme: light;
 
-  /* Core Earth-Tone Palette — Light Parchment (WCAG AA >= 4.5:1 verified) */
+  /* Core Earth-Tone Palette — Light Vellum (WCAG AA >= 4.5:1 verified) */
   --page-bg: #f3efe4;
   --surface-card: #faf7ef;
-  --surface-soft: #e9e2d1;
-  --surface-hover: #dfd7c3;
-  --border-default: rgba(23, 20, 13, 0.16);
-  --border-hover: rgba(23, 20, 13, 0.36);
+  --surface-soft: #e4dcc8;
+  --surface-hover: #d9d0b9;
+  --border-default: rgba(23, 20, 13, 0.2);
+  --border-hover: rgba(23, 20, 13, 0.42);
   --text-strong: #17140d;
-  --text-secondary: #3d392c;
-  --text-subtle: #605a4b;
-  --accent: #85631b;
-  --accent-hover: #745616;
-  --accent-strong: #735414;
-  --accent-earth: #a83a1e;
+  --text-secondary: #38342a;
+  --text-subtle: #585244;
+  --accent: #6f5217;
+  --accent-hover: #614714;
+  --accent-strong: #654a13;
+  --accent-earth: #963218;
   --telemetry-fg: #3d392c;
-  --success-text: #59613f;
-  --warning-text: #7c5010;
-  --danger-text: #a83a1e;
+  --success-text: #4f5737;
+  --warning-text: #6e470e;
+  --danger-text: #963218;
 
   /* Semantic Surface & State Derivations */
   --surface-elevated: #fffdf7;
@@ -98,8 +100,8 @@
   --hero-shadow: inset 0 1px 0 rgba(255, 253, 247, 0.95), 0 8px 24px rgba(23, 20, 13, 0.08);
   --divider: rgba(23, 20, 13, 0.11);
   --accent-fg: #fffdf7;
-  --accent-soft: rgba(133, 99, 27, 0.13);
-  --accent-border: rgba(133, 99, 27, 0.36);
+  --accent-soft: rgba(111, 82, 23, 0.13);
+  --accent-border: rgba(111, 82, 23, 0.4);
   --earth-soft: rgba(168, 58, 30, 0.11);
   --success-soft: rgba(89, 97, 63, 0.13);
   --warning-soft: rgba(124, 80, 16, 0.12);
@@ -112,6 +114,59 @@
   --tab-shadow: inset 0 1px 0 rgba(255, 253, 247, 0.9), 0 1px 2px rgba(23, 20, 13, 0.1);
   --particle-ochre: rgba(133, 99, 27, 0.26);
   --particle-dust: rgba(61, 57, 44, 0.12);
+}
+
+[data-theme="pitch"] {
+  color-scheme: dark;
+
+  /* Blackout Palette — Pitch (after Sidecar's Cast Iron: jet-black iron in a dark
+     room, warm-gray ink, steel accents instead of ochre; edges read by a faint lip
+     of light rather than drawn borders) */
+  --page-bg: #050404;
+  --surface-card: #0e0c0b;
+  --surface-soft: #0a0908;
+  --surface-hover: #131110;
+  --border-default: rgba(216, 209, 196, 0.07);
+  --border-hover: rgba(216, 209, 196, 0.13);
+  --text-strong: #a59d8b;
+  --text-secondary: #938b7a;
+  --text-subtle: #857d6c;
+  --accent: #aaa294;
+  --accent-hover: #b9b19f;
+  --accent-strong: #b9b19f;
+  --accent-earth: #8f887a;
+  --telemetry-fg: #968e7c;
+  --success-text: #7f9a88;
+  --warning-text: #a98f6f;
+  --danger-text: #c4806a;
+
+  /* Semantic Surface & State Derivations */
+  --surface-elevated: #131110;
+  --surface-input: #030303;
+  --surface-chrome: rgba(5, 4, 4, 0.88);
+  --surface-overlay: rgba(0, 0, 0, 0.78);
+  --hero-bg: linear-gradient(165deg, #131110 0%, #0e0c0b 58%, #0a0908 100%);
+  --hero-shadow: inset 0 1px 0 rgba(216, 209, 196, 0.055), inset 0 -1px 0 rgba(0, 0, 0, 0.5), 0 10px 30px rgba(0, 0, 0, 0.6);
+  --divider: rgba(216, 209, 196, 0.05);
+  --accent-fg: #12100e;
+  --accent-soft: rgba(197, 189, 175, 0.08);
+  --accent-border: rgba(197, 189, 175, 0.18);
+  --earth-soft: rgba(143, 136, 122, 0.1);
+  --success-soft: rgba(127, 154, 136, 0.1);
+  --warning-soft: rgba(169, 143, 111, 0.1);
+  --danger-soft: rgba(196, 128, 106, 0.1);
+  --danger-hover: rgba(196, 128, 106, 0.16);
+  --focus-ring: rgba(216, 209, 196, 0.16);
+  /* Text selection reads as a steel glint: a much stronger wash than --accent-soft,
+     with brighter ink so selected text stays legible (>= 4.5:1). */
+  --selection-bg: rgba(197, 189, 175, 0.3);
+  --selection-fg: #d2cabb;
+  --panel-highlight: inset 0 1px 0 rgba(216, 209, 196, 0.055), inset 0 -1px 0 rgba(0, 0, 0, 0.5);
+  --panel-shadow: var(--panel-highlight), 0 10px 30px rgba(0, 0, 0, 0.6);
+  --toast-shadow: 0 6px 18px rgba(0, 0, 0, 0.5);
+  --tab-shadow: inset 0 1px 0 rgba(216, 209, 196, 0.05), 0 1px 3px rgba(0, 0, 0, 0.5);
+  --particle-ochre: rgba(197, 189, 175, 0.14);
+  --particle-dust: rgba(216, 209, 196, 0.06);
 }
 
 @layer base {
@@ -160,8 +215,8 @@
   }
 
   ::selection {
-    background: var(--accent-soft);
-    color: var(--text-strong);
+    background: var(--selection-bg, var(--accent-soft));
+    color: var(--selection-fg, var(--text-strong));
   }
 
   input,
@@ -191,7 +246,7 @@
   }
 
   *:focus-visible {
-    outline: 2px solid var(--focus-ring);
+    outline: 2px solid var(--focus-outline);
     outline-offset: 2px;
   }
 }
@@ -222,30 +277,43 @@
   border-radius: var(--radius-card);
   box-shadow: var(--hero-shadow);
   transition:
-    padding 260ms var(--ease-spring),
-    border-radius 220ms var(--ease-out),
+    opacity 180ms var(--ease-out),
     border-color var(--dur-quick) var(--ease-out),
-    box-shadow var(--dur-fast) var(--ease-out),
-    transform 260ms var(--ease-spring);
+    box-shadow var(--dur-fast) var(--ease-out);
 }
 
+/* Zero-height sticky overlay dock: keeps scrollHeight 100% invariant when
+   swapping between the in-flow expanded balance card and compact mini bar,
+   eliminating scroll-anchoring feedback flicker when scrolling up. */
 .mill-hero-dock {
   position: sticky;
   top: 0;
   z-index: 20;
+  height: 0;
+  overflow: visible;
   margin-left: -14px;
   margin-right: -14px;
-  padding: 14px 14px 0;
-  transition: padding 240ms var(--ease-spring);
+  pointer-events: none;
 }
 
-.mill-hero-dock::before {
+.mill-hero-dock-inner {
+  position: relative;
+  padding: 10px 14px 12px;
+  opacity: 0;
+  transform: translateY(-10px) scale(0.985);
+  pointer-events: none;
+  will-change: transform, opacity;
+  transition:
+    opacity 180ms var(--ease-out),
+    transform 220ms var(--ease-out);
+}
+
+.mill-hero-dock-inner::before {
   content: "";
   position: absolute;
   inset: 0 0 -10px 0;
   z-index: -1;
   pointer-events: none;
-  opacity: 0;
   background: linear-gradient(
     to bottom,
     var(--page-bg) 0%,
@@ -256,18 +324,25 @@
   -webkit-backdrop-filter: blur(10px);
   mask-image: linear-gradient(to bottom, black 72%, transparent 100%);
   -webkit-mask-image: linear-gradient(to bottom, black 72%, transparent 100%);
-  transition: opacity var(--dur-fast) var(--ease-out);
 }
 
-.mill-hero-dock[data-collapsed="true"] {
-  padding: 10px 14px 12px;
-}
-
-.mill-hero-dock[data-collapsed="true"]::before {
+.mill-hero-dock[data-collapsed="true"] .mill-hero-dock-inner {
   opacity: 1;
+  transform: translateY(0) scale(1);
+  pointer-events: auto;
 }
 
-.mill-hero[data-collapsed="true"] {
+.mill-hero-expanded {
+  margin-top: 0 !important;
+  padding-top: 14px;
+}
+
+.mill-hero-expanded[data-faded="true"] .mill-hero {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.mill-hero-compact {
   border-radius: var(--radius-inset);
   box-shadow: var(--panel-shadow);
 }
@@ -275,20 +350,18 @@
 .mill-balance-amount {
   font-size: 30px;
   line-height: 1.1;
-  transition: font-size 240ms var(--ease-spring);
 }
 
-.mill-hero[data-collapsed="true"] .mill-balance-amount {
+.mill-hero-compact .mill-balance-amount {
   font-size: 17px;
   line-height: 1.2;
 }
 
 .mill-balance-unit {
   font-size: 13px;
-  transition: font-size 240ms var(--ease-spring);
 }
 
-.mill-hero[data-collapsed="true"] .mill-balance-unit {
+.mill-hero-compact .mill-balance-unit {
   font-size: 11px;
 }
 
@@ -296,22 +369,6 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  max-width: 0;
-  opacity: 0;
-  transform: translateX(6px) scale(0.9);
-  overflow: hidden;
-  pointer-events: none;
-  transition:
-    max-width 240ms var(--ease-out),
-    opacity 180ms var(--ease-out),
-    transform 280ms var(--ease-spring);
-}
-
-.mill-hero[data-collapsed="true"] .mill-compact-actions {
-  max-width: 152px;
-  opacity: 1;
-  transform: translateX(0) scale(1);
-  pointer-events: auto;
 }
 
 .mill-section-title {
@@ -612,7 +669,7 @@
 }
 
 .mill-tab:focus-visible {
-  outline: 2px solid var(--focus-ring);
+  outline: 2px solid var(--focus-outline);
   outline-offset: -2px;
 }
 
@@ -828,6 +885,28 @@
     transform 100ms var(--ease-out) 0ms;
 }
 
+/* Theme name flashed in the center of the title bar after a theme switch. */
+.mill-theme-flash {
+  transform: translate(-50%, -50%);
+  animation: mill-theme-flash 1600ms var(--ease-out) both;
+}
+
+@keyframes mill-theme-flash {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, calc(-50% + 3px));
+  }
+  14%,
+  78% {
+    opacity: 1;
+    transform: translate(-50%, -50%);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -50%);
+  }
+}
+
 .mill-collapse {
   display: grid;
   grid-template-rows: 0fr;
@@ -851,6 +930,13 @@
 
 .mill-collapse[data-open="true"] > .mill-collapse-inner {
   transform: translateY(0);
+}
+
+.mill-bio-clamped {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  overflow: hidden;
 }
 
 .mill-pop {
@@ -946,6 +1032,12 @@
   .animate-ping {
     animation: none !important;
     opacity: 0.35;
+  }
+
+  /* Without motion, show the theme name statically; App removes it on a timer. */
+  .mill-theme-flash {
+    animation: none !important;
+    opacity: 1;
   }
 
   .mill-shake,

@@ -38,12 +38,33 @@ describe('MillEngine protocol & lock/unlock/auto-lock transitions', () => {
     const backedUp = await engine.handle({ type: 'WALLET_MARK_BACKED_UP' });
     expect(backedUp.activeWallet?.backedUpAt).toBe(clock);
 
+    // Renaming trims, rejects empty/oversized/unknown, and persists across lock/unlock
+    const walletId = backedUp.activeWallet!.id;
+    const renamed = await engine.handle({
+      type: 'WALLET_RENAME',
+      payload: { walletId, name: '  Daily Stash  ' },
+    });
+    expect(renamed.activeWallet?.name).toBe('Daily Stash');
+    expect(renamed.metadata.wallets.find((w) => w.id === walletId)?.name).toBe('Daily Stash');
+    await expect(
+      engine.handle({ type: 'WALLET_RENAME', payload: { walletId, name: '   ' } }),
+    ).rejects.toThrow(/empty/i);
+    await expect(
+      engine.handle({ type: 'WALLET_RENAME', payload: { walletId, name: 'x'.repeat(41) } }),
+    ).rejects.toThrow(/40 characters/i);
+    await expect(
+      engine.handle({ type: 'WALLET_RENAME', payload: { walletId: 'missing', name: 'Nope' } }),
+    ).rejects.toThrow(/not found/i);
+
     // Lock vault
     const locked = await engine.handle({ type: 'VAULT_LOCK' });
     expect(locked.vaultState).toBe('locked');
 
     // Recovery words cannot be exported while locked
     await expect(engine.handle({ type: 'WALLET_EXPORT_WORDS' })).rejects.toThrow(/unlocked/i);
+    await expect(
+      engine.handle({ type: 'WALLET_RENAME', payload: { walletId, name: 'Locked Rename' } }),
+    ).rejects.toThrow(/unlocked/i);
 
     // Wrong password rejected and remains locked
     await expect(
@@ -59,6 +80,7 @@ describe('MillEngine protocol & lock/unlock/auto-lock transitions', () => {
     });
     expect(unlocked.vaultState).toBe('unlocked');
     expect(unlocked.activeWallet?.backedUpAt).toBe(1_700_000_001_000);
+    expect(unlocked.activeWallet?.name).toBe('Daily Stash');
 
     const exported = await engine.handle({ type: 'WALLET_EXPORT_WORDS' });
     expect(exported.words).toEqual(created.recoveryWords);

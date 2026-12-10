@@ -42,7 +42,7 @@ function parseMnemonicInput(raw: string): string[] {
 export function OnboardingScreen({ onComplete }: OnboardingScreenProps) {
   const { pushToast } = useToast();
   const [mode, setMode] = useState<'create' | 'import'>('create');
-  const [walletName, setWalletName] = useState('Primary Harvest');
+  const [walletName, setWalletName] = useState('Primary Stash');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [importPhrase, setImportPhrase] = useState('');
@@ -88,7 +88,7 @@ export function OnboardingScreen({ onComplete }: OnboardingScreenProps) {
     try {
       const result = await walletClient.createVault({
         password,
-        walletName: walletName.trim() || 'Primary Harvest',
+        walletName: walletName.trim() || 'Primary Stash',
         recoveryWords,
       });
 
@@ -325,7 +325,7 @@ export function OnboardingScreen({ onComplete }: OnboardingScreenProps) {
             id="mill-wallet-name"
             value={walletName}
             onChange={(e) => setWalletName(e.target.value)}
-            placeholder="Primary Harvest"
+            placeholder="Primary Stash"
             maxLength={40}
             disabled={busy}
           />

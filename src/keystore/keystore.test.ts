@@ -40,7 +40,7 @@ import {
 function makeSampleScrupleWallet(): WalletSecretRecord {
   return {
     id: 'xsl-w-001',
-    name: 'Primary Harvest',
+    name: 'Primary Stash',
     createdAt: 1_700_000_000_000,
     network: 'mainnet',
     derivationScheme: 'scruple-hd-v1',
@@ -318,6 +318,8 @@ describe('mill-keystore-v2 migrations, v1->v2 one-cycle backup, and storage sepa
     expect(meta.network).toBe('devnet');
     expect(meta.autoLockMinutes).toBe(15);
     expect(meta.nostrIdentities).toEqual([]);
+    expect(migratePublicMetadata({ theme: 'pitch' }).theme).toBe('pitch');
+    expect(migratePublicMetadata({ theme: 'sepia' }).theme).toBe('dark');
     expect(meta.activeNostrId).toBeNull();
   });
 

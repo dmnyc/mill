@@ -189,19 +189,34 @@ export const NostrApprovalQueue: React.FC<NostrApprovalQueueProps> = ({
   }
 
   const classification = prompt.decision.classification;
+  const securityAlerts =
+    prompt.decision.outcome === 'prompt' ? (prompt.decision.securityAlerts ?? []) : [];
+  const hasSecurityAlert = securityAlerts.length > 0;
+  const hasDangerAlert = securityAlerts.some((a) => a.severity === 'danger');
+  const currentHostTrust = prompt.identity
+    ? prompt.hostTrustByPubkey[prompt.identity.pubkey.toLowerCase()]
+    : undefined;
+  const isSelfCrypto =
+    Boolean(prompt.peerPubkey) &&
+    Boolean(prompt.identity?.pubkey) &&
+    prompt.peerPubkey!.trim().toLowerCase() === prompt.identity!.pubkey.trim().toLowerCase();
   const isRelayAuth = classification?.category === 'relay_auth';
   const isHighRisk = Boolean(classification?.highRisk);
   const isBlockedSelection =
     prompt.decision.outcome === 'deny' && prompt.decision.code === 'blocked';
   const canGrantKind =
+    !hasSecurityAlert &&
     prompt.decision.outcome === 'prompt' &&
     prompt.decision.allowStandingKindGrant &&
     prompt.method === 'signEvent' &&
     typeof prompt.event?.kind === 'number';
-  const canRelax = prompt.decision.outcome === 'prompt' && prompt.decision.allowTimedRelax;
+  const canRelax =
+    !hasSecurityAlert && prompt.decision.outcome === 'prompt' && prompt.decision.allowTimedRelax;
   const canReadOnlyUpgrade =
-    prompt.decision.outcome === 'prompt' && Boolean(prompt.decision.allowReadOnlyUpgrade);
-  const canTrust = !isHighRisk && prompt.decision.outcome === 'prompt';
+    !hasSecurityAlert &&
+    prompt.decision.outcome === 'prompt' &&
+    Boolean(prompt.decision.allowReadOnlyUpgrade);
+  const canTrust = !isHighRisk && !hasSecurityAlert && prompt.decision.outcome === 'prompt';
   const canSwitchIdentity =
     prompt.vaultState === 'unlocked' &&
     !prompt.identityLocked &&
@@ -399,6 +414,9 @@ export const NostrApprovalQueue: React.FC<NostrApprovalQueueProps> = ({
               <div className="max-h-36 overflow-y-auto mill-list mt-2">
                 {prompts.map((item, idx) => {
                   const selected = idx === safeIndex;
+                  const itemHasSecurityAlert =
+                    item.decision.outcome === 'prompt' &&
+                    (item.decision.securityAlerts?.length ?? 0) > 0;
                   const itemHighRisk =
                     Boolean(item.decision.classification?.highRisk) &&
                     item.decision.classification?.category !== 'relay_auth';
@@ -426,12 +444,17 @@ export const NostrApprovalQueue: React.FC<NostrApprovalQueueProps> = ({
                           >
                             {shortMethodLabel(item)}
                           </span>
-                          {itemHighRisk && (
+                          {itemHasSecurityAlert ? (
+                            <ShieldAlert
+                              className="h-3 w-3 shrink-0"
+                              style={{ color: 'var(--danger-text)' }}
+                            />
+                          ) : itemHighRisk ? (
                             <AlertTriangle
                               className="h-3 w-3 shrink-0"
                               style={{ color: 'var(--warning-text)' }}
                             />
-                          )}
+                          ) : null}
                         </div>
                         <p
                           className="truncate text-[10px] font-mono"
@@ -604,8 +627,43 @@ export const NostrApprovalQueue: React.FC<NostrApprovalQueueProps> = ({
               </section>
             )}
 
+            {/* Security Guard Alerts (override Trusted, standing grants, and timed relax) */}
+            {!isBlockedSelection && hasSecurityAlert && (
+              <section className="space-y-2">
+                {securityAlerts.map((alert) => {
+                  const isDanger = alert.severity === 'danger';
+                  return (
+                    <div
+                      key={`${alert.code}-${alert.title}`}
+                      className="mill-notice px-3 py-2.5 space-y-1"
+                      style={{
+                        borderLeftColor: isDanger ? 'var(--danger-text)' : 'var(--warning-text)',
+                        backgroundColor: isDanger ? 'var(--danger-soft)' : 'var(--warning-soft)',
+                      }}
+                    >
+                      <div
+                        className="flex items-center gap-1.5 text-xs font-semibold"
+                        style={{ color: isDanger ? 'var(--danger-text)' : 'var(--warning-text)' }}
+                      >
+                        <ShieldAlert className="h-3.5 w-3.5 shrink-0" />
+                        <span>{alert.title}</span>
+                      </div>
+                      <p className="text-[11px] leading-relaxed" style={{ color: 'var(--text-strong)' }}>
+                        {alert.detail}
+                      </p>
+                    </div>
+                  );
+                })}
+                {currentHostTrust === 'trusted' && (
+                  <p className="text-[11px] px-0.5" style={{ color: 'var(--text-subtle)' }}>
+                    Standing Trusted access for {prompt.host} was overridden for this request.
+                  </p>
+                )}
+              </section>
+            )}
+
             {/* Relay Auth (NIP-42) Notice */}
-            {!isBlockedSelection && isRelayAuth && classification && (
+            {!isBlockedSelection && !hasSecurityAlert && isRelayAuth && classification && (
               <section
                 className="mill-notice px-3 py-2.5 space-y-1"
                 style={{
@@ -723,7 +781,11 @@ export const NostrApprovalQueue: React.FC<NostrApprovalQueueProps> = ({
                     Peer pubkey
                   </span>
                   <span className="text-xs font-mono">
-                    {prompt.peerPubkey ? shortenKey(prompt.peerPubkey) : 'Unknown'}
+                    {prompt.peerPubkey
+                      ? isSelfCrypto
+                        ? `Self (${shortenKey(prompt.peerPubkey)})`
+                        : shortenKey(prompt.peerPubkey)
+                      : 'Unknown'}
                   </span>
                 </div>
                 {prompt.textPreview && (
@@ -746,8 +808,77 @@ export const NostrApprovalQueue: React.FC<NostrApprovalQueueProps> = ({
               </p>
             )}
 
-            {/* Balanced Action Buttons (preserving f3cdb95 hierarchy & bottom Block link) */}
+            {/* Balanced Action Buttons (danger alerts elevate Deny/Block as default safe actions) */}
             {(() => {
+              if (hasDangerAlert && !isBlockedSelection) {
+                return (
+                  <section className="space-y-2 pt-0.5">
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void handleAction('deny')}
+                      className="mill-btn-primary w-full h-10 rounded-[var(--radius-inset)] border text-sm font-semibold cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                    >
+                      {busy ? 'Processing…' : 'Deny Request'}
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void handleAction('block')}
+                      className="mill-btn-danger w-full h-9 px-3 rounded-[var(--radius-control)] border text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+                    >
+                      <Ban className="h-3.5 w-3.5 shrink-0" />
+                      <span className="truncate">Block {prompt.host}</span>
+                    </button>
+
+                    {prompts.length > 1 && (
+                      <div className="flex gap-2">
+                        {sameHostCount > 1 && sameHostCount < prompts.length && (
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void handleBulkAction('host', 'deny')}
+                            className="mill-btn-ghost flex-1 h-8 rounded-[var(--radius-control)] text-[11px] font-medium border cursor-pointer disabled:opacity-50 truncate px-2"
+                            style={{
+                              borderColor: 'var(--border-default)',
+                              color: 'var(--text-subtle)',
+                            }}
+                          >
+                            Deny {prompt.host} ({sameHostCount})
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => void handleBulkAction('all', 'deny')}
+                          className="mill-btn-ghost flex-1 h-8 rounded-[var(--radius-control)] text-[11px] font-medium border cursor-pointer disabled:opacity-50"
+                          style={{
+                            borderColor: 'var(--border-default)',
+                            color: 'var(--text-subtle)',
+                          }}
+                        >
+                          Deny All ({prompts.length})
+                        </button>
+                      </div>
+                    )}
+
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void handleAction('approve')}
+                      className="mill-btn-ghost w-full h-8 rounded-[var(--radius-control)] border text-xs font-medium cursor-pointer disabled:opacity-50"
+                      style={{
+                        borderColor: 'var(--border-default)',
+                        color: 'var(--danger-text)',
+                      }}
+                    >
+                      Approve Once Anyway
+                    </button>
+                  </section>
+                );
+              }
+
               const compactGrants: Array<{
                 key: string;
                 label: string;
