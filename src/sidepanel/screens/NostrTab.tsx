@@ -1914,51 +1914,57 @@ export function NostrTab({
           {pdfStep === 1 ? (
             <form onSubmit={handlePdfStep1} className="space-y-4">
               <StepIndicator step={1} />
-              <div className="grid grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setPdfMode('ncryptsec');
-                    setPdfPassword('');
-                    setPdfError(null);
-                  }}
-                  className="rounded-xl border p-2.5 text-left cursor-pointer"
+              <div className="space-y-2">
+                <div
+                  className="grid grid-cols-2 gap-1 rounded-xl border p-1"
                   style={{
-                    backgroundColor:
-                      pdfMode === 'ncryptsec' ? 'var(--accent-soft)' : 'var(--surface-soft)',
-                    borderColor:
-                      pdfMode === 'ncryptsec' ? 'var(--accent-border)' : 'var(--border-default)',
+                    backgroundColor: 'var(--surface-soft)',
+                    borderColor: 'var(--border-default)',
                   }}
                 >
-                  <p className="text-xs font-semibold" style={{ color: 'var(--text-strong)' }}>
-                    Encrypted (NIP-49)
-                  </p>
-                  <p className="text-[10px]" style={{ color: 'var(--text-subtle)' }}>
-                    Recommended · passphrase QR
-                  </p>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setPdfMode('nsec');
-                    setPdfPassword('');
-                    setPdfError(null);
-                  }}
-                  className="rounded-xl border p-2.5 text-left cursor-pointer"
+                  {(
+                    [
+                      { mode: 'ncryptsec', label: 'Encrypted', Icon: Lock },
+                      { mode: 'nsec', label: 'Plaintext', Icon: ShieldAlert },
+                    ] as const
+                  ).map(({ mode, label, Icon }) => {
+                    const active = pdfMode === mode;
+                    return (
+                      <button
+                        key={mode}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => {
+                          setPdfMode(mode);
+                          setPdfPassword('');
+                          setPdfError(null);
+                        }}
+                        className="inline-flex items-center justify-center gap-1.5 rounded-lg py-1.5 text-xs font-semibold cursor-pointer transition-colors"
+                        style={{
+                          backgroundColor: active ? 'var(--surface-card)' : 'transparent',
+                          color: active
+                            ? mode === 'nsec'
+                              ? 'var(--danger-text)'
+                              : 'var(--accent-strong)'
+                            : 'var(--text-secondary)',
+                        }}
+                      >
+                        <Icon className="h-3.5 w-3.5" />
+                        <span>{label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+                <p
+                  className="text-[11px] leading-snug text-pretty"
                   style={{
-                    backgroundColor:
-                      pdfMode === 'nsec' ? 'var(--danger-soft)' : 'var(--surface-soft)',
-                    borderColor:
-                      pdfMode === 'nsec' ? 'var(--danger-border)' : 'var(--border-default)',
+                    color: pdfMode === 'nsec' ? 'var(--danger-text)' : 'var(--text-subtle)',
                   }}
                 >
-                  <p className="text-xs font-semibold" style={{ color: 'var(--text-strong)' }}>
-                    Plaintext (nsec)
-                  </p>
-                  <p className="text-[10px]" style={{ color: 'var(--danger-text)' }}>
-                    Unencrypted · high risk
-                  </p>
-                </button>
+                  {pdfMode === 'ncryptsec'
+                    ? 'Recommended. NIP-49 ncryptsec QR, unlocked with a passphrase you choose.'
+                    : 'High risk. Raw nsec QR. Anyone with the page controls your identity.'}
+                </p>
               </div>
 
               <Field
