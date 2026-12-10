@@ -39,6 +39,7 @@ import type {
 } from '../../engine/protocol';
 import {
   formatScruple,
+  GRAINS_PER_XSL,
   parseScrupleToGrains,
   XSL_GLYPH,
   XSL_TICKER,
@@ -467,6 +468,30 @@ export function WalletTab({
     setSendOpen(false);
     setSendError(null);
     setSendReceipt(null);
+  }
+
+  function handleSwitchSendUnit(targetUnit: DisplayUnit) {
+    if (targetUnit === unit) return;
+    const trimmed = sendAmount.trim();
+    if (trimmed) {
+      try {
+        const grains = parseScrupleToGrains(trimmed, unit);
+        if (grains >= 0n) {
+          if (targetUnit === 'grains') {
+            setSendAmount(grains.toString());
+          } else {
+            const whole = grains / GRAINS_PER_XSL;
+            const rem = grains % GRAINS_PER_XSL;
+            const frac = rem.toString().padStart(8, '0').replace(/0+$/, '');
+            setSendAmount(frac.length > 0 ? `${whole}.${frac}` : whole.toString());
+          }
+        }
+      } catch {
+        // Keep partially entered text if it is not yet a valid number.
+      }
+    }
+    setSendError(null);
+    onToggleUnit(targetUnit);
   }
 
   async function handleSendSubmit(event: FormEvent) {
@@ -1460,7 +1485,7 @@ export function WalletTab({
       </Modal>
 
       {/* Live Send & Broadcast Modal */}
-      <Modal open={sendOpen} title="Send Scruple (℈ XSL)" onClose={closeSendModal}>
+      <Modal open={sendOpen} title="Send Scruple" onClose={closeSendModal}>
         {sendReceipt ? (
           <div className="space-y-3">
             <div
@@ -1572,16 +1597,23 @@ export function WalletTab({
             ) : null}
 
             <div
-              className="flex items-center justify-between rounded-[var(--radius-control)] border px-3 py-2 text-xs"
+              className="flex items-center justify-between gap-2 rounded-[var(--radius-control)] border px-3 py-2 text-xs"
               style={{
                 backgroundColor: 'var(--surface-soft)',
                 borderColor: 'var(--border-default)',
               }}
             >
               <span style={{ color: 'var(--text-subtle)' }}>Available spendable</span>
-              <span className="font-mono font-semibold" style={{ color: 'var(--telemetry-fg)' }}>
+              <button
+                type="button"
+                disabled={sendingTx}
+                onClick={() => handleSwitchSendUnit(nextUnit)}
+                title="Switch between ℈ XSL and grains"
+                className="mill-tactile inline-flex items-center gap-1 font-mono font-semibold cursor-pointer hover:underline"
+                style={{ color: 'var(--telemetry-fg)' }}
+              >
                 <HiddenValue hidden={metadata.hideBalances} size="sm" grains={3}>
-                  <span>
+                  <span className="select-text">
                     {formatScruple(balanceGrains, {
                       unit,
                       showSymbol: true,
@@ -1589,13 +1621,17 @@ export function WalletTab({
                     })}
                   </span>
                 </HiddenValue>
-              </span>
+              </button>
             </div>
 
             <Field
               label="Recipient address"
               htmlFor="mill-send-recipient"
-              hint={`Bech32m (${metadata.network === 'mainnet' ? 'xsl1' : metadata.network === 'testnet' ? 'txsl1' : 'dxsl1'}) validated via scruple-wasm`}
+              hint={
+                !validatingAddr && !addressCheck
+                  ? `Bech32m (${metadata.network === 'mainnet' ? 'xsl1' : metadata.network === 'testnet' ? 'txsl1' : 'dxsl1'}) address`
+                  : undefined
+              }
             >
               <Input
                 id="mill-send-recipient"
@@ -1612,6 +1648,10 @@ export function WalletTab({
                       : 'dxsl1p...'
                 }
                 className="font-mono"
+                autoComplete="off"
+                autoCorrect="off"
+                autoCapitalize="off"
+                spellCheck={false}
                 disabled={sendingTx}
                 hasError={Boolean(addressCheck && !addressCheck.valid)}
               />
@@ -1637,9 +1677,52 @@ export function WalletTab({
             ) : null}
 
             <Field
-              label={`Amount (${unit === 'xsl' ? '℈ XSL' : 'grains'})`}
+              label="Amount"
               htmlFor="mill-send-preview"
-              hint="1 ℈ = 100,000,000 grains · dust floor 5,000 grains"
+              trailing={
+                <div
+                  className="inline-flex shrink-0 rounded-[var(--radius-chip)] border p-0.5"
+                  style={{
+                    backgroundColor: 'var(--surface-soft)',
+                    borderColor: 'var(--border-default)',
+                  }}
+                  role="group"
+                  aria-label="Send amount unit"
+                >
+                  {(
+                    [
+                      { id: 'xsl' as DisplayUnit, label: `${XSL_GLYPH} XSL` },
+                      { id: 'grains' as DisplayUnit, label: 'grains' },
+                    ] as const
+                  ).map(({ id, label }) => {
+                    const active = unit === id;
+                    return (
+                      <button
+                        key={id}
+                        type="button"
+                        disabled={sendingTx}
+                        onClick={() => handleSwitchSendUnit(id)}
+                        className="mill-tactile rounded-[4px] px-2 py-0.5 font-mono text-[10px] font-semibold leading-tight cursor-pointer transition-colors"
+                        style={{
+                          backgroundColor: active ? 'var(--accent-soft)' : 'transparent',
+                          color: active ? 'var(--accent-strong)' : 'var(--text-subtle)',
+                        }}
+                      >
+                        {label}
+                      </button>
+                    );
+                  })}
+                </div>
+              }
+              hint={
+                parsedSendPreview.grains !== null && !parsedSendPreview.error
+                  ? `= ${formatScruple(parsedSendPreview.grains, {
+                      unit: nextUnit,
+                      showSymbol: true,
+                      minDecimals: nextUnit === 'xsl' ? 2 : 0,
+                    })}`
+                  : '1 ℈ = 100,000,000 grains · dust floor 5,000 grains'
+              }
             >
               <Input
                 id="mill-send-preview"
@@ -1649,6 +1732,9 @@ export function WalletTab({
                   setSendError(null);
                 }}
                 placeholder={unit === 'xsl' ? '1.25000000' : '125000000'}
+                inputMode={unit === 'xsl' ? 'decimal' : 'numeric'}
+                autoComplete="off"
+                spellCheck={false}
                 className="font-mono"
                 disabled={sendingTx}
                 hasError={Boolean(parsedSendPreview.error)}
@@ -1657,62 +1743,62 @@ export function WalletTab({
 
             {parsedSendPreview.error ? <ErrorText>{parsedSendPreview.error}</ErrorText> : null}
 
-            {parsedSendPreview.grains !== null && !parsedSendPreview.error ? (
+            <Field
+              label="Fee rate"
+              trailing={
+                <span className="font-mono text-[10px]" style={{ color: 'var(--text-subtle)' }}>
+                  {sendFeeRate} {sendFeeRate === 1 ? 'grain' : 'grains'}/B
+                </span>
+              }
+            >
               <div
-                className="rounded-[var(--radius-control)] border p-2.5 space-y-1 text-xs font-mono"
+                className="grid grid-cols-3 gap-1 rounded-[var(--radius-control)] border p-1"
                 style={{
                   backgroundColor: 'var(--surface-soft)',
                   borderColor: 'var(--border-default)',
                 }}
+                role="radiogroup"
+                aria-label="Transaction fee rate"
               >
-                <div className="flex justify-between">
-                  <span style={{ color: 'var(--text-subtle)' }}>XSL</span>
-                  <span style={{ color: 'var(--telemetry-fg)' }}>
-                    {formatScruple(parsedSendPreview.grains, { unit: 'xsl' })}
-                  </span>
-                </div>
-                <div className="flex justify-between">
-                  <span style={{ color: 'var(--text-subtle)' }}>Grains</span>
-                  <span style={{ color: 'var(--text-strong)' }}>
-                    {formatScruple(parsedSendPreview.grains, { unit: 'grains' })}
-                  </span>
-                </div>
-              </div>
-            ) : null}
-
-            <div className="space-y-1.5">
-              <span
-                className="block text-xs font-medium"
-                style={{ color: 'var(--text-secondary)' }}
-              >
-                Fee rate
-              </span>
-              <div className="grid grid-cols-3 gap-1.5">
-                {[
-                  { rate: 1, label: 'Min · 1 g/B' },
-                  { rate: 2, label: 'Normal · 2 g/B' },
-                  { rate: 5, label: 'Priority · 5 g/B' },
-                ].map((opt) => {
+                {(
+                  [
+                    { rate: 1, name: 'Min', rateLabel: '1 g/B' },
+                    { rate: 2, name: 'Normal', rateLabel: '2 g/B' },
+                    { rate: 5, name: 'Priority', rateLabel: '5 g/B' },
+                  ] as const
+                ).map((opt) => {
                   const active = sendFeeRate === opt.rate;
                   return (
                     <button
                       key={opt.rate}
                       type="button"
+                      role="radio"
+                      aria-checked={active}
                       disabled={sendingTx}
                       onClick={() => setSendFeeRate(opt.rate)}
-                      className="mill-tactile rounded-[var(--radius-control)] border px-2 py-1.5 font-mono text-[10px] font-semibold transition-colors cursor-pointer"
+                      className="mill-tactile flex flex-col items-center justify-center gap-0.5 rounded-[var(--radius-chip)] border px-2 py-2 text-center transition-colors cursor-pointer"
                       style={{
-                        backgroundColor: active ? 'var(--accent-soft)' : 'var(--surface-soft)',
-                        borderColor: active ? 'var(--accent-border)' : 'var(--border-default)',
-                        color: active ? 'var(--accent-strong)' : 'var(--text-secondary)',
+                        backgroundColor: active ? 'var(--accent-soft)' : 'transparent',
+                        borderColor: active ? 'var(--accent-border)' : 'transparent',
                       }}
                     >
-                      {opt.label}
+                      <span
+                        className="text-xs font-semibold leading-tight"
+                        style={{ color: active ? 'var(--accent-strong)' : 'var(--text-strong)' }}
+                      >
+                        {opt.name}
+                      </span>
+                      <span
+                        className="font-mono text-[10px] leading-tight whitespace-nowrap"
+                        style={{ color: active ? 'var(--accent-strong)' : 'var(--text-subtle)' }}
+                      >
+                        {opt.rateLabel}
+                      </span>
                     </button>
                   );
                 })}
               </div>
-            </div>
+            </Field>
 
             {node.state !== 'connected' ? (
               <ErrorText>
