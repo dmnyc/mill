@@ -27,7 +27,9 @@
     "test:watch": "vitest",
     "wasm:build": "node scripts/build-wasm.mjs",
     "wasm:test": "cargo test --release --manifest-path crates/scruple-wasm/Cargo.toml",
-    "icons:generate": "node scripts/generate-icons.mjs"
+    "icons:generate": "node scripts/generate-icons.mjs",
+    "screenshots": "node scripts/capture-screenshots.mjs",
+    "store:assets": "node scripts/build-chrome-store-assets.mjs"
   },
   "dependencies": {
     "@fontsource-variable/jetbrains-mono": "^5.3.1",
