@@ -47,6 +47,7 @@ import {
   Switch,
 } from '../components/ui';
 import { walletClient } from '../wallet-client';
+import { formatMillVersion } from '../../lib/version';
 
 function downloadBlob(filename: string, blob: Blob): void {
   const url = URL.createObjectURL(blob);
@@ -94,7 +95,7 @@ function buildIssueUrl(version: string, target: 'chrome' | 'firefox'): string {
     '1. ',
     '',
     '---',
-    `Mill v${version} · ${browser}`,
+    `${formatMillVersion(version)} · ${browser}`,
     '',
     '_Please do not paste recovery words, nsec keys, passwords, or RPC tokens._',
   ].join('\n');
@@ -1094,11 +1095,11 @@ export function SettingsTab({
         </div>
 
         <div
-          className="flex items-center justify-between pt-1 px-0.5 font-mono text-[10px]"
+          className="flex flex-wrap items-center justify-between gap-x-3 pt-1 px-0.5 font-mono text-[10px]"
           style={{ color: 'var(--text-subtle)' }}
         >
-          <span>
-            Mill v{status.version} ({status.target})
+          <span className="select-text">
+            {formatMillVersion(status.version)} ({status.target})
           </span>
           <span>mill-keystore-v2</span>
         </div>

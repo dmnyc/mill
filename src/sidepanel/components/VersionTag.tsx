@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { getExtensionTarget } from '../../lib/ext';
+import { formatMillVersion } from '../../lib/version';
 import { useToast } from './Toast';
 
 const MILL_VERSION = typeof __MILL_VERSION__ !== 'undefined' ? __MILL_VERSION__ : '0.1.0';
@@ -14,14 +15,14 @@ const FADE_OUT_MS = 600;
 /**
  * Small version tag for the intro and lock screens. It shows briefly, then fades
  * out on its own. Hovering or focusing it holds it up; clicking copies the
- * version and build target (public build info only) for bug reports.
+ * version, build ID and build target (public build info only) for bug reports.
  */
 export function VersionTag() {
   const { pushToast } = useToast();
   const [phase, setPhase] = useState<'waiting' | 'shown' | 'leaving' | 'gone'>('waiting');
   const timerRef = useRef<number | null>(null);
   const label = `Mill v${MILL_VERSION}`;
-  const copyText = `${label} (${getExtensionTarget()})`;
+  const copyText = `${formatMillVersion(MILL_VERSION)} (${getExtensionTarget()})`;
 
   const clearTimer = useCallback(() => {
     if (timerRef.current !== null) {

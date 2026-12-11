@@ -27,6 +27,7 @@
   "include": [
     "src",
     "manifest.shared.ts",
+    "build-info.ts",
     "manifest.config.ts",
     "vite.config.ts",
     "vitest.config.ts",
