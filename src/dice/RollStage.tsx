@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
 import type { EntropySource } from '../lib/dice-entropy';
-import { MillSymbol } from '../sidepanel/components/MillLogo';
+import { MillMark } from '../sidepanel/components/MillLogo';
 
 /**
  * A CSS 3D die or coin that turns to show the result the user just entered. It has no
@@ -134,7 +134,9 @@ function Coin({ value, count }: { value: number | null; count: number }) {
           })}
           <div className="mill-coin-face" style={{ transform: `translateZ(${half}px)` }}>
             <div className="mill-coin-relief">
-              <span className="text-4xl font-semibold leading-none">℈</span>
+              <span className="mill-coin-emblem">
+                <span className="mill-coin-glyph">℈</span>
+              </span>
               <span>Heads</span>
             </div>
           </div>
@@ -143,7 +145,9 @@ function Coin({ value, count }: { value: number | null; count: number }) {
             style={{ transform: `rotateY(180deg) translateZ(${half}px)` }}
           >
             <div className="mill-coin-relief">
-              <MillSymbol className="h-14 w-auto" />
+              <span className="mill-coin-emblem">
+                <MillMark className="h-11 w-auto" />
+              </span>
               <span>Tails</span>
             </div>
           </div>

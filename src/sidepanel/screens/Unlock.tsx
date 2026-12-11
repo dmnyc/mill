@@ -1,6 +1,7 @@
-import { LockOpen, Trash2 } from 'lucide-react';
+import { Dices, LockOpen, Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import type { EngineStatusSnapshot } from '../../engine/protocol';
+import { useDicePhraseWaiting } from '../components/NewPhraseSource';
 import { useToast } from '../components/Toast';
 import {
   Button,
@@ -32,6 +33,8 @@ export function UnlockScreen({
   const [error, setError] = useState<string | null>(null);
   const [shaking, setShaking] = useState(false);
   const [confirmResetOpen, setConfirmResetOpen] = useState(false);
+  const [diceWaiting, setDiceWaiting] = useState(false);
+  useDicePhraseWaiting(() => setDiceWaiting(true));
   const shakeRef = useRef<HTMLDivElement | null>(null);
   const rafRef = useRef<number | null>(null);
 
@@ -112,6 +115,20 @@ export function UnlockScreen({
       }
       footerItems={['RAM-only session key', 'Auto-locks on inactivity']}
     >
+      {diceWaiting ? (
+        <div className="mill-notice mill-attention flex items-start gap-2.5 px-3 py-2.5" role="status">
+          <Dices className="mt-0.5 h-4 w-4 shrink-0" style={{ color: 'var(--accent)' }} />
+          <div className="space-y-0.5 text-[11px] leading-snug">
+            <p className="text-xs font-semibold" style={{ color: 'var(--text-strong)' }}>
+              Your dice phrase is ready
+            </p>
+            <p style={{ color: 'var(--text-secondary)' }}>
+              Unlock to create the wallet with it.
+            </p>
+          </div>
+        </div>
+      ) : null}
+
       <form className="space-y-4" onSubmit={(e) => void handleUnlock(e)}>
         <Field label="Vault Password" htmlFor="mill-unlock-password">
           <div

@@ -35,6 +35,7 @@ import { NostrTab } from './screens/NostrTab';
 import { OnboardingScreen } from './screens/Onboarding';
 import { SettingsTab } from './screens/SettingsTab';
 import { UnlockScreen } from './screens/Unlock';
+import { useDicePhraseWaiting } from './components/NewPhraseSource';
 import { WalletTab } from './screens/WalletTab';
 import { walletClient } from './wallet-client';
 
@@ -175,6 +176,10 @@ function MillSidePanelShell() {
   // Flash the new theme's name in the title bar after a switch (not on first load).
   const hasStatus = status !== null;
   const lastThemeRef = useRef<ThemeMode | null>(null);
+  // A phrase sent from the dice tab is finished on the Wallet tab (Add Wallet), so
+  // bring that tab forward once the vault is unlocked.
+  useDicePhraseWaiting(() => setActiveTab('wallet'), status?.vaultState === 'unlocked');
+
   const [themeFlash, setThemeFlash] = useState<{ name: string; key: number } | null>(null);
   useEffect(() => {
     if (!hasStatus) return;

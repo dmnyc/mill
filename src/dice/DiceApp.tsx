@@ -8,6 +8,7 @@ import {
   Dice4,
   Dice5,
   Dice6,
+  PanelRightOpen,
   Send,
   Undo2,
   type LucideIcon,
@@ -19,9 +20,16 @@ import {
   type EntropySource,
   type EntropyWarning,
 } from '../lib/dice-entropy';
-import { storageLocalGet } from '../lib/ext';
+import {
+  DICE_TAB_CHANNEL,
+  getTabs,
+  getWindows,
+  openMillPanel,
+  storageLocalGet,
+  type DiceTabMessage,
+} from '../lib/ext';
 import { parkScannedSecret } from '../lib/scanned-secret';
-import { MillSymbol } from '../sidepanel/components/MillLogo';
+import { MillMark } from '../sidepanel/components/MillLogo';
 import { Button } from '../sidepanel/components/ui';
 import { EntropyDiagram } from './EntropyDiagram';
 import { RollStage } from './RollStage';
@@ -73,6 +81,43 @@ export function DiceApp() {
     });
   }, []);
 
+  // The window this tab is in, looked up ahead of time: opening the side panel is
+  // only allowed during a click, so the click handler can't wait for it.
+  const [windowId, setWindowId] = useState<number | null>(null);
+  const [panelHint, setPanelHint] = useState(false);
+  useEffect(() => {
+    const refresh = () => {
+      void getTabs()
+        ?.getCurrent()
+        .then((tab) => setWindowId(tab?.windowId ?? null))
+        .catch(() => {});
+    };
+    refresh();
+    window.addEventListener('focus', refresh);
+    return () => window.removeEventListener('focus', refresh);
+  }, []);
+
+  // When the side panel's "Open Dice Roller" finds this tab already open, come to
+  // the front instead of letting it open a second, empty roller.
+  useEffect(() => {
+    if (typeof BroadcastChannel === 'undefined') return;
+    const channel = new BroadcastChannel(DICE_TAB_CHANNEL);
+    channel.onmessage = (event: MessageEvent<DiceTabMessage>) => {
+      if (event.data?.type !== 'focus-request') return;
+      channel.postMessage({ type: 'focused' } satisfies DiceTabMessage);
+      void (async () => {
+        const tab = await getTabs()?.getCurrent();
+        if (tab?.id !== undefined) await getTabs()?.update(tab.id, { active: true });
+        if (tab?.windowId !== undefined) await getWindows()?.update(tab.windowId, { focused: true });
+      })().catch(() => {});
+    };
+    return () => channel.close();
+  }, []);
+
+  function openMill() {
+    if (!openMillPanel(windowId)) setPanelHint(true);
+  }
+
   // Closing with results entered loses them: ask first.
   useEffect(() => {
     if (results.length === 0) return;
@@ -117,6 +162,10 @@ export function DiceApp() {
 
   async function send() {
     setSendError(null);
+    // Open Mill's panel first, while this click still counts as one (browsers only
+    // let a page open the panel during a click). If it was closed, it opens and picks
+    // the words up; if it was open, it just comes forward.
+    setPanelHint(!openMillPanel(windowId));
     try {
       const words = resultsToRecoveryWords(source, results);
       await parkScannedSecret('dice-phrase', words.join(' '));
@@ -147,7 +196,7 @@ export function DiceApp() {
   return (
     <main className="mx-auto w-full max-w-[560px] space-y-5 px-5 py-8">
       <header className="flex items-center gap-3">
-        <MillSymbol className="h-10 w-auto shrink-0" style={{ color: 'var(--accent)' }} />
+        <MillMark className="h-9 w-auto shrink-0" style={{ color: 'var(--accent)' }} />
         <div className="min-w-0">
           <h1 className="text-lg font-semibold tracking-tight" style={{ color: 'var(--text-strong)' }}>
             Roll a recovery phrase
@@ -300,10 +349,19 @@ export function DiceApp() {
                   Sent to Mill.
                 </p>
                 <p style={{ color: 'var(--text-secondary)' }}>
-                  Go back to the Mill side panel to create the wallet and write down your 24
-                  words. Once it is created you can close this tab; closing it clears your{' '}
-                  {unit}.
+                  Finish in Mill&apos;s panel: create the wallet and write down your 24 words.
+                  If the vault is locked, unlock it first. The words wait for 10 minutes. Once
+                  the wallet is created you can close this tab; closing it clears your {unit}.
                 </p>
+                <Button size="sm" variant="secondary" onClick={openMill} className="mt-1">
+                  <PanelRightOpen className="h-3.5 w-3.5" />
+                  <span>Open Mill</span>
+                </Button>
+                {panelHint ? (
+                  <p style={{ color: 'var(--text-subtle)' }}>
+                    Click the Mill icon in your browser&apos;s toolbar to open it.
+                  </p>
+                ) : null}
               </div>
             </div>
           ) : null}
