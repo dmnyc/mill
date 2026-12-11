@@ -112,6 +112,16 @@ function MillSidePanelShell() {
   const prevVaultStateRef = useRef<EngineStatusSnapshot['vaultState'] | null>(null);
   const mainRef = useRef<HTMLElement | null>(null);
 
+  // The header logo goes back to the Wallet tab, or to the top of it if already there.
+  const goHome = useCallback(() => {
+    if (activeTab !== 'wallet') {
+      setActiveTab('wallet');
+      return;
+    }
+    const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    mainRef.current?.scrollTo({ top: 0, behavior: reduceMotion ? 'auto' : 'smooth' });
+  }, [activeTab]);
+
   const applyStatus = useCallback(
     (next: EngineStatusSnapshot) => {
       const prev = prevVaultStateRef.current;
@@ -362,7 +372,15 @@ function MillSidePanelShell() {
               aria-hidden={hasActiveToast || undefined}
               className="mill-header-content flex w-full items-center justify-between gap-2"
             >
-              <MillLogo className="h-6 w-auto shrink-0" accentStalk />
+              <button
+                type="button"
+                onClick={goHome}
+                aria-label="Go to wallet"
+                title="Wallet"
+                className="mill-tactile -m-1 shrink-0 cursor-pointer rounded-[var(--radius-control)] p-1"
+              >
+                <MillLogo className="h-6 w-auto" accentStalk />
+              </button>
 
               {/* Centered network label; steps aside while the theme name flashes. */}
               {activeNetwork && activeNetwork !== 'mainnet' && !themeFlash && (
