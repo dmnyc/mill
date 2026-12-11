@@ -772,3 +772,48 @@ export function Modal({
   const target = portalHost ?? (typeof document !== 'undefined' ? document.body : null);
   return target ? createPortal(dialog, target) : dialog;
 }
+
+/** Compact two-or-more-way switch, styled like the mode switchers in dialogs. */
+export function Segmented<T extends string>({
+  value,
+  options,
+  onChange,
+  label,
+}: {
+  value: T;
+  options: ReadonlyArray<{ value: T; label: string }>;
+  onChange: (value: T) => void;
+  label: string;
+}) {
+  return (
+    <div
+      role="group"
+      aria-label={label}
+      className="grid gap-1 rounded-[var(--radius-control)] border p-0.5"
+      style={{
+        gridTemplateColumns: `repeat(${options.length}, minmax(0, 1fr))`,
+        backgroundColor: 'var(--surface-soft)',
+        borderColor: 'var(--border-default)',
+      }}
+    >
+      {options.map((option) => {
+        const active = option.value === value;
+        return (
+          <button
+            key={option.value}
+            type="button"
+            aria-pressed={active}
+            onClick={() => onChange(option.value)}
+            className="rounded-[calc(var(--radius-control)-2px)] px-2.5 py-1 text-[11px] font-semibold cursor-pointer transition-colors"
+            style={{
+              backgroundColor: active ? 'var(--surface-card)' : 'transparent',
+              color: active ? 'var(--accent-strong)' : 'var(--text-secondary)',
+            }}
+          >
+            {option.label}
+          </button>
+        );
+      })}
+    </div>
+  );
+}

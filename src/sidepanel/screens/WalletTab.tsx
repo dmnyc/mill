@@ -25,7 +25,6 @@ import {
   ShieldCheck,
   WifiOff,
 } from 'lucide-react';
-import { QRCodeSVG } from 'qrcode.react';
 import {
   useCallback,
   useEffect,
@@ -60,7 +59,9 @@ import {
 import { BlankSheetPrompt } from '../components/BlankSheetPrompt';
 import { HiddenValue } from '../components/HiddenValue';
 import { MillGrain } from '../components/MillLogo';
+import { QrDisplay } from '../components/QrDisplay';
 import { RecoveryWords } from '../components/RecoveryWords';
+import { SeedPhraseQrImport } from '../components/SeedPhraseQrImport';
 import { useToast } from '../components/Toast';
 import {
   Button,
@@ -90,12 +91,6 @@ export interface WalletTabProps {
   onStatusChange: (next: EngineStatusSnapshot) => void;
   onOpenSettings?: () => void;
   onOpenExplorer?: () => void;
-}
-
-function readComputedToken(token: string, fallback: string): string {
-  if (typeof window === 'undefined') return fallback;
-  const val = getComputedStyle(document.documentElement).getPropertyValue(token).trim();
-  return val || fallback;
 }
 
 function parseScrupleQrPayload(raw: string): { address: string; amount?: string } {
@@ -507,14 +502,6 @@ export function WalletTab({
     showSymbol: true,
     minDecimals: unit === 'xsl' ? 2 : 0,
   });
-
-  const qrColors = useMemo(() => {
-    void metadata.theme;
-    return {
-      bg: readComputedToken('--surface-card', 'transparent'),
-      fg: readComputedToken('--text-strong', 'currentColor'),
-    };
-  }, [metadata.theme]);
 
   const parsedSendPreview = useMemo(() => {
     if (!sendAmount.trim()) return { grains: null as bigint | null, error: null as string | null };
@@ -1547,15 +1534,15 @@ export function WalletTab({
           return (
             <div className="space-y-3">
               <div className="flex flex-col items-center gap-2.5">
-                <div
-                  className="rounded-[var(--radius-inset)] border p-3"
-                  style={{
-                    backgroundColor: 'var(--surface-card)',
-                    borderColor: 'var(--border-default)',
-                  }}
-                >
-                  {maskReceiveAddress ? (
-                    <div className="flex h-[164px] w-[164px] flex-col items-center justify-center gap-2.5 text-center">
+                {maskReceiveAddress ? (
+                  <div
+                    className="rounded-[var(--radius-inset)] border p-3"
+                    style={{
+                      backgroundColor: 'var(--surface-card)',
+                      borderColor: 'var(--border-default)',
+                    }}
+                  >
+                    <div className="flex h-[168px] w-[168px] flex-col items-center justify-center gap-2.5 text-center">
                       <HiddenValue hidden size="lg" grains={4} label="Hidden receive QR code">
                         <span />
                       </HiddenValue>
@@ -1571,16 +1558,14 @@ export function WalletTab({
                         <span>Reveal</span>
                       </Button>
                     </div>
-                  ) : (
-                    <QRCodeSVG
-                      value={activeReceiveRecord?.address || primaryAddress || 'scruple:'}
-                      size={164}
-                      bgColor={qrColors.bg}
-                      fgColor={qrColors.fg}
-                      level="M"
-                    />
-                  )}
-                </div>
+                  </div>
+                ) : (
+                  <QrDisplay
+                    value={activeReceiveRecord?.address || primaryAddress || 'scruple:'}
+                    logo
+                    label="Receive address QR code"
+                  />
+                )}
 
                 {metadata.hideBalances && revealReceiveInModal ? (
                   <button
@@ -2206,6 +2191,16 @@ export function WalletTab({
                   className="font-mono"
                 />
               </Field>
+            ) : null}
+            {addMode === 'import' ? (
+              <SeedPhraseQrImport
+                disabled={addBusy}
+                onPhrase={(phrase) => {
+                  setAddPhrase(phrase);
+                  pushToast('Recovery phrase loaded from QR code', 'success');
+                }}
+                onError={setAddError}
+              />
             ) : null}
 
             {addError ? <ErrorText>{addError}</ErrorText> : null}

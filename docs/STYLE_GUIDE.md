@@ -52,6 +52,19 @@ collapse into tall, thin columns, and buttons crowd their labels.
 - Recovery phrases and private keys start **hidden** (blurred), and the user must choose to
   reveal them. Never default a secret to visible.
 
+## QR codes
+
+- Render QR codes with `QrDisplay` (or `SecretQr` for secrets) from
+  `src/sidepanel/components/QrDisplay.tsx`. Don't use `qrcode.react` directly.
+- QR codes are **always black on white**, in every theme, from the `--qr-ink` and
+  `--qr-paper` tokens. Scanners read dark modules on a light ground most reliably.
+- Put the Mill logo (`logo`) only on **public** codes, such as addresses and npubs. Secret
+  codes stay plain.
+- A secret's QR code starts hidden behind a "Show QR code" button, like the secret itself.
+  Give recovery-phrase codes an auto-hide timer.
+- Keep the brightness and enlarge controls. Dimming cuts glare when a camera reads the code
+  straight off the screen, and enlarging helps low-resolution cameras.
+
 ## Copy
 
 - US English spelling (color, canceled, gray, …).

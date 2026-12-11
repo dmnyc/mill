@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="8 6 48 59" fill="none" role="img" aria-label="Mill mark">
+  <!-- Mill app-icon mark: the grain symbol's top kernel and upper leaf pair, without the stalk. -->
+  <g fill="currentColor">
+    <!-- Center kernel -->
+    <path d="M32 6 C43 14.5 43 32.5 32 42 C21 32.5 21 14.5 32 6 Z" />
+    <!-- Leaf pair -->
+    <path d="M8 34 C8 54 19.5 65 32 65 C44.5 65 56 54 56 34 C44.5 34 36.2 44.5 35.2 58.2 L28.8 58.2 C27.8 44.5 19.5 34 8 34 Z" />
+  </g>
+</svg>

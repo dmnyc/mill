@@ -209,7 +209,7 @@ export function getExtensionUrl(relPath: string): string {
   return relPath.startsWith('/') ? relPath : `/${relPath}`;
 }
 
-export type ScannerPurpose = 'scruple-address' | 'nostr-secret';
+export type ScannerPurpose = 'scruple-address' | 'nostr-secret' | 'seed-phrase';
 
 export async function openScannerTab(purpose: ScannerPurpose = 'scruple-address'): Promise<void> {
   const url = `${getExtensionUrl('src/scanner/scanner.html')}?purpose=${encodeURIComponent(purpose)}`;

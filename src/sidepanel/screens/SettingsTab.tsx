@@ -34,6 +34,8 @@ import type {
 import { requestHostPermissionForUrl } from '../../lib/ext';
 import { useBlankSheetDownload } from '../components/BlankSheetPrompt';
 import { RecoveryWords } from '../components/RecoveryWords';
+import { SecretQr } from '../components/QrDisplay';
+import { encodeStandardSeedQr } from '../../lib/seed-qr';
 import { useToast } from '../components/Toast';
 import {
   Button,
@@ -1131,10 +1133,27 @@ export function SettingsTab({
           setExportedWords([]);
         }}
       >
-        <RecoveryWords
-          words={exportedWords}
-          onCopied={() => pushToast('Recovery phrase copied', 'warning')}
-        />
+        <div className="space-y-3">
+          <RecoveryWords
+            words={exportedWords}
+            onCopied={() => pushToast('Recovery phrase copied', 'warning')}
+          />
+          {exportedWords.length > 0 ? (
+            <SecretQr
+              formats={[
+                {
+                  id: 'seedqr',
+                  label: 'SeedQR',
+                  value: encodeStandardSeedQr(exportedWords.join(' ')),
+                },
+                { id: 'text', label: 'Text', value: exportedWords.join(' ') },
+              ]}
+              label="Recovery phrase QR code"
+              note="Restores this wallet on any device that scans it."
+              autoHideSeconds={60}
+            />
+          ) : null}
+        </div>
       </Modal>
 
       {/* Change Vault Password Modal */}

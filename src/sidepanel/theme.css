@@ -2,6 +2,13 @@
 @import "@fontsource-variable/plus-jakarta-sans";
 @import "@fontsource-variable/jetbrains-mono";
 
+:root {
+  /* QR codes are black on white in every theme: scanners read dark modules on a
+     light ground most reliably, and light-on-dark codes fail on many cameras. */
+  --qr-ink: #000000;
+  --qr-paper: #ffffff;
+}
+
 :root,
 [data-theme="dark"] {
   color-scheme: dark;
