@@ -222,6 +222,13 @@ export function sanitizeHttpsUrl(raw: unknown): string | undefined {
   }
 }
 
+/**
+ * Longest bio kept from a fetched kind:0, and the editor's limit. Generous so real
+ * bios are never cut (the editor would otherwise load a full box, and saving would
+ * publish the shortened text); it only guards against oversized events.
+ */
+export const NOSTR_ABOUT_MAX_LENGTH = 5_000;
+
 function cleanShortString(raw: unknown, maxLen: number): string | undefined {
   if (typeof raw !== 'string') return undefined;
   const trimmed = raw.trim();
@@ -242,7 +249,7 @@ export function parseKind0Content(
     const profile: NostrProfileMetadata = {};
     const name = cleanShortString(obj.name, 80);
     const displayName = cleanShortString(obj.display_name ?? obj.displayName, 80);
-    const about = cleanShortString(obj.about, 600);
+    const about = cleanShortString(obj.about, NOSTR_ABOUT_MAX_LENGTH);
     const picture = sanitizeHttpsUrl(obj.picture);
     const banner = sanitizeHttpsUrl(obj.banner);
     const nip05 = cleanShortString(obj.nip05, 160);

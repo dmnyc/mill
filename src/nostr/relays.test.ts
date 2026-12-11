@@ -9,6 +9,7 @@ import {
   INDEXER_RELAYS,
   NIP65_INDEXER_RELAYS,
   normalizeRelayUrl,
+  NOSTR_ABOUT_MAX_LENGTH,
   parseKind0Content,
   parseKind10002Tags,
   publishNostrEventToRelays,
@@ -53,6 +54,20 @@ describe('Sidecar-aligned Nostr relay policy', () => {
     expect(normalizeRelayUrl('wss://example.com/nostr/')).toBe('wss://example.com/nostr');
     expect(normalizeRelayUrl('https://example.com')).toBeNull();
     expect(normalizeRelayUrl('javascript:alert(1)')).toBeNull();
+  });
+
+  it('keeps a long bio whole, so editing and re-publishing it never cuts it short', () => {
+    const longBio = 'Milling grain since block one. '.repeat(60).trim(); // ~1,850 chars
+    expect(longBio.length).toBeGreaterThan(600);
+    const parsed = parseKind0Content(JSON.stringify({ name: 'miller', about: longBio }));
+    expect(parsed?.about).toBe(longBio);
+    expect(JSON.parse(serializeKind0Content(parsed!)).about).toBe(longBio);
+
+    // Only absurdly large bios are capped.
+    const huge = 'x'.repeat(NOSTR_ABOUT_MAX_LENGTH + 50);
+    expect(parseKind0Content(JSON.stringify({ about: huge }))?.about).toHaveLength(
+      NOSTR_ABOUT_MAX_LENGTH,
+    );
   });
 
   it('parses and serializes kind:0 metadata while enforcing https URLs', () => {

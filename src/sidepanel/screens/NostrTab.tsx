@@ -56,6 +56,7 @@ import { claimScannedSecret } from '../../lib/scanned-secret';
 import { pickGrainName } from '../../nostr/grain-names';
 import {
   normalizeRelayUrl,
+  NOSTR_ABOUT_MAX_LENGTH,
   starterRelayMapFor,
   SUGGESTED_RELAYS,
   type SuggestedRelayInfo,
@@ -3602,7 +3603,7 @@ export function NostrTab({
               value={profileAbout}
               onChange={(e) => setProfileAbout(e.target.value)}
               placeholder="Tell people what you are working on"
-              maxLength={600}
+              maxLength={NOSTR_ABOUT_MAX_LENGTH}
               className="text-xs"
             />
           </Field>
