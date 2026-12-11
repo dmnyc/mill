@@ -79,6 +79,7 @@ import {
   electrumGetAddressesHistory,
   electrumGetInfo,
   electrumGetUtxos,
+  type ElectrumServerFeatures,
 } from '../rpc/scruple-electrum';
 import {
   rpcGetAddressHistory,
@@ -130,6 +131,8 @@ function isVitestEnv(): boolean {
 /** Most history entries a CSV export will collect (node pagination stops here). */
 const HISTORY_EXPORT_MAX_ENTRIES = 10_000;
 const HISTORY_EXPORT_PAGE_SIZE = 500;
+/** Reuse static `server.features` chain parameters across periodic polls. */
+const ELECTRUM_FEATURES_CACHE_TTL_MS = 5 * 60_000;
 
 /**
  * Merge one per-address history entry into a txid-keyed map. A transaction touching
@@ -241,6 +244,11 @@ export class MillEngine {
   private readonly activeSyncPromises = new Map<string, Promise<EngineStatusSnapshot>>();
   /** Session cache of derived (public) address records, keyed by wallet, network and index. */
   private readonly derivedAddressCache = new Map<string, DerivedAddressRecord>();
+  /** Per-URL cache of static Electrum server.features metadata to halve polling traffic. */
+  private readonly electrumFeaturesCache = new Map<
+    string,
+    { fetchedAt: number; features: ElectrumServerFeatures }
+  >();
 
   private initialized = false;
   private vaultExists = false;
@@ -507,14 +515,26 @@ export class MillEngine {
     };
     this.emit({ type: 'STATE_CHANGED', snapshot: this.getStatusSnapshot() });
 
+    const electrumCacheKey =
+      mode === 'electrum' ? profile.url.trim().replace(/\/+$/, '') : null;
+
     try {
       const rpcConfig = this.buildRpcConfig(profile);
+      const cachedEntry = electrumCacheKey
+        ? this.electrumFeaturesCache.get(electrumCacheKey)
+        : undefined;
+      const cachedFeatures =
+        cachedEntry && checkedAt - cachedEntry.fetchedAt < ELECTRUM_FEATURES_CACHE_TTL_MS
+          ? cachedEntry.features
+          : undefined;
+
       const info =
         mode === 'electrum'
-          ? await electrumGetInfo(rpcConfig)
+          ? await electrumGetInfo(rpcConfig, cachedFeatures ? { cachedFeatures } : undefined)
           : await rpcGetInfo(rpcConfig);
 
       if (info.network !== expectedNetwork) {
+        if (electrumCacheKey) this.electrumFeaturesCache.delete(electrumCacheKey);
         this.nodeState = {
           state: 'error',
           profileId: profile.id,
@@ -534,6 +554,19 @@ export class MillEngine {
         };
         this.emit({ type: 'STATE_CHANGED', snapshot: this.getStatusSnapshot() });
         return { node: this.nodeState, info: null };
+      }
+
+      if (electrumCacheKey && !cachedFeatures) {
+        this.electrumFeaturesCache.set(electrumCacheKey, {
+          fetchedAt: checkedAt,
+          features: {
+            genesisHash: info.genesisHash,
+            network: info.network,
+            coinbaseMaturity: info.coinbaseMaturity,
+            blockRewardGrains: info.blockRewardGrains,
+            dustFloorGrains: info.dustFloorGrains,
+          },
+        });
       }
 
       this.nodeState = {
@@ -556,6 +589,7 @@ export class MillEngine {
       this.emit({ type: 'STATE_CHANGED', snapshot: this.getStatusSnapshot() });
       return { node: this.nodeState, info };
     } catch (err) {
+      if (electrumCacheKey) this.electrumFeaturesCache.delete(electrumCacheKey);
       const rpcErr = err instanceof ScrupleRpcError ? err : null;
       this.nodeState = {
         state: rpcErr?.code === 'UNAUTHORIZED' ? 'error' : 'disconnected',

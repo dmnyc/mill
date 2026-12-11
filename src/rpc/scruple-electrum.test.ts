@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
   electrumBroadcastTx,
-  electrumEstimateFee,
   electrumGetAddressesHistory,
   electrumGetInfo,
   electrumGetUtxos,
@@ -308,7 +307,7 @@ describe('scruple-electrum client', () => {
     });
   });
 
-  it('broadcasts signed transactions and estimates fees via JSON-RPC 2.0', async () => {
+  it('broadcasts signed transactions and rejects malformed broadcast payloads', async () => {
     const fetchImpl: typeof fetch = async (_input, init) => {
       const req = JSON.parse(String(init?.body ?? '{}')) as {
         id: number;
@@ -323,6 +322,19 @@ describe('scruple-electrum client', () => {
             error: { code: -32002, message: 'transaction rejected: invalid signature' },
           });
         }
+        if (req.params[0] === 'nullresult') {
+          return jsonResponse({ jsonrpc: '2.0', id: req.id, result: null });
+        }
+        if (req.params[0] === 'missingtxid') {
+          return jsonResponse({ jsonrpc: '2.0', id: req.id, result: { fee: 100 } });
+        }
+        if (req.params[0] === 'nofee') {
+          return jsonResponse({
+            jsonrpc: '2.0',
+            id: req.id,
+            result: { txid: 'dd'.repeat(32), bytes: 341, fast_fluff: false },
+          });
+        }
         expect(req.params).toEqual(['010203', true]);
         return jsonResponse({
           jsonrpc: '2.0',
@@ -334,10 +346,6 @@ describe('scruple-electrum client', () => {
             fast_fluff: true,
           },
         });
-      }
-      if (req.method === 'blockchain.estimatefee') {
-        expect(req.params).toEqual([2]);
-        return jsonResponse({ jsonrpc: '2.0', id: req.id, result: 1.4 });
       }
       throw new Error(`Unexpected method ${req.method}`);
     };
@@ -354,14 +362,145 @@ describe('scruple-electrum client', () => {
       fastFluff: true,
     });
 
+    const withoutFee = await electrumBroadcastTx(
+      { url: 'https://electrum.scruple.money', fetchImpl },
+      'nofee',
+    );
+    expect(withoutFee.feeGrains).toBe('');
+
     await expect(
       electrumBroadcastTx({ url: 'https://electrum.scruple.money', fetchImpl }, 'badhex'),
     ).rejects.toThrow(ScrupleRpcError);
+    await expect(
+      electrumBroadcastTx({ url: 'https://electrum.scruple.money', fetchImpl }, 'nullresult'),
+    ).rejects.toMatchObject({ code: 'RPC_ERROR' });
+    await expect(
+      electrumBroadcastTx({ url: 'https://electrum.scruple.money', fetchImpl }, 'missingtxid'),
+    ).rejects.toMatchObject({ code: 'RPC_ERROR' });
+  });
 
-    const feeRate = await electrumEstimateFee(
-      { url: 'https://electrum.scruple.money', fetchImpl },
-      2,
+  it('rejects HTTP 200 /health when synced is false and retries HTTP 429 on /health and RPC', async () => {
+    await expect(
+      electrumGetInfo({
+        url: 'https://electrum.scruple.money',
+        fetchImpl: async (input) => {
+          const url = String(input);
+          if (url.endsWith('/health')) {
+            return jsonResponse({
+              status: 'ok',
+              network: 'mainnet',
+              height: 500,
+              node_height: 2000,
+              synced: false,
+            });
+          }
+          return jsonResponse({ jsonrpc: '2.0', id: 1, result: { network: 'mainnet' } });
+        },
+      }),
+    ).rejects.toMatchObject({
+      code: 'OFFLINE',
+      message: expect.stringContaining('still syncing'),
+    });
+
+    // /health retries on HTTP 429 and succeeds on a later attempt.
+    let healthAttempts = 0;
+    const retriedInfo = await electrumGetInfo(
+      {
+        url: 'https://electrum.scruple.money',
+        fetchImpl: async (input) => {
+          const url = String(input);
+          if (url.endsWith('/health')) {
+            healthAttempts += 1;
+            if (healthAttempts === 1) {
+              return new Response('Too Many Requests', {
+                status: 429,
+                headers: { 'Retry-After': '0' },
+              });
+            }
+            return jsonResponse({
+              status: 'ok',
+              network: 'mainnet',
+              height: 2100,
+              node_height: 2100,
+              synced: true,
+              tip_hash: '22'.repeat(32),
+              mempool_txs: 1,
+            });
+          }
+          throw new Error(`Unexpected request when cachedFeatures provided: ${url}`);
+        },
+      },
+      {
+        cachedFeatures: {
+          genesisHash: '00'.repeat(32),
+          network: 'mainnet',
+          coinbaseMaturity: 24,
+          blockRewardGrains: '100000000',
+          dustFloorGrains: '5000',
+        },
+      },
     );
-    expect(feeRate).toBe(2);
+    expect(healthAttempts).toBe(2);
+    expect(retriedInfo.height).toBe(2100);
+    expect(retriedInfo.dustFloorGrains).toBe('5000');
+
+    // Exhausted HTTP 429 retries surface the clean rate-limit error even on non-JSON bodies.
+    let rpcAttempts = 0;
+    await expect(
+      electrumBroadcastTx(
+        {
+          url: 'https://electrum.scruple.money',
+          fetchImpl: async () => {
+            rpcAttempts += 1;
+            return new Response('rate limited', {
+              status: 429,
+              headers: { 'Retry-After': '0' },
+            });
+          },
+        },
+        '010203',
+      ),
+    ).rejects.toMatchObject({
+      code: 'RPC_ERROR',
+      status: 429,
+      message: expect.stringContaining('rate limit exceeded'),
+    });
+    expect(rpcAttempts).toBe(3);
+  });
+
+  it('throws on malformed or missing UTXO values instead of coercing to 0', async () => {
+    const h0 = 'aa'.repeat(32);
+    await expect(
+      electrumGetUtxos(
+        {
+          url: 'https://electrum.scruple.money',
+          fetchImpl: async () =>
+            jsonResponse([
+              {
+                jsonrpc: '2.0',
+                id: 1,
+                result: [
+                  {
+                    tx_hash: '30'.repeat(32),
+                    height: 1900,
+                    tx_index: 0,
+                    out_index: 0,
+                    outpoint: '1900:0:0',
+                    value: null,
+                    addr_version: 1,
+                    is_coinbase: false,
+                    mature: true,
+                    spent_in_mempool: false,
+                  },
+                ],
+              },
+            ]),
+        },
+        [h0],
+      ),
+    ).rejects.toMatchObject({
+      code: 'RPC_ERROR',
+      message: expect.stringContaining('UTXO value'),
+    });
   });
 });

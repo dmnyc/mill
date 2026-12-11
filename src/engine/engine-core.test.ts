@@ -1290,6 +1290,7 @@ describe('MillEngine protocol & lock/unlock/auto-lock transitions', () => {
 
     let broadcastedTxHex: string | null = null;
     let spentInMempool = false;
+    let serverFeaturesCalls = 0;
 
     const mockFetch: typeof fetch = async (input, init) => {
       const url = String(input);
@@ -1315,6 +1316,7 @@ describe('MillEngine protocol & lock/unlock/auto-lock transitions', () => {
         const parsed = JSON.parse(String(init?.body ?? '{}'));
         if (!Array.isArray(parsed)) {
           if (parsed.method === 'server.features') {
+            serverFeaturesCalls += 1;
             return json({
               jsonrpc: '2.0',
               id: parsed.id,
@@ -1460,6 +1462,8 @@ describe('MillEngine protocol & lock/unlock/auto-lock transitions', () => {
     // Post-broadcast re-sync excludes the outpoint now marked spent_in_mempool
     expect(sent.status.activeWalletSync?.utxos).toHaveLength(0);
     expect(sent.status.activeWallet?.balanceGrains).toBe('0');
+    // Static server.features is cached across initial sync and post-broadcast re-sync
+    expect(serverFeaturesCalls).toBe(1);
 
     await engine.handle({ type: 'VAULT_LOCK' });
     await expect(engine.handle({ type: 'WALLET_EXPORT_HISTORY' })).rejects.toThrow(/unlocked/i);
