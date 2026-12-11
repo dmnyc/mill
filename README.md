@@ -22,12 +22,12 @@ Mill was created as a self-custodial browser companion for **[Scruple](https://g
 
 The name **Mill** comes directly from Scruple's base unit (*grains*) and apothecary heritage: a mill is where raw grains are gathered, weighed, and worked into usable form. While the reference [`scruple`](https://github.com/scruple-money/scruple) repository provides the full node, miner, and CLI wallet in Rust, Mill brings Scruple's exact cryptographic primitives (`scruple-hd-v1` HD key derivation, SQIsign Level 1 signing compiled from Rust to WebAssembly, and canonical `xsl1` Bech32m addresses) into a daily-driver Chrome and Firefox side-panel extension.
 
-Wallets created or restored in Mill use the exact same 24-word BIP-39 recovery phrase and deterministic `scruple-hd-v1` derivation scheme as the reference [`scruple`](https://github.com/scruple-money/scruple) wallet, so existing Scruple seeds import seamlessly and sync directly against your own Scruple node.
+Wallets created or restored in Mill use the exact same 24-word BIP-39 recovery phrase and deterministic `scruple-hd-v1` derivation scheme as the reference [`scruple`](https://github.com/scruple-money/scruple) wallet, so existing Scruple seeds import seamlessly and sync through Scruple Electrum or your own Scruple node.
 
 ## Highlights
 
 - **Post-Quantum SQIsign L1 in WebAssembly (`crates/scruple-wasm`)** — Full BIP-39 24-word generation & restoration, deterministic `scruple-hd-v1` key derivation (even receive indices `0, 2, 4, …` and odd change indices `1, 3, 5, …`), Bech32m address encoding/validation (`xsl1` / `txsl1` / `dxsl1`), and canonical Scruple UTXO transaction signing running locally in-browser.
-- **Scruple Electrum & Local Full Node RPC** — Connects out of the box to `https://electrum.scruple.money` via Scruple Electrum JSON-RPC 2.0 (batched HD gap-limit discovery, live spendable and immature coinbase balances in exact `BigInt` grains, UTXOs, transaction history, and signed transaction broadcast — no local node download required), and also supports switching to your own local (`127.0.0.1:18332`) or remote Scruple full node with `.cookie` or static RPC token (`X-Scruple-Cookie`) authentication.
+- **Scruple Electrum & Local Full Node RPC** — Connects out of the box to `https://electrum.scruple.money` via Scruple Electrum JSON-RPC 2.0 (batched HD gap-limit discovery, live spendable and immature coinbase balances in exact `BigInt` grains, UTXOs, transaction history, and signed transaction broadcast — no local node download required), and supports (and recommends) switching to your own local (`127.0.0.1:18332`) or remote Scruple full node with `.cookie` or static RPC token (`X-Scruple-Cookie`) authentication.
 - **Hardened Local Vault (`mill-keystore-v2`)** — Envelope-encrypted DEK + PBKDF2-SHA256 (`600,000` iterations) key slots with verifier ciphertext, atomic password rotation (without re-encrypting every secret record), automatic one-cycle `v1 → v2` migration backup, serialized mutation queue, separated public metadata, RAM-only session keys in `storage.session` cleared on lock or auto-lock alarm, and guided 3-word seed backup verification.
 - **Independent Nostr Signer (`window.nostr` · NIP-07 / NIP-44 / NIP-04 / NIP-49)** — Cryptographically independent `secp256k1` Nostr identities (never derived from Scruple seeds) with full NIP-07 web provider (`getPublicKey`, `getRelays`, `signEvent`, `nip44`, `nip04`), per-identity per-origin permissions (ask / trust / block / standing kinds / 15-minute relax windows), human-readable approval popup with inline vault unlock and high-risk kind warnings, and off-thread NIP-49 (`ncryptsec1…`) encryption/decryption.
 - **End-to-End Encrypted & Printable Paper Backups** — Password-encrypted `mill-vault-backup-v1` (`.mill-vault.json`) vault archives with non-destructive additive restore (preserving existing wallets and identities), plus zero-dependency vector PDF 1.4 printable recovery sheets for Scruple 24-word mnemonics and Nostr `nsec` / `ncryptsec` keys.
@@ -36,11 +36,11 @@ Wallets created or restored in Mill use the exact same 24-word BIP-39 recovery p
 - **Wallet-Only Design (No Browser Miner)** — Mill is strictly a wallet and Nostr signer with **no built-in or planned miner**; mining is handled by the native [`scruple`](https://github.com/scruple-money/scruple) node/CLI. Builds are verified by `scripts/check-store-bundle.mjs` to ensure zero mining code or symbols are bundled.
 - **Planned Multisig (Roadmap)** — `xsl2:` multisig descriptors are specified in [PLAN.md](./PLAN.md).
 
-## Default Electrum RPC & Optional Local Full Node
+## Start with Electrum, Run Your Own Node
 
-Out of the box, Mill connects to **`https://electrum.scruple.money`** via the Scruple Electrum JSON-RPC 2.0 protocol so new users can immediately view balances, UTXOs, and history **and send XSL** right away without downloading a full node. All private keys and SQIsign L1 transaction signing stay strictly local inside the browser extension — only public address hashes and already-signed transactions are sent to the Electrum server.
+Out of the box, Mill connects to **`https://electrum.scruple.money`** via the Scruple Electrum JSON-RPC 2.0 protocol, so new users can view balances, UTXOs, and history **and send XSL** right away without downloading a full node first. All private keys and SQIsign L1 transaction signing stay strictly local inside the browser extension — only public address hashes and already-signed transactions are sent to the Electrum server.
 
-For maximum privacy and direct validation, you can optionally switch to your own **[Scruple](https://github.com/scruple-money/scruple)** full node (`http://127.0.0.1:18332`) at any time:
+Electrum is there to make onboarding easy. We still recommend running your own **[Scruple](https://github.com/scruple-money/scruple)** full node (`http://127.0.0.1:18332`) and switching Mill to it once you're set up:
 
 - **Preserves privacy** — your derived HD address hashes, UTXO queries, and transaction history never leave your machine.
 - **Direct verification** — balances and broadcasts go straight to your own validating node.
@@ -126,7 +126,7 @@ mill/
 │   ├── offscreen/              # Chrome MV3 offscreen document scaffold
 │   ├── prompt/                 # Human-readable Nostr signing/encryption approval popup
 │   ├── provider/               # Content-script bridge & popup prompt protocol
-│   ├── rpc/                    # Authenticated Scruple node JSON-RPC client (.cookie / token)
+│   ├── rpc/                    # Scruple Electrum JSON-RPC 2.0 and authenticated node RPC clients
 │   ├── scanner/                # Domain-separated camera QR scanner tab (Scruple vs Nostr)
 │   ├── sidepanel/              # React 19 UI, earth-tone theme, Wallet/Explorer/Coins/Nostr/Settings screens
 │   └── wasm/scruple-wasm/      # Prebuilt release WebAssembly package (1.16 MiB)
