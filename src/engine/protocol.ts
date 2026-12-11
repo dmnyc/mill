@@ -367,7 +367,18 @@ export type EngineRequest =
   | { type: 'WALLET_MARK_BACKED_UP'; payload?: { walletId?: string } }
   | { type: 'WALLET_RENAME'; payload: { walletId: string; name: string } }
   | { type: 'WALLET_EXPORT_HISTORY'; payload?: { walletId?: string } }
-  | { type: 'WALLET_SYNC'; payload?: { walletId?: string; rescan?: boolean } }
+  | {
+      type: 'WALLET_SYNC';
+      payload?: {
+        walletId?: string;
+        rescan?: boolean;
+        /**
+         * Automatic poll from the open panel: doesn't count as user activity for auto-lock
+         * and doesn't flag the wallet as syncing (no spinner).
+         */
+        background?: boolean;
+      };
+    }
   | {
       type: 'ADDRESS_VALIDATE';
       payload: {

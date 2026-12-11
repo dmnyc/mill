@@ -577,6 +577,7 @@ export class MillEngine {
   private async syncWalletInternal(
     walletId?: string,
     rescan = false,
+    background = false,
   ): Promise<EngineStatusSnapshot> {
     if (this.getVaultState() !== 'unlocked' || !this.unlockedPayload || !this.sessionKey) {
       await this.probeNodeInternal();
@@ -599,19 +600,23 @@ export class MillEngine {
 
     const run = (async (): Promise<EngineStatusSnapshot> => {
       const prevSync = this.walletSyncById.get(wallet.id);
-      this.walletSyncById.set(wallet.id, {
-        walletId: wallet.id,
-        syncing: true,
-        syncedHeight: prevSync?.syncedHeight ?? null,
-        syncedAt: prevSync?.syncedAt ?? null,
-        spendableGrains: wallet.balanceGrains,
-        immatureGrains: wallet.immatureBalanceGrains,
-        utxos: prevSync?.utxos ?? [],
-        history: prevSync?.history ?? [],
-        discoveredAddresses: wallet.addresses.length,
-        error: null,
-      });
-      this.emit({ type: 'STATE_CHANGED', snapshot: this.getStatusSnapshot() });
+      // Background polls refresh quietly: no syncing flag (spinner) and no cleared error
+      // flicker. A wallet that has never synced still shows its first sync.
+      if (!background || !prevSync?.syncedAt) {
+        this.walletSyncById.set(wallet.id, {
+          walletId: wallet.id,
+          syncing: true,
+          syncedHeight: prevSync?.syncedHeight ?? null,
+          syncedAt: prevSync?.syncedAt ?? null,
+          spendableGrains: wallet.balanceGrains,
+          immatureGrains: wallet.immatureBalanceGrains,
+          utxos: prevSync?.utxos ?? [],
+          history: prevSync?.history ?? [],
+          discoveredAddresses: wallet.addresses.length,
+          error: null,
+        });
+        this.emit({ type: 'STATE_CHANGED', snapshot: this.getStatusSnapshot() });
+      }
 
       const { node, info } = await this.probeNodeInternal();
       if (!info) {
@@ -1702,10 +1707,13 @@ export class MillEngine {
       }
 
       case 'WALLET_SYNC': {
-        await this.touchActivity();
+        const background = Boolean(request.payload?.background) && !request.payload?.rescan;
+        // Background polls must not keep the vault unlocked past its auto-lock timer.
+        if (!background) await this.touchActivity();
         const status = await this.syncWalletInternal(
           request.payload?.walletId,
           Boolean(request.payload?.rescan),
+          background,
         );
         return status as EngineResponseMap[R['type']];
       }
