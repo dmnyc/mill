@@ -292,6 +292,19 @@ export function buildDevGalleryState(
     backedUpAt: params.get('backup') === 'pending' ? null : now - 14 * day,
   };
 
+  // ?wallets=N (2-8) adds extra wallets to preview the wallet menu and Remove wallet.
+  const extraWalletNames = ['Savings', 'Mining Payouts', 'Spending', 'Cold Reserve', 'Gifts', 'Test Wallet', 'Old Stash'];
+  const walletCount = Math.min(8, Math.max(1, Number(params.get('wallets') ?? '1') || 1));
+  const extraWallets: WalletSummary[] = extraWalletNames.slice(0, walletCount - 1).map((name, i) => ({
+    ...primaryWallet,
+    id: `wallet-demo-${i + 2}`,
+    name,
+    balanceGrains: i % 3 === 2 ? '0' : String(BigInt(i + 1) * 12_345_678n),
+    immatureBalanceGrains: '0',
+    backedUpAt: i === 1 ? null : now - 3 * day,
+  }));
+  const allWallets = [primaryWallet, ...extraWallets];
+
   const primaryIdentity: NostrIdentitySummary = {
     id: 'nostr-demo-1',
     name: 'Riley Mills',
@@ -361,13 +374,13 @@ export function buildDevGalleryState(
           discoveredAddresses: 4,
           error: null,
         },
-    wallets: isOnboarding ? [] : [primaryWallet],
+    wallets: isOnboarding ? [] : allWallets,
     activeNostrIdentity: isOnboarding ? null : primaryIdentity,
     nostrIdentities: isOnboarding ? [] : [primaryIdentity, workIdentity],
     metadata: {
       ...baseSnapshot.metadata,
       theme,
-      wallets: isOnboarding ? [] : [primaryWallet],
+      wallets: isOnboarding ? [] : allWallets,
       activeWalletId: isOnboarding ? null : primaryWallet.id,
       nostrIdentities: isOnboarding ? [] : [primaryIdentity, workIdentity],
       activeNostrId: isOnboarding ? null : primaryIdentity.id,
