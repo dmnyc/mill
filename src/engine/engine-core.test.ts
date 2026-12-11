@@ -525,7 +525,7 @@ describe('MillEngine protocol & lock/unlock/auto-lock transitions', () => {
     const REQUIRED_COOKIE = 'test-cookie-secret';
     let mockNetwork: 'mainnet' | 'testnet' = 'mainnet';
     let submittedHex: string | null = null;
-    let spentMature = false;
+    // Like a real node, `utxos` keeps listing an input spent in the mempool until it confirms.
 
     const mockFetch: typeof fetch = async (_input, init) => {
       const headers = new Headers(init?.headers);
@@ -580,7 +580,7 @@ describe('MillEngine protocol & lock/unlock/auto-lock transitions', () => {
             ((body.params.addr_hashes as string[]) ?? []).map((h) => h.toLowerCase()),
           );
           const out: unknown[] = [];
-          if (!spentMature && requested.has(receive2.addrHashHex)) {
+          if (requested.has(receive2.addrHashHex)) {
             out.push({
               outpoint: { height: 100, tx_index: 1, out_index: 0 },
               utxo: {
@@ -629,7 +629,6 @@ describe('MillEngine protocol & lock/unlock/auto-lock transitions', () => {
 
         case 'submit_tx':
           submittedHex = String(body.params.tx_hex ?? '');
-          spentMature = true;
           return ok({
             txid: 'cc'.repeat(32),
             fee: 1_600,
@@ -723,6 +722,7 @@ describe('MillEngine protocol & lock/unlock/auto-lock transitions', () => {
     expect(BigInt(sent.feeGrains)).toBeGreaterThan(0n);
     expect(sent.status.activeWallet?.balanceGrains).toBe('0');
     expect(sent.status.activeWallet?.immatureBalanceGrains).toBe('50000000');
+    expect(sent.status.activeWalletSync?.pendingChangeGrains).toBe(sent.changeGrains);
   });
 
   it('manages Nostr identities, NIP-49/PDF backups, atomic password rotation, and additive archive restore', async () => {
@@ -1330,6 +1330,7 @@ describe('MillEngine protocol & lock/unlock/auto-lock transitions', () => {
 
     let broadcastedTxHex: string | null = null;
     let spentInMempool = false;
+    let sendConfirmed = false;
     let serverFeaturesCalls = 0;
 
     const mockFetch: typeof fetch = async (input, init) => {
@@ -1398,6 +1399,19 @@ describe('MillEngine protocol & lock/unlock/auto-lock transitions', () => {
                   id: req.id,
                   result: {
                     items: [
+                      ...(spentInMempool
+                        ? [
+                            {
+                              tx_hash: 'ff'.repeat(32),
+                              height: sendConfirmed ? 413 : -1,
+                              tx_index: sendConfirmed ? 1 : 0,
+                              timestamp: 1_796_600_000,
+                              fee: 2_000,
+                              net_delta: -12_000_000,
+                              is_coinbase: false,
+                            },
+                          ]
+                        : []),
                       {
                         tx_hash: 'ab'.repeat(32),
                         height: 400,
@@ -1408,7 +1422,7 @@ describe('MillEngine protocol & lock/unlock/auto-lock transitions', () => {
                         is_coinbase: false,
                       },
                     ],
-                    total: 1,
+                    total: spentInMempool ? 2 : 1,
                     offset: 0,
                     limit: 50,
                     has_more: false,
@@ -1502,6 +1516,16 @@ describe('MillEngine protocol & lock/unlock/auto-lock transitions', () => {
     // Post-broadcast re-sync excludes the outpoint now marked spent_in_mempool
     expect(sent.status.activeWalletSync?.utxos).toHaveLength(0);
     expect(sent.status.activeWallet?.balanceGrains).toBe('0');
+    // ...but the change coming back is shown as pending until the send confirms
+    expect(BigInt(sent.changeGrains)).toBeGreaterThan(0n);
+    expect(sent.status.activeWalletSync?.pendingChangeGrains).toBe(sent.changeGrains);
+    const stillPending = await engine.handle({ type: 'WALLET_SYNC' });
+    expect(stillPending.activeWalletSync?.pendingChangeGrains).toBe(sent.changeGrains);
+
+    sendConfirmed = true;
+    const confirmed = await engine.handle({ type: 'WALLET_SYNC' });
+    expect(confirmed.activeWalletSync?.pendingChangeGrains).toBe('0');
+    expect(await sessionArea.get('mill:pendingSends')).toEqual({});
     // Static server.features is cached across initial sync and post-broadcast re-sync
     expect(serverFeaturesCalls).toBe(1);
 

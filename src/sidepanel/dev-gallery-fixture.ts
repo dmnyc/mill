@@ -369,6 +369,7 @@ export function buildDevGalleryState(
           syncedAt: now - 15_000,
           spendableGrains,
           immatureGrains,
+          pendingChangeGrains: '0',
           utxos,
           history,
           discoveredAddresses: 4,

@@ -44,6 +44,21 @@ export const STORAGE_KEY_VAULT = 'mill:vault';
 export const STORAGE_KEY_METADATA = 'mill:meta';
 export const STORAGE_KEY_SESSION = 'mill:session';
 export const STORAGE_KEY_V1_BACKUP = 'mill_keystore_v1_backup';
+export const STORAGE_KEY_PENDING_SENDS = 'mill:pendingSends';
+
+/**
+ * A broadcast send that has not confirmed yet. Kept in RAM-only session storage so the
+ * change it returns can be shown as pending until the transaction confirms.
+ */
+export interface PendingSendRecord {
+  walletId: string;
+  network: string;
+  txid: string;
+  changeGrains: string;
+  /** Outpoint keys this send spent, so they are never counted or reselected while pending. */
+  spentOutpoints: string[];
+  createdAt: number;
+}
 
 export interface EphemeralSessionRecord {
   keyB64: string;
@@ -116,6 +131,28 @@ export class KeystoreStore {
     );
     if (!raw || typeof raw.keyB64 !== 'string') return null;
     return raw;
+  }
+
+  async loadPendingSends(): Promise<PendingSendRecord[]> {
+    const raw = await storageSessionGet<unknown>(STORAGE_KEY_PENDING_SENDS, this.sessionArea);
+    if (!Array.isArray(raw)) return [];
+    return raw.filter(
+      (r): r is PendingSendRecord =>
+        !!r &&
+        typeof r === 'object' &&
+        typeof (r as PendingSendRecord).walletId === 'string' &&
+        typeof (r as PendingSendRecord).txid === 'string' &&
+        typeof (r as PendingSendRecord).changeGrains === 'string' &&
+        Array.isArray((r as PendingSendRecord).spentOutpoints),
+    );
+  }
+
+  async savePendingSends(records: PendingSendRecord[]): Promise<void> {
+    if (records.length === 0) {
+      await storageSessionRemove(STORAGE_KEY_PENDING_SENDS, this.sessionArea);
+      return;
+    }
+    await storageSessionSet(STORAGE_KEY_PENDING_SENDS, records, this.sessionArea);
   }
 
   async clearSession(): Promise<void> {
@@ -419,6 +456,7 @@ export class KeystoreStore {
   async wipeVault(): Promise<void> {
     return this.serialized(async () => {
       await storageSessionRemove(STORAGE_KEY_SESSION, this.sessionArea);
+      await storageSessionRemove(STORAGE_KEY_PENDING_SENDS, this.sessionArea);
       await storageLocalRemove(STORAGE_KEY_VAULT, this.localArea);
       await storageLocalRemove(STORAGE_KEY_V1_BACKUP, this.localArea);
       await this.savePublicMetadataUnlocked(createDefaultPublicMetadata());
