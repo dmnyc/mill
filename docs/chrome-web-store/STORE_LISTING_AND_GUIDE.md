@@ -52,7 +52,7 @@ POST-QUANTUM SCRUPLE WALLET
 
 ELECTRUM RPC AND LOCAL NODE SYNC
 • Connects out of the box to the Scruple Electrum server (https://electrum.scruple.money) over JSON-RPC 2.0 so you can check balances, UTXOs, and activity and broadcast locally signed transactions immediately without installing a node.
-• Optionally connect directly to your own local Scruple full node (http://127.0.0.1:18332) or a custom RPC endpoint with a 1-click .cookie loader.
+• For the most privacy and independent verification, we recommend running your own Scruple full node: connect Mill to it (http://127.0.0.1:18332) or a custom RPC endpoint with a 1-click .cookie loader.
 • Wallet-only by design: Mill includes no browser miner and never mines cryptocurrency.
 
 INDEPENDENT NOSTR SIGNER (window.nostr)
