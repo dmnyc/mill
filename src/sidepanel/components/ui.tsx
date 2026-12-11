@@ -15,6 +15,7 @@ import {
 } from 'react';
 import { createPortal } from 'react-dom';
 import { MillLogo } from './MillLogo';
+import { VersionTag } from './VersionTag';
 
 export type ButtonVariant = 'primary' | 'secondary' | 'ghost' | 'danger';
 export type ButtonSize = 'sm' | 'md' | 'lg';
@@ -435,6 +436,7 @@ export function WelcomeShell({
 }) {
   return (
     <div className="relative z-10 flex min-h-full flex-col justify-between px-5 py-6">
+      <VersionTag />
       <div className="my-auto space-y-5">
         <div className="flex flex-col items-center text-center space-y-3">
           <MillLogo className="h-16 w-auto" accentStalk />
