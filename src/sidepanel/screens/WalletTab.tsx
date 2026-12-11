@@ -535,6 +535,14 @@ export function WalletTab({
     minDecimals: unit === 'xsl' ? 2 : 0,
   });
 
+  // Change from our own sends still in the mempool (not spendable until confirmed).
+  const pendingChangeGrains = BigInt(activeWalletSync?.pendingChangeGrains ?? '0');
+  const formattedPendingChange = formatScruple(pendingChangeGrains, {
+    unit,
+    showSymbol: true,
+    minDecimals: unit === 'xsl' ? 2 : 0,
+  });
+
   const parsedSendPreview = useMemo(() => {
     if (!sendAmount.trim()) return { grains: null as bigint | null, error: null as string | null };
     try {
@@ -1089,6 +1097,18 @@ export function WalletTab({
                     <span className="select-text">{formattedPendingIncoming}</span>
                   </HiddenValue>{' '}
                   incoming
+                </span>
+              ) : null}
+              {pendingChangeGrains > 0n ? (
+                <span
+                  className="mill-pending-text font-mono text-[10px]"
+                  style={{ color: 'var(--warning-text)' }}
+                >
+                  · +{' '}
+                  <HiddenValue hidden={metadata.hideBalances} size="sm" grains={2}>
+                    <span className="select-text">{formattedPendingChange}</span>
+                  </HiddenValue>{' '}
+                  change pending
                 </span>
               ) : null}
             </div>

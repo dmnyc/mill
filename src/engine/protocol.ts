@@ -146,6 +146,8 @@ export interface WalletSyncSnapshot {
   syncedAt: number | null;
   spendableGrains: string;
   immatureGrains: string;
+  /** Change from sent transactions still in the mempool; not spendable until confirmed. */
+  pendingChangeGrains: string;
   utxos: WalletUtxoRecord[];
   history: WalletHistoryRecord[];
   discoveredAddresses: number;

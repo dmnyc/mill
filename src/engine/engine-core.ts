@@ -38,7 +38,7 @@ import {
   type VaultPayloadV2,
   type WalletSecretRecord,
 } from '../keystore/migrations';
-import { KeystoreStore } from '../keystore/store';
+import { KeystoreStore, type PendingSendRecord } from '../keystore/store';
 import { getExtensionTarget, type StorageAreaLike } from '../lib/ext';
 import {
   clearNostrCryptoCaches,
@@ -133,6 +133,10 @@ const HISTORY_EXPORT_MAX_ENTRIES = 10_000;
 const HISTORY_EXPORT_PAGE_SIZE = 500;
 /** Reuse static `server.features` chain parameters across periodic polls. */
 const ELECTRUM_FEATURES_CACHE_TTL_MS = 5 * 60_000;
+/** Drop a pending send the server never reports after this long (dropped from mempool). */
+const PENDING_SEND_UNSEEN_GRACE_MS = 30 * 60_000;
+/** Stop showing change as pending after this long, even if still unconfirmed. */
+const PENDING_SEND_MAX_AGE_MS = 24 * 60 * 60_000;
 
 /**
  * Merge one per-address history entry into a txid-keyed map. A transaction touching
@@ -250,6 +254,9 @@ export class MillEngine {
     { fetchedAt: number; features: ElectrumServerFeatures }
   >();
 
+  /** Lazily loaded from session storage; see {@link PendingSendRecord}. */
+  private pendingSends: PendingSendRecord[] | null = null;
+
   private initialized = false;
   private vaultExists = false;
   private unlockedPayload: VaultPayloadV2 | null = null;
@@ -279,6 +286,51 @@ export class MillEngine {
     this.miningEnabled = compileTimeMining && (options?.miningEnabled ?? true);
     this.minerFeature =
       __MILL_MINING__ && this.miningEnabled ? createMinerFeature(getVersionString()) : null;
+  }
+
+  private async getPendingSends(): Promise<PendingSendRecord[]> {
+    if (!this.pendingSends) {
+      this.pendingSends = await this.store.loadPendingSends();
+    }
+    return this.pendingSends;
+  }
+
+  private async setPendingSends(records: PendingSendRecord[]): Promise<void> {
+    this.pendingSends = records;
+    await this.store.savePendingSends(records);
+  }
+
+  /**
+   * Drop pending sends that confirmed or left the mempool, and return the change
+   * still waiting on the rest.
+   */
+  private async resolvePendingSends(
+    walletId: string,
+    network: string,
+    walletPending: PendingSendRecord[],
+    history: readonly ScrupleRpcHistoryEntry[],
+    rawUtxos: readonly ScrupleRpcUtxo[],
+    now: number,
+  ): Promise<string> {
+    if (walletPending.length === 0) return '0';
+    const historyByTxid = new Map(history.map((h) => [h.txid.toLowerCase(), h]));
+    const confirmedTxids = new Set(rawUtxos.map((u) => u.txidHex.toLowerCase()));
+    const stillPending = walletPending.filter((p) => {
+      const txid = p.txid.toLowerCase();
+      if (confirmedTxids.has(txid)) return false;
+      const entry = historyByTxid.get(txid);
+      if (entry) return entry.blockHeight === null && now - p.createdAt < PENDING_SEND_MAX_AGE_MS;
+      // Not in history: give the server time to index it, then assume it was dropped.
+      return now - p.createdAt < PENDING_SEND_UNSEEN_GRACE_MS;
+    });
+    if (stillPending.length !== walletPending.length) {
+      const keep = new Set(stillPending);
+      const all = await this.getPendingSends();
+      await this.setPendingSends(
+        all.filter((p) => !(p.walletId === walletId && p.network === network) || keep.has(p)),
+      );
+    }
+    return stillPending.reduce((sum, p) => sum + BigInt(p.changeGrains), 0n).toString();
   }
 
   subscribe(listener: EngineEventListener): () => void {
@@ -654,6 +706,7 @@ export class MillEngine {
           syncedAt: prevSync?.syncedAt ?? null,
           spendableGrains: wallet.balanceGrains,
           immatureGrains: wallet.immatureBalanceGrains,
+          pendingChangeGrains: prevSync?.pendingChangeGrains ?? '0',
           utxos: prevSync?.utxos ?? [],
           history: prevSync?.history ?? [],
           discoveredAddresses: wallet.addresses.length,
@@ -671,6 +724,7 @@ export class MillEngine {
           syncedAt: prevSync?.syncedAt ?? null,
           spendableGrains: wallet.balanceGrains,
           immatureGrains: wallet.immatureBalanceGrains,
+          pendingChangeGrains: prevSync?.pendingChangeGrains ?? '0',
           utxos: prevSync?.utxos ?? [],
           history: prevSync?.history ?? [],
           discoveredAddresses: wallet.addresses.length,
@@ -898,11 +952,19 @@ export class MillEngine {
           highestSeenChange >= 1 ? highestSeenChange + 2 : 1,
         );
 
+        // Never count or reselect coins spent by our own unconfirmed sends. Electrum already
+        // drops them; a local node keeps listing them until the spend confirms.
+        const walletPending = (await this.getPendingSends()).filter(
+          (p) => p.walletId === wallet.id && p.network === network,
+        );
+        const pendingSpent = new Set(walletPending.flatMap((p) => p.spentOutpoints));
+
         let spendableTotal = 0n;
         let immatureTotal = 0n;
         const utxos: WalletUtxoRecord[] = [];
 
         for (const u of rawUtxos) {
+          if (pendingSpent.has(u.outpointKey)) continue;
           const rec = hashToCandidate.get(u.addrHashHex);
           if (!rec) continue;
           const amt = BigInt(u.amountGrains);
@@ -947,6 +1009,15 @@ export class MillEngine {
           }
         }
 
+        const pendingChangeGrains = await this.resolvePendingSends(
+          wallet.id,
+          network,
+          walletPending,
+          history,
+          rawUtxos,
+          ts,
+        );
+
         const newSpendableStr = spendableTotal.toString();
         const newImmatureStr = immatureTotal.toString();
         const addressesChanged =
@@ -982,6 +1053,7 @@ export class MillEngine {
           syncedAt: ts,
           spendableGrains: newSpendableStr,
           immatureGrains: newImmatureStr,
+          pendingChangeGrains,
           utxos,
           history,
           discoveredAddresses: persistedAddresses.length,
@@ -1000,6 +1072,7 @@ export class MillEngine {
           syncedAt: prevSync?.syncedAt ?? null,
           spendableGrains: wallet.balanceGrains,
           immatureGrains: wallet.immatureBalanceGrains,
+          pendingChangeGrains: prevSync?.pendingChangeGrains ?? '0',
           utxos: prevSync?.utxos ?? [],
           history: prevSync?.history ?? [],
           discoveredAddresses: wallet.addresses.length,
@@ -1961,6 +2034,18 @@ export class MillEngine {
               built.rawTxHex,
               Boolean(request.payload.fastFluff),
             );
+
+        await this.setPendingSends([
+          ...(await this.getPendingSends()),
+          {
+            walletId: wallet.id,
+            network,
+            txid: (submitted.txid || built.txid).toLowerCase(),
+            changeGrains: built.changeGrains,
+            spentOutpoints: chosen.map((u) => u.outpointKey),
+            createdAt: ts,
+          },
+        ]);
 
         const hasChange = BigInt(built.changeGrains) > 0n;
         if (hasChange && changeDerived) {
@@ -3176,6 +3261,7 @@ export class MillEngine {
 
       case 'VAULT_RESET': {
         await this.store.wipeVault();
+        this.pendingSends = null;
         await this.nostrPermissions.purgeAll();
         clearNostrCryptoCaches();
         this.vaultExists = false;
