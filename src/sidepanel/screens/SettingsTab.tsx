@@ -8,7 +8,6 @@ import {
   Code,
   ExternalLink,
   Eclipse,
-  Eye,
   FileDown,
   PenLine,
   FileKey2,
@@ -229,13 +228,13 @@ export function SettingsTab({
         return;
       }
 
-      const isReadOnlyProfile = activeProfile.mode === 'explorer-readonly';
+      const isElectrumProfile = activeProfile.mode === 'electrum';
       const updatedProfiles = metadata.nodeProfiles.map((p) =>
         p.id === activeProfile.id
           ? {
               ...p,
               url: trimmedUrl,
-              ...(!isReadOnlyProfile && trimmedToken
+              ...(!isElectrumProfile && trimmedToken
                 ? { rpcToken: trimmedToken }
                 : { rpcToken: undefined }),
             }
@@ -440,8 +439,6 @@ export function SettingsTab({
 
   const llmSetupPrompt = buildLocalNodeLlmPrompt(activeProfile.network, nodeUrlInput);
 
-  const hasLocalMainnet = metadata.nodeProfiles.some((p) => p.id === 'local-mainnet');
-
   return (
     <div className="space-y-6">
       {/* Display */}
@@ -613,10 +610,7 @@ export function SettingsTab({
         <div className="mill-list">
           {visibleNodeProfiles.map((profile) => {
             const selected = profile.id === activeProfile.id;
-            const isReadOnlyProfile = profile.mode === 'explorer-readonly';
-            const displayLabel = isReadOnlyProfile
-              ? profile.label.replace(/\s*\(read-only\)\s*$/i, '')
-              : profile.label;
+            const isElectrumProfile = profile.mode === 'electrum';
             return (
               <button
                 key={profile.id}
@@ -633,9 +627,9 @@ export function SettingsTab({
                       className="truncate text-xs font-semibold"
                       style={{ color: 'var(--text-strong)' }}
                     >
-                      {displayLabel}
+                      {profile.label}
                     </span>
-                    {!isReadOnlyProfile && profile.rpcToken ? (
+                    {!isElectrumProfile && profile.rpcToken ? (
                       <span
                         className="font-mono text-[10px] shrink-0"
                         style={{ color: 'var(--success-text)' }}
@@ -664,59 +658,26 @@ export function SettingsTab({
 
         {/* Active Node Endpoint & Auth (flat, separated by hairline) */}
         <div className="space-y-3 pt-1">
-          {activeProfile.mode === 'explorer-readonly' ? (
-            <div
-              className="mill-notice px-3 py-2.5 space-y-2"
-            >
-              <div className="flex items-start gap-2">
-                <Eye
-                  className="h-3.5 w-3.5 shrink-0 mt-0.5"
-                  style={{ color: 'var(--warning-text)' }}
-                />
-                <p className="text-[11px] leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
-                  Read-only mode shows balances and history, but cannot broadcast transactions.
-                </p>
-              </div>
-              <div className="flex items-center gap-2">
-                <a
-                  href="https://github.com/scruple-money/scruple"
-                  target="_blank"
-                  rel="noreferrer"
-                  className="mill-btn-primary inline-flex h-8 flex-1 items-center justify-center gap-1.5 rounded-[var(--radius-control)] border px-2.5 text-xs font-semibold whitespace-nowrap"
-                >
-                  <span>Download node</span>
-                  <ExternalLink className="h-3 w-3 shrink-0" />
-                </a>
-                {hasLocalMainnet ? (
-                  <Button
-                    type="button"
-                    variant="secondary"
-                    size="sm"
-                    className="flex-1"
-                    onClick={() => void onUpdateSettings({ activeNodeId: 'local-mainnet' })}
-                  >
-                    <span>Use local node</span>
-                  </Button>
-                ) : null}
-              </div>
-            </div>
-          ) : null}
-
           <Field
             label={
-              activeProfile.mode === 'explorer-readonly'
-                ? 'Explorer API base URL'
+              activeProfile.mode === 'electrum'
+                ? 'Electrum RPC URL'
                 : 'RPC endpoint URL'
             }
             htmlFor="mill-node-url"
+            hint={
+              activeProfile.mode === 'electrum'
+                ? 'Syncs balances, history, and broadcasts signed transactions. Switch to Local Scruple Node above to use your own full node.'
+                : undefined
+            }
           >
             <Input
               id="mill-node-url"
               value={nodeUrlInput}
               onChange={(e) => setNodeUrlInput(e.target.value)}
               placeholder={
-                activeProfile.mode === 'explorer-readonly'
-                  ? 'https://explorer.scruple.money'
+                activeProfile.mode === 'electrum'
+                  ? 'https://electrum.scruple.money'
                   : `http://127.0.0.1:${DEFAULT_RPC_PORTS[activeProfile.network]}`
               }
               className="font-mono text-xs"
@@ -724,7 +685,7 @@ export function SettingsTab({
             />
           </Field>
 
-          {activeProfile.mode !== 'explorer-readonly' ? (
+          {activeProfile.mode !== 'electrum' ? (
             <>
               <Field
                 label="RPC cookie / token"
@@ -854,16 +815,12 @@ export function SettingsTab({
             {node.state === 'connected' ? (
               <span
                 className="inline-flex min-w-0 items-center gap-1.5 truncate font-mono text-[11px]"
-                style={{ color: node.readOnly ? 'var(--warning-text)' : 'var(--success-text)' }}
+                style={{ color: 'var(--success-text)' }}
               >
-                {node.readOnly ? (
-                  <Eye className="h-3.5 w-3.5 shrink-0" />
-                ) : (
-                  <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
-                )}
+                <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
                 <span className="truncate">
                   #{node.blockHeight?.toLocaleString() ?? 0}
-                  {node.readOnly ? ' · Synced' : ` · ${node.peerCount ?? 0} peers`}
+                  {node.peerCount !== null ? ` · ${node.peerCount} peers` : ' · Electrum'}
                 </span>
               </span>
             ) : (
@@ -879,8 +836,8 @@ export function SettingsTab({
                 }}
               >
                 {node.errorMessage ??
-                  (activeProfile.mode === 'explorer-readonly'
-                    ? 'Sync read-only balances & history'
+                  (activeProfile.mode === 'electrum'
+                    ? 'Sync balances, history, and broadcast via Electrum'
                     : 'Enter your node .cookie token and sync')}
               </span>
             )}
@@ -892,9 +849,7 @@ export function SettingsTab({
               onClick={() => void handleSaveAndSyncNode()}
             >
               {!syncBusy ? <RefreshCw className="h-3 w-3 shrink-0" /> : null}
-              <span>
-                {activeProfile.mode === 'explorer-readonly' ? 'Sync Explorer' : 'Save & Sync'}
-              </span>
+              <span>Save &amp; Sync</span>
             </Button>
           </div>
         </div>

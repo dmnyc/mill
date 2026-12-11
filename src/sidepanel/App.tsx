@@ -50,11 +50,11 @@ const THEME_FLASH_MS = 1600;
 /**
  * Background re-sync cadence while the panel is open and unlocked, so incoming coins show up
  * from the mempool without a manual refresh. Faster while something is still unconfirmed;
- * slower against the public explorer, whose discovery is one request per address.
+ * slightly gentler against the shared public Electrum server than a local node.
  */
 const POLL_MS = {
   rpc: { idle: 10_000, pending: 5_000 },
-  explorer: { idle: 45_000, pending: 20_000 },
+  electrum: { idle: 20_000, pending: 8_000 },
 } as const;
 
 /** Header quick toggle cycles Umber → Vellum → Pitch → Umber. */
@@ -218,7 +218,7 @@ function MillSidePanelShell() {
     status?.activeWalletSync?.history.some((tx) => tx.blockHeight === null || tx.confirmations === 0),
   );
   const pollMs =
-    POLL_MS[activeNodeProfile?.mode === 'explorer-readonly' ? 'explorer' : 'rpc'][
+    POLL_MS[activeNodeProfile?.mode === 'electrum' ? 'electrum' : 'rpc'][
       hasPendingTx ? 'pending' : 'idle'
     ];
 
@@ -460,7 +460,6 @@ function MillSidePanelShell() {
                   onToggleUnit={(unit) => void handleUpdateSettings({ unit })}
                   onStatusChange={applyStatus}
                   onOpenSettings={() => setActiveTab('settings')}
-                  onOpenExplorer={!__MILL_MINING__ ? () => setActiveTab('explorer') : undefined}
                 />
               ) : !__MILL_MINING__ && activeTab === 'explorer' ? (
                 <ExplorerTab

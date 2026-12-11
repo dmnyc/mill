@@ -302,7 +302,8 @@ export async function openScannerTab(purpose: ScannerPurpose = 'scruple-address'
 
 /**
  * Request optional MV3 host permission for a user-configured Scruple RPC URL.
- * Loopback hosts (`127.0.0.1` and `localhost`) are already granted statically.
+ * Loopback hosts (`127.0.0.1` and `localhost`) and `https://electrum.scruple.money`
+ * are already granted statically.
  */
 export async function requestHostPermissionForUrl(rawUrl: string): Promise<boolean> {
   try {
@@ -310,7 +311,7 @@ export async function requestHostPermissionForUrl(rawUrl: string): Promise<boole
     if (
       parsed.hostname === '127.0.0.1' ||
       parsed.hostname === 'localhost' ||
-      (parsed.protocol === 'https:' && parsed.hostname === 'explorer.scruple.money')
+      (parsed.protocol === 'https:' && parsed.hostname === 'electrum.scruple.money')
     ) {
       return true;
     }

@@ -620,9 +620,9 @@ describe('MillEngine protocol & lock/unlock/auto-lock transitions', () => {
     expect(created.status.activeWallet?.addresses).toHaveLength(1);
     expect(created.status.activeWallet?.balanceGrains).toBe('0');
 
-    // Switch from default read-only Explorer bootstrap to local full RPC node
-    expect(created.status.metadata.activeNodeId).toBe('explorer-mainnet');
-    expect(created.status.node.readOnly).toBe(true);
+    // Switch from default Scruple Electrum RPC to local full RPC node
+    expect(created.status.metadata.activeNodeId).toBe('electrum-mainnet');
+    expect(created.status.node.mode).toBe('electrum');
     await engine.handle({
       type: 'SETTINGS_UPDATE',
       payload: { activeNodeId: 'local-mainnet' },
@@ -632,7 +632,7 @@ describe('MillEngine protocol & lock/unlock/auto-lock transitions', () => {
     const unauthNode = await engine.handle({ type: 'NODE_PING' });
     expect(unauthNode.state).toBe('error');
     expect(unauthNode.errorCode).toBe('UNAUTHORIZED');
-    expect(unauthNode.readOnly).toBe(false);
+    expect(unauthNode.mode).toBe('rpc');
 
     // Configure cookie on local-mainnet profile
     const updatedProfiles = created.status.metadata.nodeProfiles.map((p) =>
@@ -1149,71 +1149,115 @@ describe('MillEngine protocol & lock/unlock/auto-lock transitions', () => {
     expect(cleared.entries).toHaveLength(0);
   });
 
-  it('finds funds past the old gap limit when restoring a phrase in Explorer mode', async () => {
+  it('finds funds past the old gap limit when restoring a phrase over default Electrum RPC', async () => {
     const { deriveScrupleAddress, mnemonicToMasterSeedHex } = await import('../crypto/scruple-wasm');
     const canonical24 = [...Array<string>(23).fill('abandon'), 'art'];
     const masterSeedHex = await mnemonicToMasterSeedHex(canonical24);
     // Receive chain uses even HD indexes, so index 20 is the 11th receive address:
-    // beyond the old Explorer scan (4 receive addresses) and node rescan (10).
+    // beyond the old scan (4 receive addresses) and old node rescan (10).
     const far = await deriveScrupleAddress(masterSeedHex, 20, 'mainnet');
-    const requested = new Set<string>();
+    const queriedHistoryHashes = new Set<string>();
 
-    const mockFetch: typeof fetch = async (input) => {
+    const mockFetch: typeof fetch = async (input, init) => {
       const url = String(input);
       const json = (body: unknown) =>
         new Response(JSON.stringify(body), {
           status: 200,
           headers: { 'Content-Type': 'application/json' },
         });
-      if (url === 'https://explorer.scruple.money/api/info') {
+      if (url === 'https://electrum.scruple.money/health') {
         return json({
-          height: 900,
-          header_height: 900,
-          tip_hash: 'ee'.repeat(32),
-          genesis_hash: '00'.repeat(32),
-          mempool_len: 0,
-          mempool_bytes: 0,
-          utxo_count: 500,
-          connected_peers: 8,
+          status: 'ok',
           network: 'mainnet',
-          coinbase_maturity: 24,
-          block_reward: 100_000_000,
-          dust_floor: 5_000,
-          txindex: true,
+          height: 900,
+          node_height: 900,
+          synced: true,
+          tip_hash: 'ee'.repeat(32),
+          mempool_txs: 0,
         });
       }
-      if (url.startsWith('https://explorer.scruple.money/api/address/')) {
-        requested.add(url);
-        if (url.endsWith(encodeURIComponent(far.address))) {
-          return json({
-            address: far.address,
-            txCount: 1,
-            utxos: [
-              {
-                outpoint: { height: 850, tx_index: 1, out_index: 0 },
-                txid: 'cd'.repeat(32),
-                amount: 42_000_000,
-                addr_version: 1,
-                addr_hash: far.addrHashHex,
-                coinbase: false,
-                mature: true,
+      if (url === 'https://electrum.scruple.money/') {
+        const parsed = JSON.parse(String(init?.body ?? '{}'));
+        if (!Array.isArray(parsed)) {
+          if (parsed.method === 'server.features') {
+            return json({
+              jsonrpc: '2.0',
+              id: parsed.id,
+              result: {
+                network: 'mainnet',
+                genesis_hash: '00'.repeat(32),
+                coinbase_maturity: 24,
+                block_reward: 100_000_000,
+                dust_floor: 5_000,
+                max_batch_size: 100,
               },
-            ],
-            history: [
-              {
-                txid: 'cd'.repeat(32),
-                direction: 'received',
-                amount: 42_000_000,
-                fee: 1_000,
-                block_height: 850,
-                timestamp: 1_796_500_000,
-                confirmations: 51,
-                coinbase: false,
-              },
-            ],
-          });
+            });
+          }
+          return json({ jsonrpc: '2.0', id: parsed.id, error: { code: -32601, message: 'not found' } });
         }
-        return json({ txCount: 0, utxos: [], history: [] });
+
+        const batch = parsed as Array<{ id: number; method: string; params: unknown[] }>;
+        return json(
+          batch.map((req) => {
+            if (req.method === 'blockchain.address.get_history') {
+              const hash = String(req.params[0]).toLowerCase();
+              queriedHistoryHashes.add(hash);
+              if (hash === far.addrHashHex.toLowerCase()) {
+                return {
+                  jsonrpc: '2.0',
+                  id: req.id,
+                  result: {
+                    items: [
+                      {
+                        tx_hash: 'cd'.repeat(32),
+                        height: 850,
+                        tx_index: 1,
+                        timestamp: 1_796_500_000,
+                        fee: 1_000,
+                        net_delta: 42_000_000,
+                        is_coinbase: false,
+                      },
+                    ],
+                    total: 1,
+                    offset: 0,
+                    limit: 50,
+                    has_more: false,
+                  },
+                };
+              }
+              return {
+                jsonrpc: '2.0',
+                id: req.id,
+                result: { items: [], total: 0, offset: 0, limit: 50, has_more: false },
+              };
+            }
+            if (req.method === 'blockchain.address.listunspent') {
+              const hash = String(req.params[0]).toLowerCase();
+              if (hash === far.addrHashHex.toLowerCase()) {
+                return {
+                  jsonrpc: '2.0',
+                  id: req.id,
+                  result: [
+                    {
+                      tx_hash: 'cd'.repeat(32),
+                      height: 850,
+                      tx_index: 1,
+                      out_index: 0,
+                      outpoint: '850:1:0',
+                      value: 42_000_000,
+                      addr_version: 1,
+                      is_coinbase: false,
+                      mature: true,
+                      spent_in_mempool: false,
+                    },
+                  ],
+                };
+              }
+              return { jsonrpc: '2.0', id: req.id, result: [] };
+            }
+            return { jsonrpc: '2.0', id: req.id, error: { code: -32601, message: 'not found' } };
+          }),
+        );
       }
       return new Response('{}', { status: 404 });
     };
@@ -1232,10 +1276,10 @@ describe('MillEngine protocol & lock/unlock/auto-lock transitions', () => {
     const synced = await engine.handle({ type: 'WALLET_SYNC', payload: { rescan: true } });
     expect(synced.activeWallet?.balanceGrains).toBe('42000000');
     // Scanning continues a full gap of 20 receive addresses past the funded one.
-    expect(requested.size).toBeGreaterThanOrEqual(20 + 11 + 20);
+    expect(queriedHistoryHashes.size).toBeGreaterThanOrEqual(20 + 11 + 20);
   }, 60_000);
 
-  it('bootstraps read-only balances and history via Scruple Explorer API and rejects TX_SEND', async () => {
+  it('defaults to electrum.scruple.money for sync, history export, and TX_SEND broadcast', async () => {
     const { deriveScrupleAddress, mnemonicToMasterSeedHex } = await import('../crypto/scruple-wasm');
     const localArea = new MemoryStorageArea();
     const sessionArea = new MemoryStorageArea();
@@ -1244,66 +1288,122 @@ describe('MillEngine protocol & lock/unlock/auto-lock transitions', () => {
     const receive0 = await deriveScrupleAddress(masterSeedHex, 0, 'mainnet');
     const receive2 = await deriveScrupleAddress(masterSeedHex, 2, 'mainnet');
 
-    const mockFetch: typeof fetch = async (input) => {
+    let broadcastedTxHex: string | null = null;
+    let spentInMempool = false;
+
+    const mockFetch: typeof fetch = async (input, init) => {
       const url = String(input);
-      if (url === 'https://explorer.scruple.money/api/info') {
-        return new Response(
-          JSON.stringify({
-            height: 412,
-            header_height: 412,
-            tip_hash: 'ee'.repeat(32),
-            genesis_hash: '00'.repeat(32),
-            mempool_len: 1,
-            mempool_bytes: 900,
-            utxo_count: 500,
-            connected_peers: 8,
-            network: 'mainnet',
-            coinbase_maturity: 24,
-            block_reward: 100_000_000,
-            dust_floor: 5_000,
-            txindex: true,
-          }),
-          { status: 200, headers: { 'Content-Type': 'application/json' } },
-        );
+      const json = (body: unknown) =>
+        new Response(JSON.stringify(body), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+
+      if (url === 'https://electrum.scruple.money/health') {
+        return json({
+          status: 'ok',
+          network: 'mainnet',
+          height: 412,
+          node_height: 412,
+          synced: true,
+          tip_hash: 'ee'.repeat(32),
+          mempool_txs: spentInMempool ? 2 : 1,
+        });
       }
 
-      if (url === `https://explorer.scruple.money/api/address/${encodeURIComponent(receive2.address)}`) {
-        return new Response(
-          JSON.stringify({
-            address: receive2.address,
-            txCount: 1,
-            utxos: [
-              {
-                outpoint: { height: 400, tx_index: 1, out_index: 0 },
-                txid: 'ab'.repeat(32),
-                amount: 75_000_000,
-                addr_version: 1,
-                addr_hash: receive2.addrHashHex,
-                coinbase: false,
-                mature: true,
+      if (url === 'https://electrum.scruple.money/') {
+        const parsed = JSON.parse(String(init?.body ?? '{}'));
+        if (!Array.isArray(parsed)) {
+          if (parsed.method === 'server.features') {
+            return json({
+              jsonrpc: '2.0',
+              id: parsed.id,
+              result: {
+                network: 'mainnet',
+                genesis_hash: '00'.repeat(32),
+                coinbase_maturity: 24,
+                block_reward: 100_000_000,
+                dust_floor: 5_000,
+                max_batch_size: 100,
               },
-            ],
-            history: [
-              {
-                txid: 'ab'.repeat(32),
-                direction: 'received',
-                amount: 75_000_000,
+            });
+          }
+          if (parsed.method === 'blockchain.transaction.broadcast') {
+            broadcastedTxHex = String(parsed.params[0]);
+            spentInMempool = true;
+            return json({
+              jsonrpc: '2.0',
+              id: parsed.id,
+              result: {
+                txid: 'ff'.repeat(32),
                 fee: 2_000,
-                block_height: 400,
-                timestamp: 1_796_500_000,
-                confirmations: 13,
-                coinbase: false,
+                bytes: broadcastedTxHex.length / 2,
+                fast_fluff: Boolean(parsed.params[1]),
               },
-            ],
-          }),
-          { status: 200, headers: { 'Content-Type': 'application/json' } },
-        );
-      }
+            });
+          }
+          return json({ jsonrpc: '2.0', id: parsed.id, error: { code: -32601, message: 'not found' } });
+        }
 
-      if (url.startsWith('https://explorer.scruple.money/api/address/')) {
-        return new Response(
-          JSON.stringify({ txCount: 0, utxos: [], history: [] }),
-          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        const batch = parsed as Array<{ id: number; method: string; params: unknown[] }>;
+        return json(
+          batch.map((req) => {
+            const hash = String(req.params[0]).toLowerCase();
+            if (req.method === 'blockchain.address.get_history') {
+              if (hash === receive2.addrHashHex.toLowerCase()) {
+                return {
+                  jsonrpc: '2.0',
+                  id: req.id,
+                  result: {
+                    items: [
+                      {
+                        tx_hash: 'ab'.repeat(32),
+                        height: 400,
+                        tx_index: 1,
+                        timestamp: 1_796_500_000,
+                        fee: 2_000,
+                        net_delta: 75_000_000,
+                        is_coinbase: false,
+                      },
+                    ],
+                    total: 1,
+                    offset: 0,
+                    limit: 50,
+                    has_more: false,
+                  },
+                };
+              }
+              return {
+                jsonrpc: '2.0',
+                id: req.id,
+                result: { items: [], total: 0, offset: 0, limit: 50, has_more: false },
+              };
+            }
+            if (req.method === 'blockchain.address.listunspent') {
+              if (hash === receive2.addrHashHex.toLowerCase()) {
+                return {
+                  jsonrpc: '2.0',
+                  id: req.id,
+                  result: [
+                    {
+                      tx_hash: 'ab'.repeat(32),
+                      height: 400,
+                      tx_index: 1,
+                      out_index: 0,
+                      outpoint: '400:1:0',
+                      value: 75_000_000,
+                      addr_version: 1,
+                      is_coinbase: false,
+                      mature: true,
+                      spent_in_mempool: spentInMempool,
+                    },
+                  ],
+                };
+              }
+              return { jsonrpc: '2.0', id: req.id, result: [] };
+            }
+            return { jsonrpc: '2.0', id: req.id, error: { code: -32601, message: 'not found' } };
+          }),
         );
       }
 
@@ -1323,18 +1423,20 @@ describe('MillEngine protocol & lock/unlock/auto-lock transitions', () => {
     const created = await engine.handle({
       type: 'VAULT_CREATE',
       payload: {
-        password: 'explorer-bootstrap-pass',
-        walletName: 'Bootstrap Wallet',
+        password: 'electrum-default-pass',
+        walletName: 'Electrum Wallet',
         recoveryWords: canonical24,
       },
     });
-    expect(created.status.metadata.activeNodeId).toBe('explorer-mainnet');
-    expect(created.status.node.readOnly).toBe(true);
+    expect(created.status.metadata.activeNodeId).toBe('electrum-mainnet');
+    expect(created.status.node.mode).toBe('electrum');
+    expect(created.status.node.url).toBe('https://electrum.scruple.money');
 
     const synced = await engine.handle({ type: 'WALLET_SYNC', payload: { rescan: true } });
     expect(synced.node.state).toBe('connected');
-    expect(synced.node.readOnly).toBe(true);
+    expect(synced.node.mode).toBe('electrum');
     expect(synced.node.blockHeight).toBe(412);
+    expect(synced.node.peerCount).toBeNull();
     expect(synced.activeWallet?.balanceGrains).toBe('75000000');
     expect(synced.activeWallet?.nextReceiveIndex).toBe(4);
     expect(synced.activeWalletSync?.utxos).toHaveLength(1);
@@ -1344,16 +1446,20 @@ describe('MillEngine protocol & lock/unlock/auto-lock transitions', () => {
     const exported = await engine.handle({ type: 'WALLET_EXPORT_HISTORY' });
     expect(exported.entries.map((e) => e.txid)).toEqual(['ab'.repeat(32)]);
 
-    // Read-only Explorer bootstrap must reject TX_SEND and guide user to run a full node
-    await expect(
-      engine.handle({
-        type: 'TX_SEND',
-        payload: {
-          toAddress: receive0.address,
-          amountGrains: '10000000',
-        },
-      }),
-    ).rejects.toThrow(/read-only/i);
+    // Default Electrum RPC signs locally and broadcasts TX_SEND without requiring a local node
+    const sent = await engine.handle({
+      type: 'TX_SEND',
+      payload: {
+        toAddress: receive0.address,
+        amountGrains: '10000000',
+        feeRateGrainsPerByte: 1,
+      },
+    });
+    expect(broadcastedTxHex).toMatch(/^[0-9a-f]+$/);
+    expect(sent.txid).toBe('ff'.repeat(32));
+    // Post-broadcast re-sync excludes the outpoint now marked spent_in_mempool
+    expect(sent.status.activeWalletSync?.utxos).toHaveLength(0);
+    expect(sent.status.activeWallet?.balanceGrains).toBe('0');
 
     await engine.handle({ type: 'VAULT_LOCK' });
     await expect(engine.handle({ type: 'WALLET_EXPORT_HISTORY' })).rejects.toThrow(/unlocked/i);

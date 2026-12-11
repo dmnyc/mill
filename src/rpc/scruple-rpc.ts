@@ -44,7 +44,7 @@ export interface ScrupleChainInfo {
   mempoolLen: number;
   mempoolBytes: number;
   utxoCount: number;
-  connectedPeers: number;
+  connectedPeers: number | null;
   network: ScrupleNetwork;
   coinbaseMaturity: number;
   blockRewardGrains: string;

@@ -17,16 +17,16 @@ export { KEYSTORE_SCHEMA_VERSION };
 
 export type ThemeMode = 'dark' | 'light' | 'pitch';
 export type ScrupleNetwork = 'mainnet' | 'testnet' | 'devnet';
-export type NodeProfileMode = 'rpc' | 'explorer-readonly';
+export type NodeProfileMode = 'electrum' | 'rpc';
 
 export interface NodeProfile {
   id: string;
   label: string;
   url: string;
   network: ScrupleNetwork;
-  /** Transport mode: full Scruple JSON-RPC node (default) or read-only Explorer bootstrap. */
+  /** Transport mode: Scruple Electrum JSON-RPC 2.0 (default) or full Scruple node RPC. */
   mode?: NodeProfileMode;
-  /** Optional Scruple RPC `.cookie` hex or static `--rpc-token` auth secret. */
+  /** Optional Scruple RPC `.cookie` hex or static `--rpc-token` auth secret (full node RPC only). */
   rpcToken?: string;
 }
 
@@ -182,23 +182,24 @@ export interface PublicMetadata {
   activePoolId: string;
 }
 
-export const EXPLORER_BOOTSTRAP_NODE_ID = 'explorer-mainnet' as const;
-export const EXPLORER_BOOTSTRAP_URL = 'https://explorer.scruple.money' as const;
+export const ELECTRUM_DEFAULT_NODE_ID = 'electrum-mainnet' as const;
+export const ELECTRUM_DEFAULT_URL = 'https://electrum.scruple.money' as const;
+const LEGACY_EXPLORER_NODE_ID = 'explorer-mainnet' as const;
 
 export const DEFAULT_NODE_PROFILES: NodeProfile[] = [
+  {
+    id: ELECTRUM_DEFAULT_NODE_ID,
+    label: 'Scruple Electrum',
+    url: ELECTRUM_DEFAULT_URL,
+    network: 'mainnet',
+    mode: 'electrum',
+  },
   {
     id: 'local-mainnet',
     label: 'Local Scruple Node',
     url: 'http://127.0.0.1:18332',
     network: 'mainnet',
     mode: 'rpc',
-  },
-  {
-    id: EXPLORER_BOOTSTRAP_NODE_ID,
-    label: 'Scruple Explorer',
-    url: EXPLORER_BOOTSTRAP_URL,
-    network: 'mainnet',
-    mode: 'explorer-readonly',
   },
   {
     id: 'local-testnet',
@@ -241,7 +242,7 @@ export function createDefaultPublicMetadata(): PublicMetadata {
     ambientScene: true,
     autoLockMinutes: 15,
     nodeProfiles: structuredClone(DEFAULT_NODE_PROFILES),
-    activeNodeId: EXPLORER_BOOTSTRAP_NODE_ID,
+    activeNodeId: ELECTRUM_DEFAULT_NODE_ID,
     poolProfiles: structuredClone(DEFAULT_POOL_PROFILES),
     activePoolId: DEFAULT_POOL_PROFILES[0]?.id ?? '',
   };
@@ -816,51 +817,66 @@ export function migratePublicMetadata(raw: unknown): PublicMetadata {
 
   const rawNodeProfiles: NodeProfile[] =
     Array.isArray(raw.nodeProfiles) && raw.nodeProfiles.length > 0
-      ? (raw.nodeProfiles as NodeProfile[]).map((n) => {
-          const id = typeof n.id === 'string' && n.id ? n.id : 'node-custom';
-          const mode: NodeProfileMode =
-            n.mode === 'explorer-readonly' || id === EXPLORER_BOOTSTRAP_NODE_ID
-              ? 'explorer-readonly'
-              : 'rpc';
-          const rawLabel = typeof n.label === 'string' && n.label ? n.label : 'Scruple Node';
-          const label =
-            mode === 'explorer-readonly' && rawLabel === 'Scruple Explorer (Read-Only)'
-              ? 'Scruple Explorer'
-              : rawLabel;
-          return {
-            id,
-            label,
-            url:
-              typeof n.url === 'string' && n.url
-                ? n.url
-                : mode === 'explorer-readonly'
-                  ? EXPLORER_BOOTSTRAP_URL
-                  : 'http://127.0.0.1:18332',
-            network: normalizeNetwork(n.network),
-            mode,
-            ...(mode === 'rpc' && typeof n.rpcToken === 'string' && n.rpcToken.trim()
-              ? { rpcToken: n.rpcToken.trim() }
-              : {}),
-          };
-        })
+      ? (raw.nodeProfiles as Array<Omit<NodeProfile, 'mode'> & { mode?: string }>)
+          .map((n): NodeProfile => {
+            const rawId = typeof n.id === 'string' && n.id ? n.id : 'node-custom';
+            const isLegacyExplorer =
+              rawId === LEGACY_EXPLORER_NODE_ID || n.mode === 'explorer-readonly';
+            if (isLegacyExplorer) {
+              return {
+                id: ELECTRUM_DEFAULT_NODE_ID,
+                label: 'Scruple Electrum',
+                url: ELECTRUM_DEFAULT_URL,
+                network: 'mainnet',
+                mode: 'electrum',
+              };
+            }
+            const mode: NodeProfileMode =
+              n.mode === 'electrum' || rawId === ELECTRUM_DEFAULT_NODE_ID ? 'electrum' : 'rpc';
+            const label =
+              typeof n.label === 'string' && n.label
+                ? n.label
+                : mode === 'electrum'
+                  ? 'Scruple Electrum'
+                  : 'Scruple Node';
+            return {
+              id: rawId,
+              label,
+              url:
+                typeof n.url === 'string' && n.url
+                  ? n.url
+                  : mode === 'electrum'
+                    ? ELECTRUM_DEFAULT_URL
+                    : 'http://127.0.0.1:18332',
+              network: normalizeNetwork(n.network),
+              mode,
+              ...(mode === 'rpc' && typeof n.rpcToken === 'string' && n.rpcToken.trim()
+                ? { rpcToken: n.rpcToken.trim() }
+                : {}),
+            };
+          })
+          .filter((profile, idx, list) => list.findIndex((p) => p.id === profile.id) === idx)
       : defaults.nodeProfiles;
 
-  const nodeProfiles = rawNodeProfiles.some((n) => n.id === EXPLORER_BOOTSTRAP_NODE_ID)
+  const nodeProfiles = rawNodeProfiles.some((n) => n.id === ELECTRUM_DEFAULT_NODE_ID)
     ? rawNodeProfiles
     : [
-        ...rawNodeProfiles,
         {
-          id: EXPLORER_BOOTSTRAP_NODE_ID,
-          label: 'Scruple Explorer',
-          url: EXPLORER_BOOTSTRAP_URL,
+          id: ELECTRUM_DEFAULT_NODE_ID,
+          label: 'Scruple Electrum',
+          url: ELECTRUM_DEFAULT_URL,
           network: 'mainnet' as const,
-          mode: 'explorer-readonly' as const,
+          mode: 'electrum' as const,
         },
+        ...rawNodeProfiles,
       ];
 
+  const migratedActiveNodeId =
+    raw.activeNodeId === LEGACY_EXPLORER_NODE_ID ? ELECTRUM_DEFAULT_NODE_ID : raw.activeNodeId;
   const activeNodeId =
-    typeof raw.activeNodeId === 'string' && nodeProfiles.some((n) => n.id === raw.activeNodeId)
-      ? raw.activeNodeId
+    typeof migratedActiveNodeId === 'string' &&
+    nodeProfiles.some((n) => n.id === migratedActiveNodeId)
+      ? migratedActiveNodeId
       : defaults.activeNodeId;
 
   const poolProfiles =

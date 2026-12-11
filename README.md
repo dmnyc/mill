@@ -27,7 +27,7 @@ Wallets created or restored in Mill use the exact same 24-word BIP-39 recovery p
 ## Highlights
 
 - **Post-Quantum SQIsign L1 in WebAssembly (`crates/scruple-wasm`)** — Full BIP-39 24-word generation & restoration, deterministic `scruple-hd-v1` key derivation (even receive indices `0, 2, 4, …` and odd change indices `1, 3, 5, …`), Bech32m address encoding/validation (`xsl1` / `txsl1` / `dxsl1`), and canonical Scruple UTXO transaction signing running locally in-browser.
-- **Live Scruple Node JSON-RPC Sync** — Connects directly to your local (`127.0.0.1:18332`) or remote Scruple node with `.cookie` or static RPC token (`X-Scruple-Cookie`) authentication, performs automatic HD gap-limit address discovery across receive and change chains, tracks both **spendable** and **immature coinbase** balances in exact `BigInt` grains, lists UTXOs & recent activity, and broadcasts signed transactions.
+- **Scruple Electrum & Local Full Node RPC** — Connects out of the box to `https://electrum.scruple.money` via Scruple Electrum JSON-RPC 2.0 (batched HD gap-limit discovery, live spendable and immature coinbase balances in exact `BigInt` grains, UTXOs, transaction history, and signed transaction broadcast — no local node download required), and also supports switching to your own local (`127.0.0.1:18332`) or remote Scruple full node with `.cookie` or static RPC token (`X-Scruple-Cookie`) authentication.
 - **Hardened Local Vault (`mill-keystore-v2`)** — Envelope-encrypted DEK + PBKDF2-SHA256 (`600,000` iterations) key slots with verifier ciphertext, atomic password rotation (without re-encrypting every secret record), automatic one-cycle `v1 → v2` migration backup, serialized mutation queue, separated public metadata, RAM-only session keys in `storage.session` cleared on lock or auto-lock alarm, and guided 3-word seed backup verification.
 - **Independent Nostr Signer (`window.nostr` · NIP-07 / NIP-44 / NIP-04 / NIP-49)** — Cryptographically independent `secp256k1` Nostr identities (never derived from Scruple seeds) with full NIP-07 web provider (`getPublicKey`, `getRelays`, `signEvent`, `nip44`, `nip04`), per-identity per-origin permissions (ask / trust / block / standing kinds / 15-minute relax windows), human-readable approval popup with inline vault unlock and high-risk kind warnings, and off-thread NIP-49 (`ncryptsec1…`) encryption/decryption.
 - **End-to-End Encrypted & Printable Paper Backups** — Password-encrypted `mill-vault-backup-v1` (`.mill-vault.json`) vault archives with non-destructive additive restore (preserving existing wallets and identities), plus zero-dependency vector PDF 1.4 printable recovery sheets for Scruple 24-word mnemonics and Nostr `nsec` / `ncryptsec` keys.
@@ -36,14 +36,15 @@ Wallets created or restored in Mill use the exact same 24-word BIP-39 recovery p
 - **Wallet-Only Design (No Browser Miner)** — Mill is strictly a wallet and Nostr signer with **no built-in or planned miner**; mining is handled by the native [`scruple`](https://github.com/scruple-money/scruple) node/CLI. Builds are verified by `scripts/check-store-bundle.mjs` to ensure zero mining code or symbols are bundled.
 - **Planned Multisig (Roadmap)** — `xsl2:` multisig descriptors are specified in [PLAN.md](./PLAN.md).
 
-## Run Your Own Local Scruple Node *(Recommended)*
+## Default Electrum RPC & Optional Local Full Node
 
-Out of the box, Mill bootstraps in **read-only mode** via `https://explorer.scruple.money` so new users can immediately view balances, UTXOs, and history before installing a node. However, Explorer mode is **strictly read-only (cannot broadcast transactions)** — Mill displays a clear disclaimer and directs you to download and run your own **[Scruple](https://github.com/scruple-money/scruple)** full node (`http://127.0.0.1:18332`):
+Out of the box, Mill connects to **`https://electrum.scruple.money`** via the Scruple Electrum JSON-RPC 2.0 protocol so new users can immediately view balances, UTXOs, and history **and send XSL** right away without downloading a full node. All private keys and SQIsign L1 transaction signing stay strictly local inside the browser extension — only public address hashes and already-signed transactions are sent to the Electrum server.
 
-- **Enables sending XSL** — broadcasting signed SQIsign transactions requires a Scruple RPC node.
-- **Reduces shared load** on the public Scruple explorer and avoids rate limits or downtime.
-- **Preserves privacy** — your derived HD addresses, UTXO queries, and transaction history never leave your machine.
+For maximum privacy and direct validation, you can optionally switch to your own **[Scruple](https://github.com/scruple-money/scruple)** full node (`http://127.0.0.1:18332`) at any time:
+
+- **Preserves privacy** — your derived HD address hashes, UTXO queries, and transaction history never leave your machine.
 - **Direct verification** — balances and broadcasts go straight to your own validating node.
+- **Independent infrastructure** — no reliance on a shared public Electrum server.
 
 ### Setup
 
