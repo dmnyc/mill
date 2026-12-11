@@ -117,6 +117,65 @@ describe('MillEngine protocol & lock/unlock/auto-lock transitions', () => {
     expect(restored.wallet.backedUpAt).toBe(1_700_000_000_000);
   });
 
+  it('removes a wallet only when unlocked, confirmed, and not the last one', async () => {
+    const localArea = new MemoryStorageArea();
+    const sessionArea = new MemoryStorageArea();
+    const engine = new MillEngine({
+      localArea,
+      sessionArea,
+      kdfIterations: 100_000,
+      now: () => 1_700_000_000_000,
+    });
+    const created = await engine.handle({
+      type: 'VAULT_CREATE',
+      payload: { password: 'remove-wallet-password', walletName: 'Keep Me' },
+    });
+    const keepId = created.status.activeWallet!.id;
+
+    // The only wallet can't be removed.
+    await expect(
+      engine.handle({ type: 'WALLET_REMOVE', payload: { walletId: keepId, confirm: 'DELETE' } }),
+    ).rejects.toThrow(/only wallet/i);
+
+    const added = await engine.handle({ type: 'WALLET_ADD', payload: { walletName: 'Drop Me' } });
+    const dropId = added.wallet.id;
+    expect(added.status.activeWallet?.id).toBe(dropId);
+
+    // The typed confirmation is required.
+    await expect(
+      engine.handle({
+        type: 'WALLET_REMOVE',
+        payload: { walletId: dropId, confirm: 'delete' as 'DELETE' },
+      }),
+    ).rejects.toThrow(/DELETE/);
+    await expect(
+      engine.handle({ type: 'WALLET_REMOVE', payload: { walletId: 'missing', confirm: 'DELETE' } }),
+    ).rejects.toThrow(/not found/i);
+
+    // Removing the active wallet switches to the one that's left.
+    const removed = await engine.handle({
+      type: 'WALLET_REMOVE',
+      payload: { walletId: dropId, confirm: 'DELETE' },
+    });
+    expect(removed.wallets.map((w) => w.id)).toEqual([keepId]);
+    expect(removed.metadata.activeWalletId).toBe(keepId);
+    expect(removed.activeWallet?.id).toBe(keepId);
+
+    // It's gone from the encrypted vault too: still gone after lock and unlock.
+    await engine.handle({ type: 'VAULT_LOCK' });
+    await expect(
+      engine.handle({ type: 'WALLET_REMOVE', payload: { walletId: keepId, confirm: 'DELETE' } }),
+    ).rejects.toThrow(/unlocked/i);
+    const unlocked = await engine.handle({
+      type: 'VAULT_UNLOCK',
+      payload: { password: 'remove-wallet-password' },
+    });
+    expect(unlocked.wallets.map((w) => w.id)).toEqual([keepId]);
+    const vaultJson = JSON.stringify(await localArea.get(null));
+    expect(vaultJson).toContain(keepId);
+    expect(vaultJson).not.toContain(dropId);
+  });
+
   it('auto-locks after inactivity threshold and clears RAM-only session key', async () => {
     const localArea = new MemoryStorageArea();
     const sessionArea = new MemoryStorageArea();

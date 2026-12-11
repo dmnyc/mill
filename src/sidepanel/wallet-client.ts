@@ -533,6 +533,10 @@ class ExtensionWalletClient {
     return this.request({ type: 'WALLET_RENAME', payload: { walletId, name } });
   }
 
+  removeWallet(walletId: string) {
+    return this.request({ type: 'WALLET_REMOVE', payload: { walletId, confirm: 'DELETE' } });
+  }
+
   exportHistory(walletId?: string) {
     return this.request({ type: 'WALLET_EXPORT_HISTORY', payload: { walletId } });
   }
@@ -1042,6 +1046,21 @@ const previewFallbackClient = (() => {
           activeWallet,
           wallets,
           metadata: { ...snapshot.metadata, wallets },
+        };
+        return structuredClone(snapshot) as EngineResponseMap[R['type']];
+      }
+      case 'WALLET_REMOVE': {
+        if (snapshot.wallets.length <= 1) {
+          throw new Error('You can’t remove your only wallet. Reset the vault instead.');
+        }
+        const wallets = snapshot.wallets.filter((w) => w.id !== req.payload.walletId);
+        const activeWallet =
+          wallets.find((w) => w.id === snapshot.activeWallet?.id) ?? wallets[0] ?? null;
+        snapshot = {
+          ...snapshot,
+          activeWallet,
+          wallets,
+          metadata: { ...snapshot.metadata, wallets, activeWalletId: activeWallet?.id ?? null },
         };
         return structuredClone(snapshot) as EngineResponseMap[R['type']];
       }
