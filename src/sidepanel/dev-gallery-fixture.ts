@@ -4,6 +4,7 @@ import type {
   IdentityPermissionsSnapshot,
   NostrIdentitySummary,
   NostrSigningHistoryEntry,
+  ScrupleNetwork,
   ThemeMode,
   WalletHistoryRecord,
   WalletSummary,
@@ -66,6 +67,9 @@ export function buildDevGalleryState(
   const themeParam = params.get('theme');
   const theme: ThemeMode =
     themeParam === 'light' || themeParam === 'pitch' ? themeParam : 'dark';
+  const networkParam = params.get('network');
+  const network: ScrupleNetwork =
+    networkParam === 'testnet' || networkParam === 'devnet' ? networkParam : 'mainnet';
   const now = Date.now();
   const min = 60_000;
   const hr = 60 * min;
@@ -353,8 +357,8 @@ export function buildDevGalleryState(
       activeWalletId: isOnboarding ? null : primaryWallet.id,
       nostrIdentities: isOnboarding ? [] : [primaryIdentity, workIdentity],
       activeNostrId: isOnboarding ? null : primaryIdentity.id,
-      network: 'mainnet',
-      activeNodeId: 'local-mainnet',
+      network,
+      activeNodeId: `local-${network}`,
       nodeProfiles,
     },
     node: {

@@ -897,6 +897,38 @@
   animation: mill-theme-flash 1600ms var(--ease-out) both;
 }
 
+/* Persistent network label centered in the title bar whenever the wallet isn't on mainnet.
+   It unmounts while the theme name flashes, then fades back in. */
+.mill-network-badge {
+  transform: translate(-50%, -50%);
+  animation: mill-network-badge-in var(--dur-medium) var(--ease-out) both;
+  white-space: nowrap;
+  border: 1px solid currentColor;
+  border-radius: var(--radius-chip);
+  padding: 1px 6px;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  line-height: 14px;
+  text-transform: uppercase;
+  color: var(--warning-text);
+  background-color: var(--warning-soft);
+}
+
+.mill-network-badge[data-network="devnet"] {
+  color: var(--accent-earth);
+  background-color: var(--earth-soft);
+}
+
+@keyframes mill-network-badge-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
 @keyframes mill-theme-flash {
   0% {
     opacity: 0;
@@ -1073,7 +1105,8 @@
   }
 
   /* Without motion, show the theme name statically; App removes it on a timer. */
-  .mill-theme-flash {
+  .mill-theme-flash,
+  .mill-network-badge {
     animation: none !important;
     opacity: 1;
   }

@@ -320,6 +320,17 @@ function MillSidePanelShell() {
             >
               <MillLogo className="h-6 w-auto shrink-0" accentStalk />
 
+              {/* Centered network label; steps aside while the theme name flashes. */}
+              {activeNetwork && activeNetwork !== 'mainnet' && !themeFlash && (
+                <span
+                  className="mill-network-badge absolute left-1/2 top-1/2"
+                  data-network={activeNetwork}
+                  title={`Connected to ${activeNetwork}. Coins here have no real value.`}
+                >
+                  {activeNetwork === 'testnet' ? 'Testnet' : 'Devnet'}
+                </span>
+              )}
+
               {themeFlash && (
                 <span
                   key={themeFlash.key}
