@@ -21,7 +21,7 @@ import {
 } from '../lib/dice-entropy';
 import { storageLocalGet } from '../lib/ext';
 import { parkScannedSecret } from '../lib/scanned-secret';
-import { MillSymbol } from '../sidepanel/components/MillLogo';
+import { MillMark } from '../sidepanel/components/MillLogo';
 import { Button } from '../sidepanel/components/ui';
 import { EntropyDiagram } from './EntropyDiagram';
 import { RollStage } from './RollStage';
@@ -147,7 +147,7 @@ export function DiceApp() {
   return (
     <main className="mx-auto w-full max-w-[560px] space-y-5 px-5 py-8">
       <header className="flex items-center gap-3">
-        <MillSymbol className="h-10 w-auto shrink-0" style={{ color: 'var(--accent)' }} />
+        <MillMark className="h-9 w-auto shrink-0" style={{ color: 'var(--accent)' }} />
         <div className="min-w-0">
           <h1 className="text-lg font-semibold tracking-tight" style={{ color: 'var(--text-strong)' }}>
             Roll a recovery phrase

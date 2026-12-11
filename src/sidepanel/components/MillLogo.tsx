@@ -81,6 +81,33 @@ export function MillSymbol({
 }
 
 /**
+ * Compact Mill mark (the app icon's grain): the center kernel and one leaf pair,
+ * about 1:1. Use this wherever the grain symbol stands alone; keep the full
+ * stalk (MillSymbol) for the wordmark.
+ */
+export function MillMark({
+  className = 'h-5 w-auto',
+  ...rest
+}: SVGProps<SVGSVGElement>) {
+  return (
+    <svg
+      xmlns="http://www.w3.org/2000/svg"
+      viewBox="8 6 48 59"
+      fill="none"
+      role="img"
+      aria-label="Mill mark"
+      className={className}
+      {...rest}
+    >
+      <g fill="currentColor">
+        <path d="M32 6 C43 14.5 43 32.5 32 42 C21 32.5 21 14.5 32 6 Z" />
+        <path d="M8 34 C8 54 19.5 65 32 65 C44.5 65 56 54 56 34 C44.5 34 36.2 44.5 35.2 58.2 L28.8 58.2 C27.8 44.5 19.5 34 8 34 Z" />
+      </g>
+    </svg>
+  );
+}
+
+/**
  * Single Mill grain kernel glyph (the top kernel of the grain stalk).
  * Used for compact privacy masks and inline grain indicators.
  */

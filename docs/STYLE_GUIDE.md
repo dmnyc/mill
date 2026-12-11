@@ -65,6 +65,14 @@ collapse into tall, thin columns, and buttons crowd their labels.
 - Keep the brightness and enlarge controls. Dimming cuts glare when a camera reads the code
   straight off the screen, and enlarging helps low-resolution cameras.
 
+## The grain mark
+
+- Wherever the grain symbol stands alone (page headers, the coin face, badges, icons), use the
+  compact three-grain mark: the center kernel and one leaf pair, about 1:1. In React that's
+  `MillMark` from `components/MillLogo.tsx`; as a file it's `public/icons/mill-mark.svg`.
+- Keep the full stalk (`MillSymbol`) for the wordmark only, where it sits beside the name.
+- For a single inline grain, such as privacy masks or amounts, use `MillGrain`.
+
 ## Copy
 
 - US English spelling (color, canceled, gray, …).
