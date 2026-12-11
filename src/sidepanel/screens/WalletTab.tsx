@@ -133,6 +133,11 @@ function splitDecimal(formatted: string): { whole: string; frac: string | null }
   };
 }
 
+/** In the mempool: seen by the node but not yet in a block. */
+function isPendingTx(tx: { blockHeight: number | null; confirmations: number }): boolean {
+  return tx.blockHeight === null || tx.confirmations === 0;
+}
+
 function historyDirectionMeta(direction: WalletHistoryRecord['direction']) {
   switch (direction) {
     case 'mined':
@@ -498,6 +503,18 @@ export function WalletTab({
   });
 
   const formattedImmature = formatScruple(immatureGrains, {
+    unit,
+    showSymbol: true,
+    minDecimals: unit === 'xsl' ? 2 : 0,
+  });
+
+  // Incoming coins seen in the mempool but not yet in a block (not part of the balance yet).
+  const pendingIncomingGrains = history.reduce((sum, tx) => {
+    if (!isPendingTx(tx) || tx.direction !== 'received') return sum;
+    const amt = BigInt(tx.amountGrains);
+    return sum + (amt < 0n ? -amt : amt);
+  }, 0n);
+  const formattedPendingIncoming = formatScruple(pendingIncomingGrains, {
     unit,
     showSymbol: true,
     minDecimals: unit === 'xsl' ? 2 : 0,
@@ -1069,6 +1086,18 @@ export function WalletTab({
                   immature
                 </span>
               ) : null}
+              {pendingIncomingGrains > 0n ? (
+                <span
+                  className="mill-pending-text font-mono text-[10px]"
+                  style={{ color: 'var(--warning-text)' }}
+                >
+                  · +{' '}
+                  <HiddenValue hidden={metadata.hideBalances} size="sm" grains={2}>
+                    <span className="select-text">{formattedPendingIncoming}</span>
+                  </HiddenValue>{' '}
+                  incoming
+                </span>
+              ) : null}
             </div>
           </button>
 
@@ -1400,6 +1429,7 @@ export function WalletTab({
           >
             {history.slice(0, 12).map((tx, index) => {
               const meta = historyDirectionMeta(tx.direction);
+              const pending = isPendingTx(tx);
               const rawGrains = BigInt(tx.amountGrains);
               const absGrains = rawGrains < 0n ? -rawGrains : rawGrains;
               const formattedAmt = formatScruple(absGrains, {
@@ -1415,7 +1445,7 @@ export function WalletTab({
                 >
                   <div className="flex min-w-0 items-center gap-2.5">
                     <div
-                      className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[var(--radius-control)]"
+                      className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-[var(--radius-control)]${pending ? ' mill-attention' : ''}`}
                       style={{ backgroundColor: meta.bg, color: meta.color }}
                     >
                       {tx.direction === 'sent' ? (
@@ -1437,13 +1467,11 @@ export function WalletTab({
                           {meta.label}
                         </span>
                         <span
-                          className="font-mono text-[10px]"
-                          style={{ color: 'var(--text-subtle)' }}
+                          className={`font-mono text-[10px]${pending ? ' mill-pending-text' : ''}`}
+                          style={{ color: pending ? 'var(--warning-text)' : 'var(--text-subtle)' }}
                         >
                           ·{' '}
-                          {tx.confirmations === 0 || tx.blockHeight === null
-                            ? 'Mempool'
-                            : `${tx.confirmations.toLocaleString()} conf`}
+                          {pending ? 'Mempool' : `${tx.confirmations.toLocaleString()} conf`}
                         </span>
                       </div>
                       <div className="mt-0.5 flex items-center gap-1">

@@ -451,7 +451,7 @@ class ExtensionWalletClient {
     return this.request({ type: 'WALLET_MARK_BACKED_UP', payload: { walletId } });
   }
 
-  syncWallet(payload?: { walletId?: string; rescan?: boolean }) {
+  syncWallet(payload?: { walletId?: string; rescan?: boolean; background?: boolean }) {
     return this.request({ type: 'WALLET_SYNC', payload });
   }
 

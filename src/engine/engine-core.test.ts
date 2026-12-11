@@ -136,6 +136,36 @@ describe('MillEngine protocol & lock/unlock/auto-lock transitions', () => {
     expect(restartedStatus.vaultState).toBe('locked');
   });
 
+  it('background wallet syncs do not count as activity for auto-lock', async () => {
+    let clock = 1_700_000_000_000;
+    const engine = new MillEngine({
+      localArea: new MemoryStorageArea(),
+      sessionArea: new MemoryStorageArea(),
+      kdfIterations: 100_000,
+      now: () => clock,
+      // Offline node: the sync itself fails, which is fine; only activity tracking matters here.
+      fetchImpl: (async () => {
+        throw new TypeError('offline');
+      }) as typeof fetch,
+    });
+
+    await engine.handle({ type: 'VAULT_CREATE', payload: { password: 'poll-lock-password' } });
+    await engine.handle({ type: 'SETTINGS_UPDATE', payload: { autoLockMinutes: 5 } });
+
+    // A user-started sync at 4 minutes resets the timer.
+    clock += 4 * 60_000;
+    await engine.handle({ type: 'WALLET_SYNC' });
+    clock += 2 * 60_000;
+    expect((await engine.handle({ type: 'VAULT_AUTO_LOCK_CHECK' })).locked).toBe(false);
+
+    // Panel polls every few seconds afterward, but they never hold the vault open.
+    for (let i = 0; i < 3; i += 1) {
+      clock += 60_000;
+      await engine.handle({ type: 'WALLET_SYNC', payload: { background: true } });
+    }
+    expect((await engine.handle({ type: 'VAULT_AUTO_LOCK_CHECK' })).locked).toBe(true);
+  });
+
   it('restores active RAM session across engine restarts before timeout and updates miner config', async () => {
     const localArea = new MemoryStorageArea();
     const sessionArea = new MemoryStorageArea();

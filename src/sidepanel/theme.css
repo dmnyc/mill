@@ -1020,6 +1020,18 @@
   box-shadow: 0 0 0 1px var(--attention-ring);
 }
 
+/* Text for unconfirmed (mempool) activity: breathes until the transaction lands in a block.
+   Static under reduced motion. */
+@keyframes mill-pending-breathe {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.45;
+  }
+}
+
 /* Motion-enabled spring-bounce entrances & staggered activity cascade */
 @media (prefers-reduced-motion: no-preference) {
   /* Uses backwards fill so finished elements hold no lingering transform layer
@@ -1058,6 +1070,10 @@
 
   .mill-notice {
     animation: mill-bounce-in 290ms var(--ease-out) backwards;
+  }
+
+  .mill-pending-text {
+    animation: mill-pending-breathe 2.8s ease-in-out infinite;
   }
 
   .mill-attention {

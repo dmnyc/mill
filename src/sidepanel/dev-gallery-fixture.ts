@@ -229,6 +229,20 @@ export function buildDevGalleryState(
     },
   ];
 
+  // `&pending=1` adds an unconfirmed (mempool) receive to preview the pending state.
+  if (params.get('pending') === '1') {
+    history.unshift({
+      txid: 'b05f81798b561af20a897fd612a5942c659db94e1f46f7e45fa80100609eada0',
+      direction: 'received',
+      amountGrains: '25000',
+      feeGrains: '4185',
+      blockHeight: null,
+      timestamp: Math.floor((now - 20_000) / 1000),
+      confirmations: 0,
+      coinbase: false,
+    });
+  }
+
   const primaryWallet: WalletSummary = {
     id: 'xsl-w-demo-1',
     name: 'Primary Stash',

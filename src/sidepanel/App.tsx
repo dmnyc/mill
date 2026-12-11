@@ -46,6 +46,16 @@ const THEME_NAMES: Record<ThemeMode, string> = {
 };
 const THEME_FLASH_MS = 1600;
 
+/**
+ * Background re-sync cadence while the panel is open and unlocked, so incoming coins show up
+ * from the mempool without a manual refresh. Faster while something is still unconfirmed;
+ * slower against the public explorer, whose discovery is one request per address.
+ */
+const POLL_MS = {
+  rpc: { idle: 10_000, pending: 5_000 },
+  explorer: { idle: 45_000, pending: 20_000 },
+} as const;
+
 /** Header quick toggle cycles Umber → Vellum → Pitch → Umber. */
 const THEME_CYCLE: Record<ThemeMode, { next: ThemeMode; label: string }> = {
   dark: { next: 'light', label: 'Light Vellum' },
@@ -188,6 +198,35 @@ function MillSidePanelShell() {
       // Sync errors are surfaced via STATE_CHANGED snapshot on node/activeWalletSync.
     });
   }, [vaultState, activeWalletId, activeNodeKey, activeNetwork]);
+
+  const hasPendingTx = Boolean(
+    status?.activeWalletSync?.history.some((tx) => tx.blockHeight === null || tx.confirmations === 0),
+  );
+  const pollMs =
+    POLL_MS[activeNodeProfile?.mode === 'explorer-readonly' ? 'explorer' : 'rpc'][
+      hasPendingTx ? 'pending' : 'idle'
+    ];
+
+  // Keep the active wallet fresh while the panel is visible. Background syncs don't count as
+  // activity for auto-lock and don't spin the refresh button.
+  useEffect(() => {
+    if (vaultState !== 'unlocked' || !activeWalletId || !activeNodeKey) return;
+    const poll = () => {
+      if (document.visibilityState !== 'visible') return;
+      void walletClient.syncWallet({ walletId: activeWalletId, background: true }).catch(() => {
+        // Errors surface through the STATE_CHANGED snapshot.
+      });
+    };
+    const timer = window.setInterval(poll, pollMs);
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') poll();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [vaultState, activeWalletId, activeNodeKey, pollMs]);
 
   const handleUpdateSettings = useCallback(
     async (patch: SettingsPatch) => {
