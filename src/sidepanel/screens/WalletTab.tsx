@@ -891,7 +891,7 @@ export function WalletTab({
                   {activeWallet?.name ?? 'Wallet'}
                 </span>
 
-                <div className="overflow-x-auto">
+                <div className="overflow-x-auto overflow-y-hidden">
                   <HiddenValue hidden={metadata.hideBalances} size="sm" grains={4}>
                     <span className="mill-telemetry inline-flex items-baseline gap-1.5 whitespace-nowrap select-text">
                       <span className="mill-balance-amount font-semibold tracking-tight">
@@ -1031,7 +1031,11 @@ export function WalletTab({
             title={`Tap to switch between ${XSL_GLYPH} ${XSL_TICKER} and grains`}
             className="mill-tactile group block w-full min-w-0 py-1 text-left cursor-pointer rounded-[var(--radius-control)] focus-visible:outline-offset-4"
           >
-            <div className="overflow-x-auto">
+            {/* Scrolls sideways only for very long balances. overflow-x alone would make
+                it scroll vertically too (the fallback ℈ glyph is a hair taller than the
+                line), so the wheel could nudge the number; the padding keeps the glyph
+                from being clipped. */}
+            <div className="-my-1 overflow-x-auto overflow-y-hidden py-1">
               <HiddenValue hidden={metadata.hideBalances} size="lg" grains={5}>
                 <span className="mill-telemetry inline-flex items-baseline gap-1.5 whitespace-nowrap select-text">
                   <span className="mill-balance-amount font-semibold tracking-tight">
