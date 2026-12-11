@@ -1080,7 +1080,7 @@ export function WalletTab({
                   className="font-mono text-[10px]"
                   style={{ color: 'var(--warning-text)' }}
                 >
-                  · +{' '}
+                  +{' '}
                   <HiddenValue hidden={metadata.hideBalances} size="sm" grains={2}>
                     <span className="select-text">{formattedImmature}</span>
                   </HiddenValue>{' '}
@@ -1092,7 +1092,7 @@ export function WalletTab({
                   className="mill-pending-text font-mono text-[10px]"
                   style={{ color: 'var(--warning-text)' }}
                 >
-                  · +{' '}
+                  +{' '}
                   <HiddenValue hidden={metadata.hideBalances} size="sm" grains={2}>
                     <span className="select-text">{formattedPendingIncoming}</span>
                   </HiddenValue>{' '}
@@ -1104,7 +1104,7 @@ export function WalletTab({
                   className="mill-pending-text font-mono text-[10px]"
                   style={{ color: 'var(--warning-text)' }}
                 >
-                  · +{' '}
+                  +{' '}
                   <HiddenValue hidden={metadata.hideBalances} size="sm" grains={2}>
                     <span className="select-text">{formattedPendingChange}</span>
                   </HiddenValue>{' '}
