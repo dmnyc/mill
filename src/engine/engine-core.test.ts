@@ -166,6 +166,34 @@ describe('MillEngine protocol & lock/unlock/auto-lock transitions', () => {
     expect((await engine.handle({ type: 'VAULT_AUTO_LOCK_CHECK' })).locked).toBe(true);
   });
 
+  it('tells the panel the vault is locked when a restarted engine finds the session expired', async () => {
+    const localArea = new MemoryStorageArea();
+    const sessionArea = new MemoryStorageArea();
+    let clock = 1_700_000_000_000;
+    const opts = { localArea, sessionArea, kdfIterations: 100_000, now: () => clock };
+
+    const first = new MillEngine(opts);
+    await first.handle({ type: 'VAULT_CREATE', payload: { password: 'restart-lock-pass' } });
+    await first.handle({ type: 'SETTINGS_UPDATE', payload: { autoLockMinutes: 5 } });
+
+    // Chrome stops the idle background worker; it restarts after the session has expired.
+    clock += 6 * 60_000;
+    const restarted = new MillEngine(opts);
+    const events: EngineEvent[] = [];
+    restarted.subscribe((ev) => events.push(ev));
+
+    // The panel still shows the unlocked wallet and tries to send.
+    await expect(
+      restarted.handle({
+        type: 'TX_SEND',
+        payload: { toAddress: 'txsl1placeholder', amountGrains: '10000000' },
+      }),
+    ).rejects.toThrow(/unlocked/i);
+
+    const lastState = events.filter((e) => e.type === 'STATE_CHANGED').at(-1);
+    expect(lastState?.type === 'STATE_CHANGED' && lastState.snapshot.vaultState).toBe('locked');
+  });
+
   it('restores active RAM session across engine restarts before timeout and updates miner config', async () => {
     const localArea = new MemoryStorageArea();
     const sessionArea = new MemoryStorageArea();

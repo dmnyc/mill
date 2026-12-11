@@ -1036,6 +1036,21 @@ export class MillEngine {
     request: R,
   ): Promise<EngineResponseMap[R['type']]> {
     await this.init();
+    try {
+      return await this.handleRequest(request);
+    } catch (err) {
+      // A request failed while the vault is locked (e.g. it auto-locked while the background
+      // worker was asleep): broadcast the real state so an open panel leaves its stale view.
+      if (this.vaultExists && this.metadata && this.getVaultState() === 'locked') {
+        this.emit({ type: 'STATE_CHANGED', snapshot: this.getStatusSnapshot() });
+      }
+      throw err;
+    }
+  }
+
+  private async handleRequest<R extends EngineRequest>(
+    request: R,
+  ): Promise<EngineResponseMap[R['type']]> {
 
     // Compile-time dead-code eliminated in `store` builds (zero miner handlers in output).
     if (__MILL_MINING__) {

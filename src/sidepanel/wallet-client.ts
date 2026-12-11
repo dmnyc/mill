@@ -62,6 +62,8 @@ class ExtensionWalletClient {
   private lastPrompts: PendingNostrPromptView[] = [];
   private reqCounter = 0;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Set once a port has dropped, so the next connect re-reads engine state. */
+  private needsResync = false;
   private visibilityBound = false;
   private cachedWindowId: number | null = null;
 
@@ -101,7 +103,27 @@ class ExtensionWalletClient {
       if (this.port) {
         this.sendUiHello(this.port);
       }
+      // The vault may have auto-locked while the panel was hidden.
+      if (document.visibilityState === 'visible') this.resyncStatus();
     });
+  }
+
+  /**
+   * Re-read engine state and hand it to subscribers as a STATE_CHANGED event. Chrome stops the
+   * background worker when idle; a restarted engine may come back locked (the session expired
+   * while it was asleep) without emitting anything, so the panel must ask instead of assuming.
+   */
+  private resyncStatus(): void {
+    if (this.listeners.size === 0) return;
+    void this.request({ type: 'WALLET_STATUS' })
+      .then((snapshot) => {
+        for (const listener of this.listeners) {
+          listener({ type: 'STATE_CHANGED', snapshot });
+        }
+      })
+      .catch(() => {
+        // Next reconnect or interaction retries.
+      });
   }
 
   private scheduleReconnect(): void {
@@ -197,8 +219,14 @@ class ExtensionWalletClient {
         entry.reject(new Error('Background connection closed. Please retry.'));
         this.pendingPromptActions.delete(id);
       }
+      this.needsResync = true;
       this.scheduleReconnect();
     });
+
+    if (this.needsResync) {
+      this.needsResync = false;
+      queueMicrotask(() => this.resyncStatus());
+    }
 
     return port;
   }
