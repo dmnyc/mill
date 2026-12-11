@@ -34,6 +34,7 @@ import type {
 import { requestHostPermissionForUrl } from '../../lib/ext';
 import { useBlankSheetDownload } from '../components/BlankSheetPrompt';
 import { RecoveryWords } from '../components/RecoveryWords';
+import { RemoveWalletModal } from '../components/RemoveWalletModal';
 import { SecretQr } from '../components/QrDisplay';
 import { encodeStandardSeedQr } from '../../lib/seed-qr';
 import { useToast } from '../components/Toast';
@@ -162,6 +163,7 @@ export function SettingsTab({
   const [syncBusy, setSyncBusy] = useState(false);
   const [llmPromptExpanded, setLlmPromptExpanded] = useState(false);
   const [wordsModalOpen, setWordsModalOpen] = useState(false);
+  const [removeWalletOpen, setRemoveWalletOpen] = useState(false);
   const [exportedWords, setExportedWords] = useState<string[]>([]);
   const [resetModalOpen, setResetModalOpen] = useState(false);
   const [resetBusy, setResetBusy] = useState(false);
@@ -1045,6 +1047,28 @@ export function SettingsTab({
             </span>
             <ChevronRight className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--text-subtle)' }} />
           </button>
+
+          <button
+            type="button"
+            onClick={() => setRemoveWalletOpen(true)}
+            disabled={status.wallets.length <= 1}
+            className="mill-row-interactive w-full py-2.5 px-1 flex items-center justify-between gap-3 text-left cursor-pointer disabled:cursor-not-allowed disabled:opacity-60"
+          >
+            <span className="inline-flex items-center gap-2.5 min-w-0">
+              <Trash2 className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--danger-text)' }} />
+              <span className="min-w-0">
+                <span className="block text-xs font-medium" style={{ color: 'var(--text-strong)' }}>
+                  Remove a wallet
+                </span>
+                <span className="block text-[11px]" style={{ color: 'var(--text-subtle)' }}>
+                  {status.wallets.length <= 1
+                    ? 'Your only wallet; use Reset vault instead'
+                    : 'Delete one wallet’s keys from this browser'}
+                </span>
+              </span>
+            </span>
+            <ChevronRight className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--text-subtle)' }} />
+          </button>
         </div>
 
         <div className="grid grid-cols-2 gap-2 pt-0.5">
@@ -1410,6 +1434,14 @@ export function SettingsTab({
           </div>
         </form>
       </Modal>
+
+      <RemoveWalletModal
+        open={removeWalletOpen}
+        wallets={status.wallets}
+        activeWalletId={status.activeWallet?.id ?? null}
+        onClose={() => setRemoveWalletOpen(false)}
+        onRemoved={onStatusChange}
+      />
 
       <Modal
         open={resetModalOpen}

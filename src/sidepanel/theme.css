@@ -617,6 +617,14 @@
   box-shadow: 0 0 0 3px var(--danger-soft);
 }
 
+.mill-wallet-menu {
+  background-color: var(--surface-card);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-inset);
+  box-shadow: var(--toast-shadow);
+  animation: mill-network-badge-in var(--dur-fast) var(--ease-out) backwards;
+}
+
 .mill-row-interactive {
   transition: background-color var(--dur-quick) var(--ease-out);
 }

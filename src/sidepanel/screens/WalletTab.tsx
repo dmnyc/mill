@@ -14,7 +14,6 @@ import {
   EyeOff,
   KeyRound,
   Link2,
-  Pencil,
   Plus,
   RefreshCw,
   ScanLine,
@@ -58,6 +57,7 @@ import {
 } from '../../lib/ext';
 import { BlankSheetPrompt } from '../components/BlankSheetPrompt';
 import { HiddenValue } from '../components/HiddenValue';
+import { WalletSwitcher } from '../components/WalletSwitcher';
 import { MillGrain } from '../components/MillLogo';
 import {
   NewPhraseSource,
@@ -983,62 +983,29 @@ export function WalletTab({
         <section ref={heroRef} className="mill-hero p-4">
           {/* Top Row: Wallet selector + quiet sync */}
           <div className="flex items-center justify-between gap-2 pb-4">
-            <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto">
-              {wallets.length > 1 ? (
-                wallets.map((w) => {
-                  const active = w.id === activeWallet?.id;
-                  return (
-                    <button
-                      key={w.id}
-                      type="button"
-                      tabIndex={heroCollapsed ? -1 : 0}
-                      onClick={() => void handleSelectWallet(w.id)}
-                      className="mill-tactile shrink-0 rounded-[var(--radius-chip)] border px-2 py-1 text-[11px] font-medium transition-colors cursor-pointer"
-                      style={{
-                        backgroundColor: active ? 'var(--accent-soft)' : 'transparent',
-                        borderColor: active ? 'var(--accent-border)' : 'var(--border-default)',
-                        color: active ? 'var(--accent-strong)' : 'var(--text-secondary)',
-                      }}
-                    >
-                      {w.name}
-                    </button>
-                  );
+            <WalletSwitcher
+              wallets={wallets}
+              activeId={activeWallet?.id ?? null}
+              hideBalances={metadata.hideBalances}
+              formatBalance={(grains) =>
+                formatScruple(grains, {
+                  unit,
+                  showSymbol: true,
+                  minDecimals: unit === 'xsl' ? 2 : 0,
                 })
-              ) : (
-                <span
-                  className="truncate text-xs font-medium"
-                  style={{ color: 'var(--text-secondary)' }}
-                >
-                  {activeWallet?.name ?? 'Wallet'}
-                </span>
-              )}
-              {activeWallet ? (
-                <IconButton
-                  quiet
-                  label={`Rename ${activeWallet.name}`}
-                  tabIndex={heroCollapsed ? -1 : 0}
-                  onClick={() => {
-                    setRenameValue(activeWallet.name);
-                    setRenameOpen(true);
-                  }}
-                  className="h-6 w-6 shrink-0"
-                >
-                  <Pencil className="h-3 w-3" />
-                </IconButton>
-              ) : null}
-              <IconButton
-                quiet
-                label="Add or import wallet"
-                tabIndex={heroCollapsed ? -1 : 0}
-                onClick={() => {
-                  setAddName(`Wallet ${wallets.length + 1}`);
-                  setAddWalletOpen(true);
-                }}
-                className="h-6 w-6 shrink-0"
-              >
-                <Plus className="h-3.5 w-3.5" />
-              </IconButton>
-            </div>
+              }
+              onSelect={(id) => void handleSelectWallet(id)}
+              onRename={() => {
+                if (!activeWallet) return;
+                setRenameValue(activeWallet.name);
+                setRenameOpen(true);
+              }}
+              onAdd={() => {
+                setAddName(`Wallet ${wallets.length + 1}`);
+                setAddWalletOpen(true);
+              }}
+              tabIndex={heroCollapsed ? -1 : 0}
+            />
 
             <IconButton
               quiet

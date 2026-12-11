@@ -370,6 +370,8 @@ export type EngineRequest =
   | { type: 'WALLET_EXPORT_WORDS'; payload?: { walletId?: string } }
   | { type: 'WALLET_MARK_BACKED_UP'; payload?: { walletId?: string } }
   | { type: 'WALLET_RENAME'; payload: { walletId: string; name: string } }
+  /** `confirm` must be the literal 'DELETE', typed by the user in Settings. */
+  | { type: 'WALLET_REMOVE'; payload: { walletId: string; confirm: 'DELETE' } }
   | { type: 'WALLET_EXPORT_HISTORY'; payload?: { walletId?: string } }
   | {
       type: 'WALLET_SYNC';
@@ -599,6 +601,7 @@ export interface EngineResponseMap {
   };
   WALLET_MARK_BACKED_UP: EngineStatusSnapshot;
   WALLET_RENAME: EngineStatusSnapshot;
+  WALLET_REMOVE: EngineStatusSnapshot;
   WALLET_EXPORT_HISTORY: WalletHistoryExport;
   WALLET_SYNC: EngineStatusSnapshot;
   ADDRESS_VALIDATE: AddressValidationResult;

@@ -1589,6 +1589,41 @@ export class MillEngine {
         return status as EngineResponseMap[R['type']];
       }
 
+      case 'WALLET_REMOVE': {
+        if (this.getVaultState() !== 'unlocked' || !this.unlockedPayload || !this.sessionKey) {
+          throw new Error('Vault must be unlocked to remove a wallet');
+        }
+        if (request.payload.confirm !== 'DELETE') {
+          throw new Error('Type DELETE to confirm removing this wallet');
+        }
+        await this.touchActivity();
+        const walletId = request.payload.walletId;
+        const wallets = this.unlockedPayload.scrupleWallets;
+        if (!wallets.some((w) => w.id === walletId)) {
+          throw new Error(`Wallet not found: ${walletId}`);
+        }
+        if (wallets.length <= 1) {
+          throw new Error('You can’t remove your only wallet. Reset the vault instead.');
+        }
+        if (this.activeSyncPromises.has(walletId)) {
+          throw new Error('This wallet is syncing. Try again in a moment.');
+        }
+        this.unlockedPayload.scrupleWallets = wallets.filter((w) => w.id !== walletId);
+        // The store falls back to the first remaining wallet if this one was active.
+        this.metadata = await this.store.persistUnlockedPayload(
+          this.unlockedPayload,
+          this.sessionKey,
+          this.now(),
+        );
+        this.walletSyncById.delete(walletId);
+        for (const key of this.derivedAddressCache.keys()) {
+          if (key.startsWith(`${walletId}|`)) this.derivedAddressCache.delete(key);
+        }
+        const status = this.getStatusSnapshot();
+        this.emit({ type: 'STATE_CHANGED', snapshot: status });
+        return status as EngineResponseMap[R['type']];
+      }
+
       case 'ADDRESS_VALIDATE': {
         const res = await validateScrupleAddress(
           request.payload.address,
