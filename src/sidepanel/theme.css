@@ -1262,6 +1262,15 @@
   transition: transform 900ms cubic-bezier(0.2, 0.9, 0.25, 1.05);
 }
 
+/* Vellum's accent is a deep bronze (dark enough for text on a light page), which
+   makes a muddy coin with unreadable lettering. Use a bright brass instead. */
+[data-theme="light"] .mill-coin {
+  --coin-light: #fbf0cf;
+  --coin-body: #dcb766;
+  --coin-shade: #a8813a;
+  --coin-ink: #6b4f1c;
+}
+
 /* Stacked discs form the edge; conic stripes make it reeded like a real coin. */
 .mill-coin-edge {
   position: absolute;
@@ -1341,6 +1350,25 @@
   text-transform: uppercase;
   filter: drop-shadow(-1px -1px 0 color-mix(in srgb, var(--coin-light) 75%, transparent))
     drop-shadow(1px 1.5px 0 color-mix(in srgb, black 35%, transparent));
+}
+
+/* The ℈ comes from a fallback font (the app fonts don't include it), which draws it
+   thin; a matching stroke thickens it to the weight of the grain mark on tails. */
+/* Same-height slot for each face's symbol, so HEADS and TAILS sit on one baseline. */
+.mill-coin-emblem {
+  display: flex;
+  height: 44px;
+  align-items: center;
+  justify-content: center;
+}
+
+.mill-coin-glyph {
+  font-size: 52px;
+  font-weight: 800;
+  line-height: 0.8;
+  letter-spacing: 0;
+  -webkit-text-stroke: 1.6px currentColor;
+  paint-order: stroke fill;
 }
 
 .mill-roll-shadow {
