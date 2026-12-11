@@ -1607,6 +1607,8 @@ export class MillEngine {
           }
         }
 
+        // Sort before truncating so the oldest entries are the ones dropped.
+        entries = sortHistoryNewestFirst(entries);
         if (entries.length > HISTORY_EXPORT_MAX_ENTRIES) {
           entries = entries.slice(0, HISTORY_EXPORT_MAX_ENTRIES);
           truncated = true;
@@ -1616,7 +1618,7 @@ export class MillEngine {
           walletName: wallet.name,
           network: this.metadata!.network,
           exportedAt: this.now(),
-          entries: sortHistoryNewestFirst(entries),
+          entries,
           truncated,
         };
         return res as EngineResponseMap[R['type']];
@@ -3121,18 +3123,37 @@ export class MillEngine {
         const prevNetwork = this.metadata!.network;
         const patch: SettingsPatch = { ...request.payload };
 
-        // Auto-select a matching node profile when switching networks without explicit activeNodeId.
+        const prevActiveNodeId = this.metadata!.activeNodeId;
+        const profiles = patch.nodeProfiles ?? this.metadata!.nodeProfiles;
+        const lastActiveNodeIds = { ...(this.metadata!.lastActiveNodeIds ?? {}) };
+        if (profiles.some((n) => n.id === prevActiveNodeId && n.network === prevNetwork)) {
+          lastActiveNodeIds[prevNetwork] = prevActiveNodeId;
+        }
+
+        // Auto-select a node profile when switching networks without explicit activeNodeId.
+        // Restore the node last used on that network so a local-node user is never silently
+        // moved onto a public server; fall back to the first matching profile.
         if (patch.network && !patch.activeNodeId) {
-          const profiles = patch.nodeProfiles ?? this.metadata!.nodeProfiles;
-          const matchingNode = profiles.find((n) => n.network === patch.network);
+          const remembered = lastActiveNodeIds[patch.network];
+          const matchingNode =
+            (remembered
+              ? profiles.find((n) => n.id === remembered && n.network === patch.network)
+              : undefined) ?? profiles.find((n) => n.network === patch.network);
           if (matchingNode) {
             patch.activeNodeId = matchingNode.id;
           }
         }
 
+        const nextNetwork = patch.network ?? prevNetwork;
+        const nextActiveNodeId = patch.activeNodeId ?? prevActiveNodeId;
+        if (profiles.some((n) => n.id === nextActiveNodeId && n.network === nextNetwork)) {
+          lastActiveNodeIds[nextNetwork] = nextActiveNodeId;
+        }
+
         this.metadata = await this.store.savePublicMetadata({
           ...this.metadata!,
           ...patch,
+          lastActiveNodeIds,
         });
 
         if (patch.network && patch.network !== prevNetwork) {

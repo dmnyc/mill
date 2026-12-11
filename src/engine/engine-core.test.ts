@@ -284,6 +284,46 @@ describe('MillEngine protocol & lock/unlock/auto-lock transitions', () => {
     expect(lastState?.type === 'STATE_CHANGED' && lastState.snapshot.vaultState).toBe('locked');
   });
 
+  it('restores the last node used on a network when switching networks back', async () => {
+    const engine = new MillEngine({
+      localArea: new MemoryStorageArea(),
+      sessionArea: new MemoryStorageArea(),
+      kdfIterations: 100_000,
+    });
+    const created = await engine.handle({
+      type: 'VAULT_CREATE',
+      payload: { password: 'network-roundtrip-pass', walletName: 'Roundtrip' },
+    });
+    expect(created.status.metadata.activeNodeId).toBe('electrum-mainnet');
+
+    // Local-node user: testnet and back must not land on public Electrum.
+    await engine.handle({ type: 'SETTINGS_UPDATE', payload: { activeNodeId: 'local-mainnet' } });
+    const onTestnet = await engine.handle({
+      type: 'SETTINGS_UPDATE',
+      payload: { network: 'testnet' },
+    });
+    expect(onTestnet.metadata.activeNodeId).toBe('local-testnet');
+    const backOnMainnet = await engine.handle({
+      type: 'SETTINGS_UPDATE',
+      payload: { network: 'mainnet' },
+    });
+    expect(backOnMainnet.metadata.activeNodeId).toBe('local-mainnet');
+
+    // Electrum user: testnet and back returns to Electrum, not the local node.
+    await engine.handle({ type: 'SETTINGS_UPDATE', payload: { activeNodeId: 'electrum-mainnet' } });
+    await engine.handle({ type: 'SETTINGS_UPDATE', payload: { network: 'devnet' } });
+    const restored = await engine.handle({
+      type: 'SETTINGS_UPDATE',
+      payload: { network: 'mainnet' },
+    });
+    expect(restored.metadata.activeNodeId).toBe('electrum-mainnet');
+    expect(restored.metadata.lastActiveNodeIds).toMatchObject({
+      mainnet: 'electrum-mainnet',
+      testnet: 'local-testnet',
+      devnet: 'local-devnet',
+    });
+  });
+
   it('restores active RAM session across engine restarts before timeout and updates miner config', async () => {
     const localArea = new MemoryStorageArea();
     const sessionArea = new MemoryStorageArea();

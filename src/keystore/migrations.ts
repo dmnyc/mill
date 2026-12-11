@@ -180,6 +180,8 @@ export interface PublicMetadata {
   activeNodeId: string;
   poolProfiles: PoolProfile[];
   activePoolId: string;
+  /** Last node selected on each network, so switching networks back restores it. */
+  lastActiveNodeIds?: Partial<Record<ScrupleNetwork, string>>;
 }
 
 export const ELECTRUM_DEFAULT_NODE_ID = 'electrum-mainnet' as const;
@@ -888,6 +890,17 @@ export function migratePublicMetadata(raw: unknown): PublicMetadata {
       ? raw.activePoolId
       : poolProfiles[0]?.id ?? '';
 
+  const lastActiveNodeIds: Partial<Record<ScrupleNetwork, string>> = {};
+  if (raw.lastActiveNodeIds && typeof raw.lastActiveNodeIds === 'object') {
+    for (const [net, id] of Object.entries(raw.lastActiveNodeIds as Record<string, unknown>)) {
+      const migratedId = id === LEGACY_EXPLORER_NODE_ID ? ELECTRUM_DEFAULT_NODE_ID : id;
+      const profile = nodeProfiles.find((n) => n.id === migratedId);
+      if (profile && profile.network === net) {
+        lastActiveNodeIds[profile.network] = profile.id;
+      }
+    }
+  }
+
   return {
     schemaVersion: KEYSTORE_SCHEMA_VERSION,
     wallets,
@@ -904,6 +917,7 @@ export function migratePublicMetadata(raw: unknown): PublicMetadata {
     activeNodeId,
     poolProfiles,
     activePoolId,
+    ...(Object.keys(lastActiveNodeIds).length > 0 ? { lastActiveNodeIds } : {}),
   };
 }
 

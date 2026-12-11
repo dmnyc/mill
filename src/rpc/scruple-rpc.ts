@@ -185,6 +185,7 @@ export async function callScrupleRpc<T = unknown>(
       signal: controller.signal,
     });
   } catch (err) {
+    clearTimeout(timer);
     if (err instanceof Error && err.name === 'AbortError') {
       throw new ScrupleRpcError('TIMEOUT', `Node timed out after ${Math.round(timeoutMs / 1000)}s (${config.url})`);
     }
@@ -192,11 +193,10 @@ export async function callScrupleRpc<T = unknown>(
       'OFFLINE',
       `Unable to reach Scruple node at ${config.url}. Check that your node is running and reachable.`,
     );
-  } finally {
-    clearTimeout(timer);
   }
 
   if (response.status === 401 || response.status === 403) {
+    clearTimeout(timer);
     throw new ScrupleRpcError(
       'UNAUTHORIZED',
       'RPC authentication required. Paste or load your Scruple node .cookie token in Settings.',
@@ -207,8 +207,13 @@ export async function callScrupleRpc<T = unknown>(
   let bodyText: string;
   try {
     bodyText = await response.text();
-  } catch {
+  } catch (err) {
+    if (err instanceof Error && err.name === 'AbortError') {
+      throw new ScrupleRpcError('TIMEOUT', `Node timed out after ${Math.round(timeoutMs / 1000)}s (${config.url})`);
+    }
     throw new ScrupleRpcError('HTTP_ERROR', `Failed to read RPC response (HTTP ${response.status})`, response.status);
+  } finally {
+    clearTimeout(timer);
   }
 
   let envelope: RawRpcEnvelope<T>;

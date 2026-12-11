@@ -77,6 +77,11 @@ function toGrainsString(raw: unknown, options: ToGrainsOptions = {}): string {
   return '0';
 }
 
+function requireNonNegativeInt(raw: unknown, fieldLabel: string): number {
+  if (typeof raw === 'number' && Number.isSafeInteger(raw) && raw >= 0) return raw;
+  throw new ScrupleRpcError('RPC_ERROR', `Malformed ${fieldLabel} from Electrum server`);
+}
+
 function normalizeDirection(
   coinbase: boolean,
   signedAmount: bigint,
@@ -139,6 +144,7 @@ async function postElectrumPayload(
         signal: controller.signal,
       });
     } catch (err) {
+      clearTimeout(timer);
       if (err instanceof Error && err.name === 'AbortError') {
         throw new ScrupleRpcError(
           'TIMEOUT',
@@ -149,11 +155,10 @@ async function postElectrumPayload(
         'OFFLINE',
         `Unable to reach Scruple Electrum server at ${base}. Check your internet connection or switch nodes in Settings.`,
       );
-    } finally {
-      clearTimeout(timer);
     }
 
     if (response.status === 429) {
+      clearTimeout(timer);
       if (attempt < MAX_RATE_LIMIT_RETRIES) {
         await sleep(parseRetryAfterMs(response));
         continue;
@@ -166,6 +171,7 @@ async function postElectrumPayload(
     }
 
     if (response.status === 401 || response.status === 403) {
+      clearTimeout(timer);
       throw new ScrupleRpcError(
         'UNAUTHORIZED',
         `Electrum server rejected request (HTTP ${response.status})`,
@@ -176,12 +182,20 @@ async function postElectrumPayload(
     let bodyText: string;
     try {
       bodyText = await response.text();
-    } catch {
+    } catch (err) {
+      if (err instanceof Error && err.name === 'AbortError') {
+        throw new ScrupleRpcError(
+          'TIMEOUT',
+          `Electrum server timed out after ${Math.round(timeoutMs / 1000)}s (${base})`,
+        );
+      }
       throw new ScrupleRpcError(
         'HTTP_ERROR',
         `Failed to read Electrum response (HTTP ${response.status})`,
         response.status,
       );
+    } finally {
+      clearTimeout(timer);
     }
 
     let parsed: unknown;
@@ -318,6 +332,7 @@ async function fetchElectrumHealth(config: ScrupleRpcConfig): Promise<Record<str
         signal: controller.signal,
       });
     } catch (err) {
+      clearTimeout(timer);
       if (err instanceof Error && err.name === 'AbortError') {
         throw new ScrupleRpcError(
           'TIMEOUT',
@@ -328,11 +343,10 @@ async function fetchElectrumHealth(config: ScrupleRpcConfig): Promise<Record<str
         'OFFLINE',
         `Unable to reach Scruple Electrum server at ${base}. Check your internet connection or switch nodes in Settings.`,
       );
-    } finally {
-      clearTimeout(timer);
     }
 
     if (response.status === 429) {
+      clearTimeout(timer);
       if (attempt < MAX_RATE_LIMIT_RETRIES) {
         await sleep(parseRetryAfterMs(response));
         continue;
@@ -345,6 +359,7 @@ async function fetchElectrumHealth(config: ScrupleRpcConfig): Promise<Record<str
     }
 
     if (response.status === 401 || response.status === 403) {
+      clearTimeout(timer);
       throw new ScrupleRpcError(
         'UNAUTHORIZED',
         `Electrum server rejected request (HTTP ${response.status})`,
@@ -355,12 +370,20 @@ async function fetchElectrumHealth(config: ScrupleRpcConfig): Promise<Record<str
     let bodyText: string;
     try {
       bodyText = await response.text();
-    } catch {
+    } catch (err) {
+      if (err instanceof Error && err.name === 'AbortError') {
+        throw new ScrupleRpcError(
+          'TIMEOUT',
+          `Electrum server timed out after ${Math.round(timeoutMs / 1000)}s (${base})`,
+        );
+      }
       throw new ScrupleRpcError(
         'HTTP_ERROR',
         `Failed to read Electrum health response (HTTP ${response.status})`,
         response.status,
       );
+    } finally {
+      clearTimeout(timer);
     }
 
     let parsed: unknown;
@@ -411,6 +434,18 @@ async function fetchElectrumHealth(config: ScrupleRpcConfig): Promise<Record<str
   throw new ScrupleRpcError('RPC_ERROR', 'Electrum server rate limit exceeded. Try again shortly.', 429);
 }
 
+const DEFAULT_DUST_FLOOR_GRAINS = '5000';
+
+/** Parse a positive grain amount, falling back when it is missing, malformed, or zero. */
+function positiveGrainsOr(raw: unknown, fallback: string): string {
+  try {
+    const parsed = toGrainsString(raw, { strict: true });
+    return BigInt(parsed) > 0n ? parsed : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
 export interface ElectrumServerFeatures {
   genesisHash: string;
   network: ScrupleNetwork;
@@ -450,7 +485,7 @@ export async function electrumGetInfo(
       coinbaseMaturity:
         typeof features.coinbase_maturity === 'number' ? features.coinbase_maturity : 24,
       blockRewardGrains: toGrainsString(features.block_reward),
-      dustFloorGrains: toGrainsString(features.dust_floor || 5_000),
+      dustFloorGrains: positiveGrainsOr(features.dust_floor, DEFAULT_DUST_FLOOR_GRAINS),
     };
   }
 
@@ -616,9 +651,12 @@ export async function electrumGetUtxos(
       if (Boolean(entry.spent_in_mempool)) continue;
       if (!entry.tx_hash) continue;
 
-      const height = typeof entry.height === 'number' ? entry.height : 0;
-      const txIndex = typeof entry.tx_index === 'number' ? entry.tx_index : 0;
-      const outIndex = typeof entry.out_index === 'number' ? entry.out_index : 0;
+      // Only confirmed outputs are spendable; never select mempool outputs even if a
+      // server reports them as mature.
+      if (typeof entry.height === 'number' && entry.height <= 0) continue;
+      const height = requireNonNegativeInt(entry.height, 'UTXO height');
+      const txIndex = requireNonNegativeInt(entry.tx_index, 'UTXO tx_index');
+      const outIndex = requireNonNegativeInt(entry.out_index, 'UTXO out_index');
       const outpointKey =
         typeof entry.outpoint === 'string' && entry.outpoint
           ? entry.outpoint

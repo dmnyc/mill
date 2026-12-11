@@ -27,7 +27,7 @@ Because Mill communicates directly with decentralized networks you configure, it
 
 1. **Scruple Electrum / Node Sync:**
    - **Scruple Electrum server (default):** Connects to `https://electrum.scruple.money` over JSON-RPC 2.0 with your derived public Scruple address hashes to sync balances, UTXOs, and transaction history, and to broadcast transactions signed locally on your device.
-   - **Local or Custom Scruple Node (optional):** Connects directly to `http://127.0.0.1:18332` (or another Scruple RPC or Electrum endpoint you explicitly configure in **Settings → Scruple node**) using your node's `.cookie` or RPC token. When connected to your local node, address queries and signed transaction broadcasts stay on your machine.
+   - **Local or Custom Scruple Node (optional):** Connects directly to `http://127.0.0.1:18332` (or another Scruple RPC or Electrum endpoint you explicitly configure in **Settings → Scruple node**). Scruple RPC nodes authenticate with your node's `.cookie` or RPC token; Electrum endpoints never receive an auth token. When connected to your local node, address queries and signed transaction broadcasts stay on your machine.
 2. **Nostr Relays (when using Nostr features):**
    - Connects over WebSocket (`wss://…`) to the public or custom Nostr relays configured for your identity to fetch or publish your public profile (`kind:0`), relay list (`kind:10002`), or resolve `nostr:` mentions in profile bios.
 3. **Optional Profile Media Uploads:**

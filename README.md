@@ -49,7 +49,7 @@ For maximum privacy and direct validation, you can optionally switch to your own
 ### Setup
 
 1. Download, install, and run your local **[Scruple](https://github.com/scruple-money/scruple)** node (default mainnet RPC: `http://127.0.0.1:18332`).
-2. Open Mill and navigate to **Settings → Scruple Node & Network**, then select **Local Scruple Node**.
+2. Open Mill and navigate to **Settings → Scruple node**, then select **Local Scruple Node**.
 3. Load or paste your node's `.cookie` authentication token (on macOS, `~/Library/Application Support/Scruple/.cookie`). Mill includes a **Load `.cookie`** picker, a 1-click terminal copy command, and a copyable **LLM setup prompt** you can paste into your AI assistant for step-by-step help installing the node and finding its RPC credentials.
 4. Click **Save & Sync** — Mill verifies the node network, scans your HD receive and change addresses across the gap limit, and enables full sending and live node sync.
 

@@ -87,6 +87,44 @@ describe('scruple-electrum client', () => {
     });
   });
 
+  it('falls back to the default dust floor when server.features reports a malformed value', async () => {
+    for (const dustFloor of ['abc', 0, -1, null]) {
+      const fetchImpl: typeof fetch = async (input, init) => {
+        if (String(input).endsWith('/health')) {
+          return jsonResponse({ status: 'ok', network: 'mainnet', height: 10, node_height: 10 });
+        }
+        const body = JSON.parse(String(init?.body ?? '{}')) as { id: number };
+        return jsonResponse({
+          jsonrpc: '2.0',
+          id: body.id,
+          result: { network: 'mainnet', dust_floor: dustFloor },
+        });
+      };
+      const info = await electrumGetInfo({ url: 'https://electrum.scruple.money', fetchImpl });
+      expect(info.dustFloorGrains).toBe('5000');
+    }
+  });
+
+  it('times out when the response body stalls after headers arrive', async () => {
+    const fetchImpl: typeof fetch = async (_input, init) =>
+      ({
+        ok: true,
+        status: 200,
+        headers: new Headers(),
+        text: () =>
+          new Promise<string>((_resolve, reject) => {
+            init?.signal?.addEventListener('abort', () => {
+              const err = new Error('aborted');
+              err.name = 'AbortError';
+              reject(err);
+            });
+          }),
+      }) as unknown as Response;
+    await expect(
+      electrumGetInfo({ url: 'https://electrum.scruple.money', fetchImpl, timeoutMs: 20 }),
+    ).rejects.toMatchObject({ code: 'TIMEOUT' });
+  });
+
   it('surfaces syncing / degraded /health 503 and offline errors clearly', async () => {
     await expect(
       electrumGetInfo({
@@ -250,6 +288,18 @@ describe('scruple-electrum client', () => {
                   mature: true,
                   spent_in_mempool: true,
                 },
+                {
+                  tx_hash: '33'.repeat(32),
+                  height: 0,
+                  tx_index: 0,
+                  out_index: 1,
+                  outpoint: 'mempool:33:1',
+                  value: 10_000_000,
+                  addr_version: 1,
+                  is_coinbase: false,
+                  mature: true,
+                  spent_in_mempool: false,
+                },
               ],
             };
           }
@@ -305,6 +355,30 @@ describe('scruple-electrum client', () => {
       isCoinbase: true,
       mature: false,
     });
+  });
+
+  it('rejects UTXOs with missing outpoint fields instead of defaulting them to 0', async () => {
+    const fetchImpl: typeof fetch = async (_input, init) => {
+      const reqs = JSON.parse(String(init?.body ?? '[]')) as Array<{ id: number }>;
+      return jsonResponse(
+        reqs.map((req) => ({
+          jsonrpc: '2.0',
+          id: req.id,
+          result: [
+            {
+              tx_hash: '34'.repeat(32),
+              height: 1900,
+              out_index: 0,
+              value: 1_000,
+              mature: true,
+            },
+          ],
+        })),
+      );
+    };
+    await expect(
+      electrumGetUtxos({ url: 'https://electrum.scruple.money', fetchImpl }, ['cc'.repeat(32)]),
+    ).rejects.toThrow(/tx_index/);
   });
 
   it('broadcasts signed transactions and rejects malformed broadcast payloads', async () => {
