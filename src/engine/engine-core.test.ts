@@ -86,6 +86,37 @@ describe('MillEngine protocol & lock/unlock/auto-lock transitions', () => {
     expect(exported.words).toEqual(created.recoveryWords);
   });
 
+  it('treats supplied words as restored unless they are a new phrase that needs backing up', async () => {
+    const words = (
+      'eyebrow obvious such suggest poet seven breeze blame virtual frown dynamic donor ' +
+      'harsh pigeon express broccoli easy apology scatter force recipe shadow claim radio'
+    ).split(' ');
+    const engine = new MillEngine({
+      localArea: new MemoryStorageArea(),
+      sessionArea: new MemoryStorageArea(),
+      kdfIterations: 100_000,
+      now: () => 1_700_000_000_000,
+    });
+
+    // Dice-made phrase: brand new, so it must go through the backup check.
+    const created = await engine.handle({
+      type: 'VAULT_CREATE',
+      payload: { password: 'harvest-ochre-password', recoveryWords: words, needsBackup: true },
+    });
+    expect(created.status.activeWallet?.backedUpAt).toBeNull();
+    expect(created.recoveryWords).toEqual(words);
+
+    const added = await engine.handle({
+      type: 'WALLET_ADD',
+      payload: { recoveryWords: words, needsBackup: true },
+    });
+    expect(added.wallet.backedUpAt).toBeNull();
+
+    // A restore is already written down somewhere.
+    const restored = await engine.handle({ type: 'WALLET_ADD', payload: { recoveryWords: words } });
+    expect(restored.wallet.backedUpAt).toBe(1_700_000_000_000);
+  });
+
   it('auto-locks after inactivity threshold and clears RAM-only session key', async () => {
     const localArea = new MemoryStorageArea();
     const sessionArea = new MemoryStorageArea();

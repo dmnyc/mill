@@ -59,6 +59,7 @@ import {
 import { BlankSheetPrompt } from '../components/BlankSheetPrompt';
 import { HiddenValue } from '../components/HiddenValue';
 import { MillGrain } from '../components/MillLogo';
+import { NewPhraseSource, type PhraseSource } from '../components/NewPhraseSource';
 import { QrDisplay } from '../components/QrDisplay';
 import { RecoveryWords } from '../components/RecoveryWords';
 import { SeedPhraseQrImport } from '../components/SeedPhraseQrImport';
@@ -324,6 +325,8 @@ export function WalletTab({
   const [renameValue, setRenameValue] = useState('');
   const [renameBusy, setRenameBusy] = useState(false);
   const [addMode, setAddMode] = useState<'create' | 'import'>('create');
+  const [addPhraseSource, setAddPhraseSource] = useState<PhraseSource>('device');
+  const [addDiceWords, setAddDiceWords] = useState<string[] | null>(null);
   const [addName, setAddName] = useState('');
   const [addPhrase, setAddPhrase] = useState('');
   const [addBusy, setAddBusy] = useState(false);
@@ -724,6 +727,12 @@ export function WalletTab({
         return;
       }
       recoveryWords = parsed;
+    } else if (addPhraseSource === 'dice') {
+      if (!addDiceWords) {
+        setAddError('Finish recording your rolls or flips first.');
+        return;
+      }
+      recoveryWords = addDiceWords;
     }
 
     setAddBusy(true);
@@ -731,6 +740,8 @@ export function WalletTab({
       const res = await walletClient.addWallet({
         walletName: addName.trim() || `Wallet ${wallets.length + 1}`,
         recoveryWords,
+        // Dice words are a brand-new phrase: it still has to be written down and verified.
+        needsBackup: addMode === 'create' && addPhraseSource === 'dice',
       });
       onStatusChange(res.status);
 
@@ -751,6 +762,8 @@ export function WalletTab({
   function closeAddWalletModal() {
     setAddWalletOpen(false);
     setAddName('');
+    setAddPhraseSource('device');
+    setAddDiceWords(null);
     setAddPhrase('');
     setAddError(null);
     setAddedWords(null);
@@ -2203,6 +2216,19 @@ export function WalletTab({
               />
             </Field>
 
+            {addMode === 'create' ? (
+              <NewPhraseSource
+                value={addPhraseSource}
+                onChange={(next) => {
+                  setAddPhraseSource(next);
+                  setAddError(null);
+                }}
+                diceWords={addDiceWords}
+                onDiceWords={setAddDiceWords}
+                disabled={addBusy}
+              />
+            ) : null}
+
             {addMode === 'import' ? (
               <Field
                 label="24-word recovery phrase"
@@ -2243,7 +2269,13 @@ export function WalletTab({
               <Button variant="secondary" size="sm" onClick={closeAddWalletModal} disabled={addBusy}>
                 Cancel
               </Button>
-              <Button type="submit" variant="primary" size="sm" loading={addBusy}>
+              <Button
+                type="submit"
+                variant="primary"
+                size="sm"
+                loading={addBusy}
+                disabled={addMode === 'create' && addPhraseSource === 'dice' && !addDiceWords}
+              >
                 <span>{addMode === 'create' ? 'Create Wallet' : 'Import Wallet'}</span>
               </Button>
             </div>

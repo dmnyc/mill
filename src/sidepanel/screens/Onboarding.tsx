@@ -2,6 +2,7 @@ import { ArrowLeft, ArrowRight, CheckCircle2, KeyRound, ShieldCheck } from 'luci
 import { useState, type FormEvent } from 'react';
 import type { EngineStatusSnapshot } from '../../engine/protocol';
 import { BlankSheetPrompt } from '../components/BlankSheetPrompt';
+import { NewPhraseSource, type PhraseSource } from '../components/NewPhraseSource';
 import { RecoveryWords } from '../components/RecoveryWords';
 import { SeedPhraseQrImport } from '../components/SeedPhraseQrImport';
 import { useToast } from '../components/Toast';
@@ -48,6 +49,8 @@ export function OnboardingScreen({ onComplete }: OnboardingScreenProps) {
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [importPhrase, setImportPhrase] = useState('');
+  const [phraseSource, setPhraseSource] = useState<PhraseSource>('device');
+  const [diceWords, setDiceWords] = useState<string[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -84,6 +87,12 @@ export function OnboardingScreen({ onComplete }: OnboardingScreenProps) {
         return;
       }
       recoveryWords = parsed;
+    } else if (phraseSource === 'dice') {
+      if (!diceWords) {
+        setError('Finish recording your rolls or flips first.');
+        return;
+      }
+      recoveryWords = diceWords;
     }
 
     setBusy(true);
@@ -92,6 +101,8 @@ export function OnboardingScreen({ onComplete }: OnboardingScreenProps) {
         password,
         walletName: walletName.trim() || 'Primary Stash',
         recoveryWords,
+        // Dice words are a brand-new phrase: it still has to be written down and verified.
+        needsBackup: mode === 'create' && phraseSource === 'dice',
       });
 
       if (mode === 'import') {
@@ -334,6 +345,19 @@ export function OnboardingScreen({ onComplete }: OnboardingScreenProps) {
           />
         </Field>
 
+        {mode === 'create' ? (
+          <NewPhraseSource
+            value={phraseSource}
+            onChange={(next) => {
+              setPhraseSource(next);
+              setError(null);
+            }}
+            diceWords={diceWords}
+            onDiceWords={setDiceWords}
+            disabled={busy}
+          />
+        ) : null}
+
         {mode === 'import' ? (
           <Field
             label="24-Word Recovery Phrase"
@@ -398,7 +422,13 @@ export function OnboardingScreen({ onComplete }: OnboardingScreenProps) {
           </div>
         ) : null}
 
-        <Button type="submit" fullWidth size="lg" loading={busy}>
+        <Button
+          type="submit"
+          fullWidth
+          size="lg"
+          loading={busy}
+          disabled={mode === 'create' && phraseSource === 'dice' && !diceWords}
+        >
           <KeyRound className="h-4 w-4" />
           <span>{mode === 'create' ? 'Create Encrypted Vault' : 'Import & Encrypt Vault'}</span>
         </Button>

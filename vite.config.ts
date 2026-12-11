@@ -69,6 +69,7 @@ export default defineConfig({
           ? { offscreen: path.resolve(__dirname, 'src/offscreen/offscreen.html') }
           : {}),
         scanner: path.resolve(__dirname, 'src/scanner/scanner.html'),
+        dice: path.resolve(__dirname, 'src/dice/dice.html'),
         prompt: path.resolve(__dirname, 'src/prompt/prompt.html'),
       },
     },

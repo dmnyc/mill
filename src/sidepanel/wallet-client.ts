@@ -417,6 +417,7 @@ class ExtensionWalletClient {
     password: string;
     walletName?: string;
     recoveryWords?: string[];
+    needsBackup?: boolean;
   }) {
     return this.request({ type: 'VAULT_CREATE', payload });
   }
@@ -463,7 +464,7 @@ class ExtensionWalletClient {
     return this.request({ type: 'WALLET_SELECT', payload: { walletId } });
   }
 
-  addWallet(payload: { walletName?: string; recoveryWords?: string[] }) {
+  addWallet(payload: { walletName?: string; recoveryWords?: string[]; needsBackup?: boolean }) {
     return this.request({ type: 'WALLET_ADD', payload });
   }
 

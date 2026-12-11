@@ -308,6 +308,8 @@ export type EngineRequest =
         password: string;
         walletName?: string;
         recoveryWords?: string[];
+        /** The supplied words are a brand-new phrase (e.g. from dice), not a restore. */
+        needsBackup?: boolean;
       };
     }
   | {
@@ -354,6 +356,8 @@ export type EngineRequest =
       payload: {
         walletName?: string;
         recoveryWords?: string[];
+        /** The supplied words are a brand-new phrase (e.g. from dice), not a restore. */
+        needsBackup?: boolean;
       };
     }
   | {
