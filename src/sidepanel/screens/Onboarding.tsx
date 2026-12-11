@@ -2,7 +2,11 @@ import { ArrowLeft, ArrowRight, CheckCircle2, KeyRound, ShieldCheck } from 'luci
 import { useState, type FormEvent } from 'react';
 import type { EngineStatusSnapshot } from '../../engine/protocol';
 import { BlankSheetPrompt } from '../components/BlankSheetPrompt';
-import { NewPhraseSource, type PhraseSource } from '../components/NewPhraseSource';
+import {
+  NewPhraseSource,
+  useDicePhraseWaiting,
+  type PhraseSource,
+} from '../components/NewPhraseSource';
 import { RecoveryWords } from '../components/RecoveryWords';
 import { SeedPhraseQrImport } from '../components/SeedPhraseQrImport';
 import { useToast } from '../components/Toast';
@@ -65,6 +69,15 @@ export function OnboardingScreen({ onComplete }: OnboardingScreenProps) {
   const [verifyError, setVerifyError] = useState<string | null>(null);
 
   const importWordCount = parseMnemonicInput(importPhrase).length;
+
+  // Words sent from the dice tab (e.g. after the panel was closed and reopened):
+  // go straight to Create with dice selected, where they're picked up.
+  useDicePhraseWaiting(() => {
+    if (busy || (mode === 'import' && importPhrase.trim())) return;
+    setMode('create');
+    setPhraseSource('dice');
+    setError(null);
+  }, !createdState);
 
   async function handleSubmit(event: FormEvent) {
     event.preventDefault();

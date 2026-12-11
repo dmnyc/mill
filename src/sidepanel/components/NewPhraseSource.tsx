@@ -1,10 +1,46 @@
 import { useEffect, useRef } from 'react';
 import { CheckCircle2, Dices, X } from 'lucide-react';
-import { openDiceTab } from '../../lib/ext';
-import { claimScannedSecret } from '../../lib/scanned-secret';
+import { onSessionStorageChange, openDiceTab } from '../../lib/ext';
+import {
+  STORAGE_KEY_SCANNED_SECRET,
+  claimScannedSecret,
+  hasScannedSecret,
+} from '../../lib/scanned-secret';
 import { Button } from './ui';
 
 export type PhraseSource = 'device' | 'dice';
+
+/**
+ * Calls `onWaiting` when the dice tab has sent a phrase that hasn't been picked up:
+ * on mount (the panel was reopened after sending), when the panel regains focus, and
+ * when the handoff changes. Screens use it to jump straight to Create with dice
+ * selected, where NewPhraseSource claims the words. It only peeks; it never claims.
+ */
+export function useDicePhraseWaiting(onWaiting: () => void, enabled = true) {
+  const notify = useRef(onWaiting);
+  notify.current = onWaiting;
+
+  useEffect(() => {
+    if (!enabled) return;
+    let canceled = false;
+    const check = async () => {
+      try {
+        if ((await hasScannedSecret('dice-phrase')) && !canceled) notify.current();
+      } catch {
+        // Ignore transient storage errors; the next focus or change retries.
+      }
+    };
+    void check();
+    const onFocus = () => void check();
+    window.addEventListener('focus', onFocus);
+    const unsubscribe = onSessionStorageChange(STORAGE_KEY_SCANNED_SECRET, () => void check());
+    return () => {
+      canceled = true;
+      window.removeEventListener('focus', onFocus);
+      unsubscribe();
+    };
+  }, [enabled]);
+}
 
 /**
  * Where a new wallet's randomness comes from: the browser's generator (the default), or
@@ -41,7 +77,11 @@ export function NewPhraseSource({
     void claim();
     const onFocus = () => void claim();
     window.addEventListener('focus', onFocus);
-    return () => window.removeEventListener('focus', onFocus);
+    const unsubscribe = onSessionStorageChange(STORAGE_KEY_SCANNED_SECRET, () => void claim());
+    return () => {
+      window.removeEventListener('focus', onFocus);
+      unsubscribe();
+    };
   }, [value]);
 
   return (

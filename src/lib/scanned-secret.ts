@@ -1,4 +1,5 @@
 import {
+  getAlarms,
   getSessionStorageArea,
   storageSessionGet,
   storageSessionRemove,
@@ -19,6 +20,9 @@ import {
 
 export const STORAGE_KEY_SCANNED_SECRET = 'mill:scanned_secret';
 export const SCANNED_SECRET_TTL_MS = 90_000;
+
+/** Background alarm that removes a parked secret nobody claimed once it expires. */
+export const SCANNED_SECRET_ALARM_NAME = 'mill:scanned-secret-expiry';
 
 export type ScannedSecretPurpose = 'seed-phrase' | 'nostr-secret' | 'dice-phrase';
 
@@ -47,6 +51,50 @@ export async function parkScannedSecret(
 ): Promise<void> {
   const record: ScannedSecretRecord = { purpose, payload, detectedAt: now };
   await storageSessionSet(STORAGE_KEY_SCANNED_SECRET, record, area);
+  scheduleExpiryCleanup(now + ttlFor(purpose));
+}
+
+/**
+ * Ask the background worker to delete the record once it expires, so an unclaimed
+ * secret doesn't sit in session memory until the browser closes. Best effort: the
+ * claim path also refuses and removes expired records.
+ */
+function scheduleExpiryCleanup(expiresAt: number): void {
+  try {
+    // A small margin so the alarm never fires a moment before the record expires.
+    getAlarms()?.create(SCANNED_SECRET_ALARM_NAME, { when: expiresAt + 1_000 });
+  } catch {
+    // No alarms API (tests, previews): nothing to schedule.
+  }
+}
+
+function isFresh(record: ScannedSecretRecord, now: number): boolean {
+  const age = now - record.detectedAt;
+  return age >= 0 && age <= ttlFor(record.purpose);
+}
+
+/** Whether a fresh secret for `purpose` is waiting, without claiming it. */
+export async function hasScannedSecret(
+  purpose: ScannedSecretPurpose,
+  now: number = Date.now(),
+  area: StorageAreaLike = getSessionStorageArea(),
+): Promise<boolean> {
+  const record = await storageSessionGet<ScannedSecretRecord>(STORAGE_KEY_SCANNED_SECRET, area);
+  return Boolean(
+    record && typeof record.payload === 'string' && record.purpose === purpose && isFresh(record, now),
+  );
+}
+
+/** Remove the parked secret if it has expired; a fresh one is left alone. */
+export async function discardExpiredScannedSecret(
+  now: number = Date.now(),
+  area: StorageAreaLike = getSessionStorageArea(),
+): Promise<void> {
+  const record = await storageSessionGet<ScannedSecretRecord>(STORAGE_KEY_SCANNED_SECRET, area);
+  if (!record) return;
+  if (typeof record.payload !== 'string' || !isFresh(record, now)) {
+    await storageSessionRemove(STORAGE_KEY_SCANNED_SECRET, area);
+  }
 }
 
 /**
@@ -61,9 +109,7 @@ export async function claimScannedSecret(
 ): Promise<string | null> {
   const record = await storageSessionGet<ScannedSecretRecord>(STORAGE_KEY_SCANNED_SECRET, area);
   if (!record || typeof record.payload !== 'string') return null;
-  const age = now - record.detectedAt;
-  const expired = !(age >= 0 && age <= ttlFor(record.purpose));
-  if (expired) {
+  if (!isFresh(record, now)) {
     await storageSessionRemove(STORAGE_KEY_SCANNED_SECRET, area);
     return null;
   }

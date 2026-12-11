@@ -12,6 +12,7 @@ interface BrowserGlobalLike {
   storage?: {
     local?: StorageAreaLike;
     session?: StorageAreaLike;
+    onChanged?: typeof chrome.storage.onChanged;
   };
   alarms?: typeof chrome.alarms;
   action?: typeof chrome.action;
@@ -201,6 +202,17 @@ export async function storageSessionRemove(
   await area.remove(key);
 }
 
+/** Run `callback` whenever `key` changes in session storage. Returns an unsubscribe. */
+export function onSessionStorageChange(key: string, callback: () => void): () => void {
+  const onChanged = getRawApi()?.storage?.onChanged;
+  if (!onChanged) return () => {};
+  const listener = (changes: Record<string, unknown>, areaName: string) => {
+    if (areaName === 'session' && key in changes) callback();
+  };
+  onChanged.addListener(listener);
+  return () => onChanged.removeListener(listener);
+}
+
 export function getExtensionUrl(relPath: string): string {
   const runtime = getRuntime();
   if (runtime?.getURL) {
@@ -210,7 +222,37 @@ export function getExtensionUrl(relPath: string): string {
 }
 
 /** Open the dice-roller tab, where a new recovery phrase is made from physical dice or coins. */
+/** Channel the side panel uses to find an already-open dice tab. */
+export const DICE_TAB_CHANNEL = 'mill:dice-tab';
+export type DiceTabMessage = { type: 'focus-request' } | { type: 'focused' };
+
+/**
+ * Ask an open dice tab to bring itself forward. Resolves true if one answered.
+ * The dice tab focuses its own tab and window, so no `tabs` permission is needed
+ * to find it, and its rolls are never touched.
+ */
+async function focusOpenDiceTab(timeoutMs = 250): Promise<boolean> {
+  if (typeof BroadcastChannel === 'undefined') return false;
+  const channel = new BroadcastChannel(DICE_TAB_CHANNEL);
+  try {
+    return await new Promise<boolean>((resolve) => {
+      const timer = setTimeout(() => resolve(false), timeoutMs);
+      channel.onmessage = (event: MessageEvent<DiceTabMessage>) => {
+        if (event.data?.type === 'focused') {
+          clearTimeout(timer);
+          resolve(true);
+        }
+      };
+      channel.postMessage({ type: 'focus-request' } satisfies DiceTabMessage);
+    });
+  } finally {
+    channel.close();
+  }
+}
+
+/** Open the dice roller, or switch to it if a dice tab is already open. */
 export async function openDiceTab(): Promise<void> {
+  if (await focusOpenDiceTab()) return;
   const url = getExtensionUrl('src/dice/dice.html');
   const tabs = getTabs();
   if (tabs?.create) {
@@ -220,6 +262,28 @@ export async function openDiceTab(): Promise<void> {
   if (typeof window !== 'undefined') {
     window.open(url, '_blank', 'noopener,noreferrer');
   }
+}
+
+/**
+ * Open Mill's side panel (Chrome) or sidebar (Firefox) from an extension tab. Both
+ * browsers only allow this during a click, so call it synchronously from the
+ * handler, with a window id looked up beforehand. Returns false if unsupported.
+ */
+export function openMillPanel(windowId: number | null): boolean {
+  const api = getRawApi();
+  try {
+    if (api?.sidebarAction?.open) {
+      void api.sidebarAction.open().catch(() => {});
+      return true;
+    }
+    if (api?.sidePanel?.open && windowId !== null) {
+      void api.sidePanel.open({ windowId }).catch(() => {});
+      return true;
+    }
+  } catch {
+    // Fall through: the caller shows instructions instead.
+  }
+  return false;
 }
 
 export type ScannerPurpose = 'scruple-address' | 'nostr-secret' | 'seed-phrase';

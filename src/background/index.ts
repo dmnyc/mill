@@ -32,6 +32,7 @@ import type {
 } from '../provider/prompt-protocol';
 import { NostrPromptManager } from './nostr-prompt-manager';
 import { validateNostrMessageSender } from './sender-guard';
+import { SCANNED_SECRET_ALARM_NAME, discardExpiredScannedSecret } from '../lib/scanned-secret';
 
 const uiPorts = new Set<chrome.runtime.Port>();
 
@@ -375,6 +376,10 @@ function setupBackgroundListeners(): void {
   alarms?.onAlarm.addListener((alarm) => {
     if (alarm.name === AUTO_LOCK_ALARM_NAME) {
       void dispatchToEngine({ type: 'VAULT_AUTO_LOCK_CHECK' }).catch(() => {});
+      return;
+    }
+    if (alarm.name === SCANNED_SECRET_ALARM_NAME) {
+      void discardExpiredScannedSecret().catch(() => {});
       return;
     }
     if (alarm.name === NOSTR_RELAX_ALARM_NAME) {

@@ -59,7 +59,11 @@ import {
 import { BlankSheetPrompt } from '../components/BlankSheetPrompt';
 import { HiddenValue } from '../components/HiddenValue';
 import { MillGrain } from '../components/MillLogo';
-import { NewPhraseSource, type PhraseSource } from '../components/NewPhraseSource';
+import {
+  NewPhraseSource,
+  useDicePhraseWaiting,
+  type PhraseSource,
+} from '../components/NewPhraseSource';
 import { QrDisplay } from '../components/QrDisplay';
 import { RecoveryWords } from '../components/RecoveryWords';
 import { SeedPhraseQrImport } from '../components/SeedPhraseQrImport';
@@ -332,6 +336,19 @@ export function WalletTab({
   const [addBusy, setAddBusy] = useState(false);
   const [addError, setAddError] = useState<string | null>(null);
   const [addedWords, setAddedWords] = useState<string[] | null>(null);
+
+  // Words sent from the dice tab while the Add Wallet dialog wasn't open on Create
+  // (e.g. the panel was closed and reopened): open it there with dice selected, where
+  // they're picked up. Never interrupts an import in progress.
+  useDicePhraseWaiting(() => {
+    if (addBusy || addedWords) return;
+    if (addWalletOpen && (addMode !== 'create' || addPhraseSource === 'dice')) return;
+    setAddWalletOpen(true);
+    setAddMode('create');
+    setAddPhraseSource('dice');
+    setAddError(null);
+    pushToast('Your dice phrase is ready', 'success');
+  });
 
   const [backupOpen, setBackupOpen] = useState(false);
   const [backupWords, setBackupWords] = useState<string[]>([]);
