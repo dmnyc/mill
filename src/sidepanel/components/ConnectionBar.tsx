@@ -11,7 +11,7 @@ export interface ConnectionBarProps {
 function getNodeTone(node: NodeStatusSnapshot): StatusTone {
   switch (node.state) {
     case 'connected':
-      return node.readOnly ? 'warning' : 'success';
+      return 'success';
     case 'connecting':
       return 'warning';
     case 'error':
@@ -26,29 +26,24 @@ function getConciseStatusLabel(node: NodeStatusSnapshot): string {
   if (node.errorCode === 'UNAUTHORIZED') return 'Auth';
   if (node.errorCode === 'NETWORK_MISMATCH') return 'Wrong net';
   if (node.state !== 'connected') return 'Offline';
-  if (node.readOnly) return 'Explorer';
   if (node.blockHeight !== null) return `#${node.blockHeight.toLocaleString()}`;
   return 'Online';
 }
 
 /**
  * Slim clickable node status pill for the translucent app header.
- * Shows a status dot + concise node state (block height, Explorer, Syncing, Offline)
+ * Shows a status dot + concise node state (block height, Syncing, Offline)
  * and opens Settings on click. In full builds, neatly integrates active mining telemetry.
  */
 export function NodeStatusPill({ node, miner, onOpenSettings }: ConnectionBarProps) {
   const tone = getNodeTone(node);
   const label = getConciseStatusLabel(node);
-  const displayLabel = node.readOnly
-    ? node.label.replace(/\s*\(read-only\)\s*$/i, '')
-    : node.label;
+  const displayLabel = node.label;
   const heightSuffix =
     node.state === 'connected' && node.blockHeight !== null
       ? ` · #${node.blockHeight.toLocaleString()}`
       : '';
-  const tooltip = node.readOnly
-    ? `${displayLabel}${heightSuffix} (${node.url}): Read-only Explorer bootstrap`
-    : `${displayLabel}${heightSuffix} (${node.url}) · ${node.network}`;
+  const tooltip = `${displayLabel}${heightSuffix} (${node.url}) · ${node.network}`;
 
   return (
     <div className="flex min-w-0 items-center gap-1.5">

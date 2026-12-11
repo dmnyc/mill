@@ -33,6 +33,8 @@ describe('Mill compile-time flavor split (store vs full)', () => {
       expect(manifest.content_security_policy.extension_pages).toBe(
         "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'",
       );
+      expect(manifest.host_permissions).toContain('https://electrum.scruple.money/*');
+      expect(manifest.host_permissions).not.toContain('https://explorer.scruple.money/*');
     }
 
     expect(chrome.minimum_chrome_version).toBe('116');

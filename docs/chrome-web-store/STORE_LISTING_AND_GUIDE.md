@@ -50,9 +50,9 @@ POST-QUANTUM SCRUPLE WALLET
 • UTXO Coin Control: inspect confirmations, freeze outputs, or select exact coins when building transactions.
 • Canonical Bech32m addresses (xsl1 / txsl1 / dxsl1) and a domain-separated QR scanner.
 
-EXPLORER BOOTSTRAP AND LOCAL NODE SYNC
-• Starts in read-only Scruple Explorer mode (https://explorer.scruple.money) so you can check balances, UTXOs, and activity immediately.
-• Connect directly to your local Scruple full node (http://127.0.0.1:18332) or a custom RPC endpoint with a 1-click .cookie loader to broadcast signed transactions.
+ELECTRUM RPC AND LOCAL NODE SYNC
+• Connects out of the box to the Scruple Electrum server (https://electrum.scruple.money) over JSON-RPC 2.0 so you can check balances, UTXOs, and activity and broadcast locally signed transactions immediately without installing a node.
+• Optionally connect directly to your own local Scruple full node (http://127.0.0.1:18332) or a custom RPC endpoint with a 1-click .cookie loader.
 • Wallet-only by design: Mill includes no browser miner and never mines cryptocurrency.
 
 INDEPENDENT NOSTR SIGNER (window.nostr)
@@ -120,11 +120,11 @@ Mill is a self-custodial Chrome side-panel wallet for the Scruple (XSL) post-qua
   Used to drive the user-configured vault auto-lock timer in the Manifest V3 service worker so the RAM-only unlocked session key is cleared after inactivity even when the service worker goes idle.
   ```
 
-- **Host permissions (`http://127.0.0.1/*`, `http://localhost/*`, `https://explorer.scruple.money/*`), optional host permissions (`http://*/*`, `https://*/*`), and content script (`http://*/*`, `https://*/*`):**
+- **Host permissions (`http://127.0.0.1/*`, `http://localhost/*`, `https://electrum.scruple.money/*`), optional host permissions (`http://*/*`, `https://*/*`), and content script (`http://*/*`, `https://*/*`):**
   ```text
   1. http://127.0.0.1/* and http://localhost/* allow Mill to communicate with the user's locally running Scruple full node JSON-RPC server (default port 18332) to sync balances/UTXOs and broadcast signed transactions.
-  2. https://explorer.scruple.money/* enables read-only balance and transaction history bootstrap for new users before they install a local Scruple node.
-  3. Optional host permissions (http://*/*, https://*/*) are requested at runtime only when a user explicitly configures a custom remote Scruple RPC node URL in Settings.
+  2. https://electrum.scruple.money/* connects to the default Scruple Electrum JSON-RPC 2.0 server so users can sync balances/UTXOs/history and broadcast locally signed transactions without running a local full node.
+  3. Optional host permissions (http://*/*, https://*/*) are requested at runtime only when a user explicitly configures a custom remote Scruple RPC or Electrum URL in Settings.
   4. The content script on http://*/* and https://*/* injects the standard NIP-07 window.nostr provider bridge so users can sign into any decentralized Nostr web client (which can be self-hosted on any domain). The script remains idle unless a page explicitly invokes window.nostr.*, never reads or transmits page content or browsing history, and gates every signing action behind an explicit user approval popup.
   ```
 
@@ -162,7 +162,7 @@ Testing Mill requires no external account or paid service:
 
 1. Click the Mill toolbar icon to open Chrome's Side Panel.
 2. Create a new local vault by choosing a password and generating a 24-word Scruple wallet (all cryptography runs locally via bundled WebAssembly).
-3. Mill defaults to read-only Scruple Explorer mode (https://explorer.scruple.money), so the Wallet, Explorer, Coins, and Settings tabs work immediately without running a local Scruple node.
+3. Mill defaults to the Scruple Electrum RPC server (https://electrum.scruple.money), so the Wallet, Explorer, Coins, and Settings tabs work immediately (including sending) without running a local Scruple node.
 4. Open the Nostr tab to create an independent Nostr identity and inspect relay and profile management. Visiting any Nostr web client (such as https://primal.net or https://coracle.social) and choosing "Log in with extension (NIP-07)" triggers Mill's explicit window.nostr approval prompt.
 5. Mill is strictly wallet-only and contains no cryptocurrency miner. All WASM and font assets are statically bundled inside the package.
 ```

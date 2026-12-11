@@ -742,18 +742,18 @@ const previewFallbackClient = (() => {
       autoLockMinutes: 15,
       nodeProfiles: [
         {
+          id: 'electrum-mainnet',
+          label: 'Scruple Electrum',
+          url: 'https://electrum.scruple.money',
+          network: 'mainnet',
+          mode: 'electrum',
+        },
+        {
           id: 'local-mainnet',
           label: 'Local Scruple Node',
           url: 'http://127.0.0.1:18332',
           network: 'mainnet',
           mode: 'rpc',
-        },
-        {
-          id: 'explorer-mainnet',
-          label: 'Scruple Explorer',
-          url: 'https://explorer.scruple.money',
-          network: 'mainnet',
-          mode: 'explorer-readonly',
         },
         {
           id: 'local-testnet',
@@ -770,7 +770,7 @@ const previewFallbackClient = (() => {
           mode: 'rpc',
         },
       ],
-      activeNodeId: 'explorer-mainnet',
+      activeNodeId: 'electrum-mainnet',
       poolProfiles: __MILL_MINING__
         ? [
             {
@@ -785,11 +785,11 @@ const previewFallbackClient = (() => {
     },
     node: {
       state: 'disconnected',
-      profileId: 'explorer-mainnet',
-      label: 'Scruple Explorer',
-      url: 'https://explorer.scruple.money',
+      profileId: 'electrum-mainnet',
+      label: 'Scruple Electrum',
+      url: 'https://electrum.scruple.money',
       network: 'mainnet',
-      readOnly: true,
+      mode: 'electrum',
       blockHeight: null,
       peerCount: null,
       mempoolLen: null,
@@ -1128,7 +1128,7 @@ const previewFallbackClient = (() => {
             label: profile.label,
             url: profile.url,
             network: profile.network,
-            readOnly: profile.mode === 'explorer-readonly',
+            mode: profile.mode === 'electrum' ? 'electrum' : 'rpc',
           },
         };
         return structuredClone(snapshot) as EngineResponseMap[R['type']];

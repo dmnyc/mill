@@ -321,6 +321,56 @@ describe('mill-keystore-v2 migrations, v1->v2 one-cycle backup, and storage sepa
     expect(migratePublicMetadata({ theme: 'pitch' }).theme).toBe('pitch');
     expect(migratePublicMetadata({ theme: 'sepia' }).theme).toBe('dark');
     expect(meta.activeNostrId).toBeNull();
+    expect(meta.activeNodeId).toBe('electrum-mainnet');
+
+    // Migrates legacy read-only Explorer profiles to Scruple Electrum while preserving local nodes.
+    const migratedExplorer = migratePublicMetadata({
+      activeNodeId: 'explorer-mainnet',
+      nodeProfiles: [
+        {
+          id: 'local-mainnet',
+          label: 'Local Scruple Node',
+          url: 'http://127.0.0.1:18332',
+          network: 'mainnet',
+          mode: 'rpc',
+          rpcToken: 'abc123',
+        },
+        {
+          id: 'explorer-mainnet',
+          label: 'Scruple Explorer',
+          url: 'https://explorer.scruple.money',
+          network: 'mainnet',
+          mode: 'explorer-readonly',
+        },
+      ],
+    });
+    expect(migratedExplorer.activeNodeId).toBe('electrum-mainnet');
+    expect(migratedExplorer.nodeProfiles).toContainEqual({
+      id: 'electrum-mainnet',
+      label: 'Scruple Electrum',
+      url: 'https://electrum.scruple.money',
+      network: 'mainnet',
+      mode: 'electrum',
+    });
+    expect(migratedExplorer.nodeProfiles.some((p) => p.id === 'explorer-mainnet')).toBe(false);
+
+    // Users already configured on a local node keep it active and still gain the Electrum profile.
+    const preservedLocal = migratePublicMetadata({
+      activeNodeId: 'local-mainnet',
+      nodeProfiles: [
+        {
+          id: 'local-mainnet',
+          label: 'Local Scruple Node',
+          url: 'http://127.0.0.1:18332',
+          network: 'mainnet',
+          mode: 'rpc',
+          rpcToken: 'abc123',
+        },
+      ],
+    });
+    expect(preservedLocal.activeNodeId).toBe('local-mainnet');
+    expect(preservedLocal.nodeProfiles[0]?.id).toBe('electrum-mainnet');
+    expect(preservedLocal.nodeProfiles.find((p) => p.id === 'local-mainnet')?.rpcToken).toBe('abc123');
   });
 
   it('separates encrypted vault, public metadata, and RAM-only session key with zero secret leakage', async () => {

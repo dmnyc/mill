@@ -2,6 +2,7 @@ import type { DisplayUnit } from '../lib/amount';
 import type {
   DerivedAddressRecord,
   NodeProfile,
+  NodeProfileMode,
   NostrIdentitySummary,
   NostrProfileMetadata,
   NostrRelayMap,
@@ -37,6 +38,7 @@ export type {
   EventKindClassification,
   IdentityPermissionsSnapshot,
   NodeProfile,
+  NodeProfileMode,
   NostrIdentitySummary,
   NostrProfileMetadata,
   NostrProviderMethod,
@@ -86,8 +88,8 @@ export interface NodeStatusSnapshot {
   label: string;
   url: string;
   network: ScrupleNetwork;
-  /** True when synced via read-only Explorer bootstrap (balances & history only; cannot send XSL). */
-  readOnly: boolean;
+  /** Transport mode of the active profile (`electrum` JSON-RPC 2.0 or local/custom full node `rpc`). */
+  mode: NodeProfileMode;
   blockHeight: number | null;
   peerCount: number | null;
   mempoolLen: number | null;

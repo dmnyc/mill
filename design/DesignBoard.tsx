@@ -153,18 +153,18 @@ function makeBaseStatus(theme: ThemeMode, overrides?: Partial<EngineStatusSnapsh
       autoLockMinutes: 15,
       nodeProfiles: [
         {
+          id: 'electrum-mainnet',
+          label: 'Scruple Electrum',
+          url: 'https://electrum.scruple.money',
+          network: 'mainnet',
+          mode: 'electrum',
+        },
+        {
           id: 'local-mainnet',
           label: 'Local Scruple Node',
           url: 'http://127.0.0.1:18332',
           network: 'mainnet',
           mode: 'rpc',
-        },
-        {
-          id: 'explorer-mainnet',
-          label: 'Scruple Explorer',
-          url: 'https://explorer.scruple.money',
-          network: 'mainnet',
-          mode: 'explorer-readonly',
         },
         {
           id: 'local-testnet',
@@ -181,21 +181,21 @@ function makeBaseStatus(theme: ThemeMode, overrides?: Partial<EngineStatusSnapsh
           mode: 'rpc',
         },
       ],
-      activeNodeId: 'explorer-mainnet',
+      activeNodeId: 'electrum-mainnet',
       poolProfiles: [],
       activePoolId: '',
     },
     node: {
       state: 'connected',
-      profileId: 'explorer-mainnet',
-      label: 'Scruple Explorer',
-      url: 'https://explorer.scruple.money',
+      profileId: 'electrum-mainnet',
+      label: 'Scruple Electrum',
+      url: 'https://electrum.scruple.money',
       network: 'mainnet',
-      readOnly: true,
+      mode: 'electrum',
       blockHeight: 1519,
       peerCount: null,
-      mempoolLen: null,
-      coinbaseMaturity: 100,
+      mempoolLen: 3,
+      coinbaseMaturity: 24,
       dustFloorGrains: '5000',
       tipHash: '000000000019d6689c085ae165831e934ff763ae46a2a6c172b3f1b60a8ce26f',
       lastCheckedAt: now,
@@ -261,7 +261,7 @@ function makeLocalNodeStatus(theme: ThemeMode): EngineStatusSnapshot {
       profileId: 'local-mainnet',
       label: 'Local Scruple Node',
       url: 'http://127.0.0.1:18332',
-      readOnly: false,
+      mode: 'rpc',
       peerCount: 8,
     },
   };
@@ -519,7 +519,7 @@ export function DesignBoard() {
           label: profile.label,
           url: profile.url,
           network: profile.network,
-          readOnly: profile.mode === 'explorer-readonly',
+          mode: profile.mode === 'electrum' ? 'electrum' : 'rpc',
         },
       };
     });
@@ -535,7 +535,7 @@ export function DesignBoard() {
     { id: 'nostr-active', label: 'Nostr (Active)' },
     { id: 'nostr-security', label: 'Nostr (Manage Key)' },
     { id: 'nostr-edit-profile', label: 'Nostr (Edit Profile)' },
-    { id: 'settings-explorer', label: 'Settings (Explorer)' },
+    { id: 'settings-explorer', label: 'Settings (Electrum)' },
     { id: 'settings-local', label: 'Settings (Local)' },
     { id: 'onboarding', label: 'Onboarding' },
     { id: 'unlock', label: 'Unlock' },
@@ -703,7 +703,6 @@ export function DesignBoard() {
                 onToggleUnit={(unit) => void patchStatus(setWalletStatus, { unit })}
                 onStatusChange={setWalletStatus}
                 onOpenSettings={() => setScreen('settings-explorer')}
-                onOpenExplorer={() => setScreen('explorer')}
               />
             </SidePanelFrame>
           ) : null}
@@ -837,7 +836,7 @@ export function DesignBoard() {
 
           {show('settings-explorer') ? (
             <SidePanelFrame
-              title="05 · Settings (Explorer Read-Only)"
+              title="05 · Settings (Electrum Default)"
               width={width}
               activeTab="settings"
               status={settingsExplorerStatus}

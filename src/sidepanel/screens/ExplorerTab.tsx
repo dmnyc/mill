@@ -22,7 +22,6 @@ import {
 import { walletClient } from '../wallet-client';
 
 const EXPLORER_BASE_URL = 'https://explorer.scruple.money';
-const FULL_NODE_DOWNLOAD_URL = 'https://github.com/scruple-money/scruple';
 
 export interface ExplorerTabProps {
   status: EngineStatusSnapshot;
@@ -33,7 +32,7 @@ export interface ExplorerTabProps {
 export function getNodeStatusTone(node: NodeStatusSnapshot): StatusTone {
   switch (node.state) {
     case 'connected':
-      return node.readOnly ? 'warning' : 'success';
+      return 'success';
     case 'connecting':
       return 'warning';
     case 'error':
@@ -127,10 +126,9 @@ export function ExplorerTab({ status, onStatusChange, onOpenSettings }: Explorer
 
   const { node, activeWallet } = status;
   const nodeTone = getNodeStatusTone(node);
-  const cleanLabel = node.label.replace(/\s*\(read-only\)\s*$/i, '').trim() || 'Scruple Node';
-  const connectionLabel = node.readOnly
-    ? 'Scruple Explorer'
-    : `${cleanLabel} · Full node`;
+  const cleanLabel = node.label.trim() || 'Scruple Node';
+  const connectionLabel =
+    node.mode === 'electrum' ? cleanLabel : `${cleanLabel} · Full node`;
 
   const headline = getHeroHeadline(node);
   const dust = formatDustFloor(node.dustFloorGrains);
@@ -453,128 +451,67 @@ export function ExplorerTab({ status, onStatusChange, onOpenSettings }: Explorer
       <section className="space-y-2.5">
         <h3 className="mill-section-title px-0.5">Node connection</h3>
 
-        {node.readOnly ? (
-          <>
-            <p
-              className="px-0.5 text-[11px] leading-relaxed text-pretty"
+        <div className="mill-list">
+          <div className="flex items-center justify-between gap-3 py-2.5 px-1">
+            <span className="text-xs font-medium shrink-0" style={{ color: 'var(--text-strong)' }}>
+              Endpoint
+            </span>
+            <span
+              className="font-mono text-[11px] truncate text-right"
               style={{ color: 'var(--text-subtle)' }}
+              title={node.url}
             >
-              Explorer bootstrap is read-only for balances and history. Connect your own Scruple
-              full node to send XSL and keep queries private.
-            </p>
+              {node.url}
+            </span>
+          </div>
 
-            <div className="mill-list">
-              {onOpenSettings ? (
-                <button
-                  type="button"
-                  onClick={onOpenSettings}
-                  className="mill-row-interactive flex w-full items-center justify-between gap-3 py-2.5 px-1 text-left cursor-pointer"
-                >
-                  <div className="flex min-w-0 items-center gap-2.5">
-                    <Server
-                      className="h-3.5 w-3.5 shrink-0"
-                      style={{ color: 'var(--accent-strong)' }}
-                    />
-                    <div className="min-w-0">
-                      <p className="text-xs font-medium" style={{ color: 'var(--text-strong)' }}>
-                        Connect local node
-                      </p>
-                      <p className="text-[11px]" style={{ color: 'var(--text-subtle)' }}>
-                        Configure RPC URL &amp; cookie in Settings
-                      </p>
-                    </div>
-                  </div>
-                  <ChevronRight
-                    className="h-3.5 w-3.5 shrink-0"
-                    style={{ color: 'var(--text-subtle)' }}
-                  />
-                </button>
-              ) : null}
-
-              <a
-                href={FULL_NODE_DOWNLOAD_URL}
-                target="_blank"
-                rel="noreferrer"
-                className="mill-row-interactive flex items-center justify-between gap-3 py-2.5 px-1"
-              >
+          {onOpenSettings ? (
+            <button
+              type="button"
+              onClick={onOpenSettings}
+              className="mill-row-interactive flex w-full items-center justify-between gap-3 py-2.5 px-1 text-left cursor-pointer"
+            >
+              <div className="flex min-w-0 items-center gap-2.5">
+                <Server
+                  className="h-3.5 w-3.5 shrink-0"
+                  style={{ color: 'var(--accent-strong)' }}
+                />
                 <div className="min-w-0">
                   <p className="text-xs font-medium" style={{ color: 'var(--text-strong)' }}>
-                    Download Scruple full node
+                    Manage node profiles
                   </p>
-                  <p className="font-mono text-[11px]" style={{ color: 'var(--text-subtle)' }}>
-                    github.com/scruple-money/scruple
+                  <p className="text-[11px] truncate" style={{ color: 'var(--text-subtle)' }}>
+                    {cleanLabel} · {node.network}
                   </p>
                 </div>
-                <ExternalLink
-                  className="h-3.5 w-3.5 shrink-0"
-                  style={{ color: 'var(--text-subtle)' }}
-                />
-              </a>
-            </div>
-          </>
-        ) : (
-          <div className="mill-list">
-            <div className="flex items-center justify-between gap-3 py-2.5 px-1">
-              <span className="text-xs font-medium shrink-0" style={{ color: 'var(--text-strong)' }}>
-                Endpoint
-              </span>
-              <span
-                className="font-mono text-[11px] truncate text-right"
-                style={{ color: 'var(--text-subtle)' }}
-                title={node.url}
-              >
-                {node.url}
-              </span>
-            </div>
-
-            {onOpenSettings ? (
-              <button
-                type="button"
-                onClick={onOpenSettings}
-                className="mill-row-interactive flex w-full items-center justify-between gap-3 py-2.5 px-1 text-left cursor-pointer"
-              >
-                <div className="flex min-w-0 items-center gap-2.5">
-                  <Server
-                    className="h-3.5 w-3.5 shrink-0"
-                    style={{ color: 'var(--accent-strong)' }}
-                  />
-                  <div className="min-w-0">
-                    <p className="text-xs font-medium" style={{ color: 'var(--text-strong)' }}>
-                      Manage node profiles
-                    </p>
-                    <p className="text-[11px] truncate" style={{ color: 'var(--text-subtle)' }}>
-                      {cleanLabel} · {node.network}
-                    </p>
-                  </div>
-                </div>
-                <ChevronRight
-                  className="h-3.5 w-3.5 shrink-0"
-                  style={{ color: 'var(--text-subtle)' }}
-                />
-              </button>
-            ) : null}
-
-            <a
-              href={`${EXPLORER_BASE_URL}/`}
-              target="_blank"
-              rel="noreferrer"
-              className="mill-row-interactive flex items-center justify-between gap-3 py-2.5 px-1"
-            >
-              <div className="min-w-0">
-                <p className="text-xs font-medium" style={{ color: 'var(--text-strong)' }}>
-                  Open explorer.scruple.money
-                </p>
-                <p className="text-[11px]" style={{ color: 'var(--text-subtle)' }}>
-                  Public web block explorer
-                </p>
               </div>
-              <ExternalLink
+              <ChevronRight
                 className="h-3.5 w-3.5 shrink-0"
                 style={{ color: 'var(--text-subtle)' }}
               />
-            </a>
-          </div>
-        )}
+            </button>
+          ) : null}
+
+          <a
+            href={`${EXPLORER_BASE_URL}/`}
+            target="_blank"
+            rel="noreferrer"
+            className="mill-row-interactive flex items-center justify-between gap-3 py-2.5 px-1"
+          >
+            <div className="min-w-0">
+              <p className="text-xs font-medium" style={{ color: 'var(--text-strong)' }}>
+                Open explorer.scruple.money
+              </p>
+              <p className="text-[11px]" style={{ color: 'var(--text-subtle)' }}>
+                Public web block explorer
+              </p>
+            </div>
+            <ExternalLink
+              className="h-3.5 w-3.5 shrink-0"
+              style={{ color: 'var(--text-subtle)' }}
+            />
+          </a>
+        </div>
       </section>
     </div>
   );

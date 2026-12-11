@@ -18,8 +18,6 @@ import {
   RefreshCw,
   ScanLine,
   Send,
-  Server,
-  Settings,
   ShieldAlert,
   ShieldCheck,
   WifiOff,
@@ -95,7 +93,6 @@ export interface WalletTabProps {
   onToggleUnit: (unit: DisplayUnit) => void;
   onStatusChange: (next: EngineStatusSnapshot) => void;
   onOpenSettings?: () => void;
-  onOpenExplorer?: () => void;
 }
 
 function parseScrupleQrPayload(raw: string): { address: string; amount?: string } {
@@ -266,7 +263,6 @@ export function WalletTab({
   onToggleUnit,
   onStatusChange,
   onOpenSettings,
-  onOpenExplorer,
 }: WalletTabProps) {
   const { pushToast } = useToast();
   const rootRef = useRef<HTMLDivElement | null>(null);
@@ -279,7 +275,6 @@ export function WalletTab({
   const [selectedReceiveIdx, setSelectedReceiveIdx] = useState<number>(0);
   const [derivingAddress, setDerivingAddress] = useState(false);
   const [manualSyncing, setManualSyncing] = useState(false);
-  const [explorerModalOpen, setExplorerModalOpen] = useState(false);
 
   useEffect(() => {
     const rootEl = rootRef.current;
@@ -696,14 +691,12 @@ export function WalletTab({
       setSendError(parsedSendPreview.error ?? 'Enter a valid amount.');
       return;
     }
-    if (node.readOnly) {
-      setSendError(
-        'Scruple Explorer bootstrap is read-only (balances & history only). Connect your own Scruple full node in Settings to send XSL.',
-      );
-      return;
-    }
     if (node.state !== 'connected') {
-      setSendError('Connect and authenticate your Scruple node in Settings before sending.');
+      setSendError(
+        node.mode === 'electrum'
+          ? 'Unable to reach Electrum server. Check your connection or switch nodes in Settings before sending.'
+          : 'Connect and authenticate your Scruple node in Settings before sending.',
+      );
       return;
     }
 
@@ -853,7 +846,6 @@ export function WalletTab({
     parsedSendPreview.grains !== null &&
     !parsedSendPreview.error &&
     node.state === 'connected' &&
-    !node.readOnly &&
     !sendingTx;
 
   const activeAddressValue = activeReceiveRecord?.address || primaryAddress;
@@ -1150,8 +1142,7 @@ export function WalletTab({
       {(needsSeedBackup ||
         node.errorCode === 'UNAUTHORIZED' ||
         node.errorCode === 'NETWORK_MISMATCH' ||
-        (node.state === 'error' && node.errorCode === 'OFFLINE') ||
-        node.readOnly) && (
+        (node.state === 'error' && node.errorCode === 'OFFLINE')) && (
         <div className="space-y-3">
           {needsSeedBackup && activeWallet ? (
             <button
@@ -1246,32 +1237,6 @@ export function WalletTab({
                 {isSyncing ? 'Retrying…' : 'Retry'}
               </button>
             </div>
-          ) : node.readOnly ? (
-            <button
-              type="button"
-              onClick={() => {
-                if (onOpenExplorer) {
-                  onOpenExplorer();
-                } else {
-                  setExplorerModalOpen(true);
-                }
-              }}
-              className="mill-notice flex w-full items-center justify-between gap-2 px-3 py-2 text-left cursor-pointer"
-            >
-              <span className="flex min-w-0 items-center gap-2">
-                <Eye
-                  className="h-3.5 w-3.5 shrink-0"
-                  style={{ color: 'var(--warning-text)' }}
-                />
-                <span className="truncate text-xs font-medium" style={{ color: 'var(--text-strong)' }}>
-                  Explorer mode · Connect node
-                </span>
-              </span>
-              <ChevronRight
-                className="h-3.5 w-3.5 shrink-0"
-                style={{ color: 'var(--text-subtle)' }}
-              />
-            </button>
           ) : null}
         </div>
       )}
@@ -1505,50 +1470,6 @@ export function WalletTab({
         )}
       </section>
 
-      {/* Explorer Mode Info Modal */}
-      <Modal
-        open={explorerModalOpen}
-        title="Explorer mode"
-        subtitle="Connected to explorer.scruple.money for balances and history."
-        onClose={() => setExplorerModalOpen(false)}
-      >
-        <div className="space-y-3.5">
-          <p
-            className="text-xs leading-relaxed text-pretty"
-            style={{ color: 'var(--text-secondary)' }}
-          >
-            Explorer bootstrap lets you inspect balances, UTXOs, and history immediately, but it
-            cannot broadcast transactions. Run your own Scruple full node to send XSL and keep
-            queries private.
-          </p>
-          <div className="flex flex-col gap-2">
-            <a
-              href="https://github.com/scruple-money/scruple"
-              target="_blank"
-              rel="noreferrer"
-              className="mill-btn-primary inline-flex h-9 w-full items-center justify-center gap-2 rounded-[var(--radius-control)] border px-3.5 text-[13px] font-semibold whitespace-nowrap"
-            >
-              <span>Download Full Node</span>
-              <ExternalLink className="h-3.5 w-3.5 shrink-0" />
-            </a>
-            {onOpenSettings ? (
-              <Button
-                variant="secondary"
-                size="md"
-                fullWidth
-                onClick={() => {
-                  setExplorerModalOpen(false);
-                  onOpenSettings();
-                }}
-              >
-                <Server className="h-3.5 w-3.5 shrink-0" />
-                <span>Connect Local Node</span>
-              </Button>
-            ) : null}
-          </div>
-        </div>
-      </Modal>
-
       {/* Receive & HD Address Manager Modal */}
       <Modal
         open={receiveOpen}
@@ -1776,60 +1697,6 @@ export function WalletTab({
           </div>
         ) : (
           <form className="space-y-3" onSubmit={(e) => void handleSendSubmit(e)}>
-            {node.readOnly ? (
-              <div
-                className="space-y-2 rounded-[var(--radius-inset)] border p-3"
-                style={{
-                  backgroundColor: 'var(--warning-soft)',
-                  borderColor: 'var(--warning-text)',
-                }}
-              >
-                <div className="flex items-start gap-2">
-                  <Eye
-                    className="mt-0.5 h-4 w-4 shrink-0"
-                    style={{ color: 'var(--warning-text)' }}
-                  />
-                  <div className="min-w-0 space-y-0.5">
-                    <p className="text-xs font-semibold" style={{ color: 'var(--text-strong)' }}>
-                      Sending requires a Scruple full node
-                    </p>
-                    <p
-                      className="text-[11px] leading-relaxed text-pretty"
-                      style={{ color: 'var(--text-secondary)' }}
-                    >
-                      Explorer bootstrap is read-only. Connect your own Scruple full node in
-                      Settings to broadcast transactions.
-                    </p>
-                  </div>
-                </div>
-                <div className="grid grid-cols-2 gap-2">
-                  <a
-                    href="https://github.com/scruple-money/scruple"
-                    target="_blank"
-                    rel="noreferrer"
-                    className="mill-btn-primary inline-flex h-8 items-center justify-center gap-1.5 rounded-[var(--radius-control)] border px-2.5 text-xs font-semibold"
-                  >
-                    <span>Download Node</span>
-                    <ExternalLink className="h-3 w-3 shrink-0" />
-                  </a>
-                  {onOpenSettings ? (
-                    <Button
-                      type="button"
-                      variant="secondary"
-                      size="sm"
-                      onClick={() => {
-                        closeSendModal();
-                        onOpenSettings();
-                      }}
-                    >
-                      <Settings className="h-3.5 w-3.5" />
-                      <span>Node Settings</span>
-                    </Button>
-                  ) : null}
-                </div>
-              </div>
-            ) : null}
-
             <div
               className="flex items-center justify-between gap-2 rounded-[var(--radius-control)] border px-3 py-2 text-xs"
               style={{
@@ -2036,8 +1903,9 @@ export function WalletTab({
 
             {node.state !== 'connected' ? (
               <ErrorText>
-                Node is not connected. Configure your Scruple node &amp; cookie in Settings to
-                broadcast transactions.
+                {node.mode === 'electrum'
+                  ? 'Electrum server is not connected. Check your connection or switch nodes in Settings to broadcast transactions.'
+                  : 'Node is not connected. Configure your Scruple node & cookie in Settings to broadcast transactions.'}
               </ErrorText>
             ) : null}
 

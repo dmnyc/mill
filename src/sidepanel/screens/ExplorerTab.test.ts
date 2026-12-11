@@ -5,15 +5,15 @@ import { getNodeStatusTone, resolveExplorerLookupUrl } from './ExplorerTab';
 function makeNode(overrides: Partial<NodeStatusSnapshot> = {}): NodeStatusSnapshot {
   return {
     state: 'connected',
-    profileId: 'explorer-mainnet',
-    label: 'Scruple Explorer',
-    url: 'https://explorer.scruple.money',
+    profileId: 'electrum-mainnet',
+    label: 'Scruple Electrum',
+    url: 'https://electrum.scruple.money',
     network: 'mainnet',
-    readOnly: true,
+    mode: 'electrum',
     blockHeight: 1570,
-    peerCount: 8,
+    peerCount: null,
     mempoolLen: 3,
-    coinbaseMaturity: 100,
+    coinbaseMaturity: 24,
     dustFloorGrains: '5000',
     tipHash: 'ab'.repeat(32),
     lastCheckedAt: Date.now(),
@@ -54,8 +54,8 @@ describe('ExplorerTab helpers', () => {
   });
 
   it('maps node health states to status dot tones', () => {
-    expect(getNodeStatusTone(makeNode({ state: 'connected', readOnly: false }))).toBe('success');
-    expect(getNodeStatusTone(makeNode({ state: 'connected', readOnly: true }))).toBe('warning');
+    expect(getNodeStatusTone(makeNode({ state: 'connected', mode: 'rpc' }))).toBe('success');
+    expect(getNodeStatusTone(makeNode({ state: 'connected', mode: 'electrum' }))).toBe('success');
     expect(getNodeStatusTone(makeNode({ state: 'connecting' }))).toBe('warning');
     expect(getNodeStatusTone(makeNode({ state: 'error', errorCode: 'UNAUTHORIZED' }))).toBe(
       'warning',

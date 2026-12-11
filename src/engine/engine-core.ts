@@ -74,7 +74,13 @@ import {
   starterRelayMapFor,
   type NostrRelayNetworkClient,
 } from '../nostr/relays';
-import { explorerGetAddressDetail, explorerGetInfo } from '../rpc/scruple-explorer';
+import {
+  electrumBroadcastTx,
+  electrumGetAddressesHistory,
+  electrumGetInfo,
+  electrumGetUtxos,
+  type ElectrumServerFeatures,
+} from '../rpc/scruple-electrum';
 import {
   rpcGetAddressHistory,
   rpcGetInfo,
@@ -114,9 +120,6 @@ import { WALLET_NAME_MAX_LENGTH } from './protocol';
 // (see derivedAddressCache), so the wider window costs keygen once, not every sync.
 const FULL_RESCAN_GAP_LIMIT = 20;
 const INCREMENTAL_LOOKAHEAD = 10;
-const EXPLORER_RESCAN_GAP_LIMIT = 20;
-const EXPLORER_LOOKAHEAD = 10;
-const EXPLORER_MAX_CONCURRENCY = 3;
 const MAX_DISCOVERY_PER_CHAIN = 250;
 const DEFAULT_DUST_FLOOR_GRAINS = 5_000n;
 
@@ -128,6 +131,8 @@ function isVitestEnv(): boolean {
 /** Most history entries a CSV export will collect (node pagination stops here). */
 const HISTORY_EXPORT_MAX_ENTRIES = 10_000;
 const HISTORY_EXPORT_PAGE_SIZE = 500;
+/** Reuse static `server.features` chain parameters across periodic polls. */
+const ELECTRUM_FEATURES_CACHE_TTL_MS = 5 * 60_000;
 
 /**
  * Merge one per-address history entry into a txid-keyed map. A transaction touching
@@ -239,6 +244,11 @@ export class MillEngine {
   private readonly activeSyncPromises = new Map<string, Promise<EngineStatusSnapshot>>();
   /** Session cache of derived (public) address records, keyed by wallet, network and index. */
   private readonly derivedAddressCache = new Map<string, DerivedAddressRecord>();
+  /** Per-URL cache of static Electrum server.features metadata to halve polling traffic. */
+  private readonly electrumFeaturesCache = new Map<
+    string,
+    { fetchedAt: number; features: ElectrumServerFeatures }
+  >();
 
   private initialized = false;
   private vaultExists = false;
@@ -316,14 +326,18 @@ export class MillEngine {
     );
   }
 
-  private isReadOnlyProfile(profile: NodeProfile): boolean {
-    return profile.mode === 'explorer-readonly';
+  private isElectrumProfile(profile: NodeProfile): boolean {
+    return profile.mode === 'electrum';
+  }
+
+  private getProfileMode(profile: NodeProfile): 'electrum' | 'rpc' {
+    return profile.mode === 'electrum' ? 'electrum' : 'rpc';
   }
 
   private buildRpcConfig(profile: NodeProfile): ScrupleRpcConfig {
     return {
       url: profile.url,
-      token: this.isReadOnlyProfile(profile) ? undefined : profile.rpcToken,
+      token: this.isElectrumProfile(profile) ? undefined : profile.rpcToken,
       fetchImpl: this.fetchImpl,
     };
   }
@@ -337,7 +351,7 @@ export class MillEngine {
       label: profile.label,
       url: profile.url,
       network: profile.network,
-      readOnly: this.isReadOnlyProfile(profile),
+      mode: this.getProfileMode(profile),
       blockHeight: null,
       peerCount: null,
       mempoolLen: null,
@@ -484,7 +498,7 @@ export class MillEngine {
     info: ScrupleChainInfo | null;
   }> {
     const profile = this.getActiveNodeProfile(nodeId);
-    const readOnly = this.isReadOnlyProfile(profile);
+    const mode = this.getProfileMode(profile);
     const checkedAt = this.now();
     const expectedNetwork = this.metadata!.network;
 
@@ -495,26 +509,39 @@ export class MillEngine {
       label: profile.label,
       url: profile.url,
       network: profile.network,
-      readOnly,
+      mode,
       errorCode: null,
       errorMessage: null,
     };
     this.emit({ type: 'STATE_CHANGED', snapshot: this.getStatusSnapshot() });
 
+    const electrumCacheKey =
+      mode === 'electrum' ? profile.url.trim().replace(/\/+$/, '') : null;
+
     try {
       const rpcConfig = this.buildRpcConfig(profile);
-      const info = readOnly
-        ? await explorerGetInfo(rpcConfig)
-        : await rpcGetInfo(rpcConfig);
+      const cachedEntry = electrumCacheKey
+        ? this.electrumFeaturesCache.get(electrumCacheKey)
+        : undefined;
+      const cachedFeatures =
+        cachedEntry && checkedAt - cachedEntry.fetchedAt < ELECTRUM_FEATURES_CACHE_TTL_MS
+          ? cachedEntry.features
+          : undefined;
+
+      const info =
+        mode === 'electrum'
+          ? await electrumGetInfo(rpcConfig, cachedFeatures ? { cachedFeatures } : undefined)
+          : await rpcGetInfo(rpcConfig);
 
       if (info.network !== expectedNetwork) {
+        if (electrumCacheKey) this.electrumFeaturesCache.delete(electrumCacheKey);
         this.nodeState = {
           state: 'error',
           profileId: profile.id,
           label: profile.label,
           url: profile.url,
           network: info.network,
-          readOnly,
+          mode,
           blockHeight: info.height,
           peerCount: info.connectedPeers,
           mempoolLen: info.mempoolLen,
@@ -529,13 +556,26 @@ export class MillEngine {
         return { node: this.nodeState, info: null };
       }
 
+      if (electrumCacheKey && !cachedFeatures) {
+        this.electrumFeaturesCache.set(electrumCacheKey, {
+          fetchedAt: checkedAt,
+          features: {
+            genesisHash: info.genesisHash,
+            network: info.network,
+            coinbaseMaturity: info.coinbaseMaturity,
+            blockRewardGrains: info.blockRewardGrains,
+            dustFloorGrains: info.dustFloorGrains,
+          },
+        });
+      }
+
       this.nodeState = {
         state: 'connected',
         profileId: profile.id,
         label: profile.label,
         url: profile.url,
         network: info.network,
-        readOnly,
+        mode,
         blockHeight: info.height,
         peerCount: info.connectedPeers,
         mempoolLen: info.mempoolLen,
@@ -549,6 +589,7 @@ export class MillEngine {
       this.emit({ type: 'STATE_CHANGED', snapshot: this.getStatusSnapshot() });
       return { node: this.nodeState, info };
     } catch (err) {
+      if (electrumCacheKey) this.electrumFeaturesCache.delete(electrumCacheKey);
       const rpcErr = err instanceof ScrupleRpcError ? err : null;
       this.nodeState = {
         state: rpcErr?.code === 'UNAUTHORIZED' ? 'error' : 'disconnected',
@@ -556,7 +597,7 @@ export class MillEngine {
         label: profile.label,
         url: profile.url,
         network: profile.network,
-        readOnly,
+        mode,
         blockHeight: null,
         peerCount: null,
         mempoolLen: null,
@@ -575,7 +616,7 @@ export class MillEngine {
   /**
    * Synchronize a wallet's HD addresses (even receive + odd change gap-limit discovery),
    * live UTXOs (spendable vs immature coinbase), and recent transaction history against
-   * the active Scruple node (or read-only Explorer bootstrap).
+   * the active Scruple Electrum server or full node.
    */
   private async syncWalletInternal(
     walletId?: string,
@@ -643,7 +684,7 @@ export class MillEngine {
       const ts = this.now();
       const network = this.metadata!.network;
       const activeProfile = this.getActiveNodeProfile();
-      const isReadOnlyExplorer = this.isReadOnlyProfile(activeProfile);
+      const isElectrum = this.isElectrumProfile(activeProfile);
       const rpcConfig = this.buildRpcConfig(activeProfile);
       const masterSeedHex = await this.ensureMasterSeedHex(wallet);
 
@@ -652,13 +693,8 @@ export class MillEngine {
         candidateByIndex.set(addr.index, addr);
       }
 
-      const gapLimit = isReadOnlyExplorer
-        ? rescan || !prevSync?.syncedAt
-          ? EXPLORER_RESCAN_GAP_LIMIT
-          : EXPLORER_LOOKAHEAD
-        : rescan || !prevSync?.syncedAt
-          ? FULL_RESCAN_GAP_LIMIT
-          : INCREMENTAL_LOOKAHEAD;
+      const gapLimit =
+        rescan || !prevSync?.syncedAt ? FULL_RESCAN_GAP_LIMIT : INCREMENTAL_LOOKAHEAD;
 
       let highestSeenReceive = wallet.addresses
         .filter((a) => a.kind === 'receive')
@@ -674,9 +710,8 @@ export class MillEngine {
         let rawUtxos: ScrupleRpcUtxo[] = [];
         let history: ScrupleRpcHistoryEntry[] = prevSync?.history ?? [];
 
-        if (isReadOnlyExplorer) {
-          // Conservative per-address discovery via Explorer REST API (`GET /api/address/<addr>`).
-          const utxoByOutpoint = new Map<string, ScrupleRpcUtxo>();
+        if (isElectrum) {
+          // Batched JSON-RPC 2.0 HD discovery + history fetch via Scruple Electrum.
           const historyByTxid = new Map<string, ScrupleRpcHistoryEntry>();
 
           while (true) {
@@ -709,40 +744,53 @@ export class MillEngine {
               batchRecords.push(rec);
             }
 
-            let expanded = false;
-            for (let i = 0; i < batchRecords.length; i += EXPLORER_MAX_CONCURRENCY) {
-              const slice = batchRecords.slice(i, i + EXPLORER_MAX_CONCURRENCY);
-              const details = await Promise.all(
-                slice.map(async (rec) => ({
-                  rec,
-                  detail: await explorerGetAddressDetail(rpcConfig, rec.address),
-                })),
-              );
+            const batchResults = await electrumGetAddressesHistory(
+              rpcConfig,
+              batchRecords.map((rec) => rec.addressHashHex.toLowerCase()),
+              info.height,
+              { limit: 50 },
+            );
 
-              for (const { rec, detail } of details) {
-                if (detail.hasActivity) {
-                  seenHashes.add(rec.addressHashHex.toLowerCase());
-                  if (rec.kind === 'receive' && rec.index > highestSeenReceive) {
-                    highestSeenReceive = rec.index;
-                    expanded = true;
-                  } else if (rec.kind === 'change' && rec.index > highestSeenChange) {
-                    highestSeenChange = rec.index;
-                    expanded = true;
-                  }
+            let expanded = false;
+            for (let i = 0; i < batchRecords.length; i += 1) {
+              const rec = batchRecords[i]!;
+              const detail = batchResults[i]!;
+              if (detail.hasActivity) {
+                seenHashes.add(rec.addressHashHex.toLowerCase());
+                if (rec.kind === 'receive' && rec.index > highestSeenReceive) {
+                  highestSeenReceive = rec.index;
+                  expanded = true;
+                } else if (rec.kind === 'change' && rec.index > highestSeenChange) {
+                  highestSeenChange = rec.index;
+                  expanded = true;
                 }
-                for (const u of detail.utxos) {
-                  utxoByOutpoint.set(u.outpointKey, u);
-                }
-                for (const h of detail.history) {
-                  mergeHistoryEntry(historyByTxid, h);
-                }
+              }
+              for (const h of detail.entries) {
+                mergeHistoryEntry(historyByTxid, h);
               }
             }
 
             if (!expanded) break;
           }
 
-          rawUtxos = Array.from(utxoByOutpoint.values());
+          // Query UTXOs in a single batch for all active / persisted addresses.
+          const utxoHashes = new Set<string>();
+          for (const rec of wallet.addresses) {
+            utxoHashes.add(rec.addressHashHex.toLowerCase());
+          }
+          for (const rec of candidateByIndex.values()) {
+            const hash = rec.addressHashHex.toLowerCase();
+            if (
+              rec.index === 0 ||
+              seenHashes.has(hash) ||
+              (rec.kind === 'receive' && rec.index <= highestSeenReceive) ||
+              (rec.kind === 'change' && rec.index <= highestSeenChange)
+            ) {
+              utxoHashes.add(hash);
+            }
+          }
+
+          rawUtxos = await electrumGetUtxos(rpcConfig, Array.from(utxoHashes));
           history = sortHistoryNewestFirst(Array.from(historyByTxid.values())).slice(0, 50);
         } else {
           while (true) {
@@ -887,7 +935,7 @@ export class MillEngine {
           return diff > 0n ? 1 : diff < 0n ? -1 : 0;
         });
 
-        if (!isReadOnlyExplorer) {
+        if (!isElectrum) {
           const persistedHashes = persistedAddresses.map((a) => a.addressHashHex.toLowerCase());
           try {
             history = await rpcGetAddressHistory(rpcConfig, persistedHashes, {
@@ -1517,17 +1565,32 @@ export class MillEngine {
         let entries: ScrupleRpcHistoryEntry[] = [];
         let truncated = false;
 
-        if (this.isReadOnlyProfile(profile)) {
-          // Explorer returns each address's full history; merge across wallet addresses.
+        if (this.isElectrumProfile(profile)) {
+          // Paginate Electrum per-address history in batches and merge across wallet addresses.
           const byTxid = new Map<string, ScrupleRpcHistoryEntry>();
-          for (let i = 0; i < wallet.addresses.length; i += EXPLORER_MAX_CONCURRENCY) {
-            const slice = wallet.addresses.slice(i, i + EXPLORER_MAX_CONCURRENCY);
-            const details = await Promise.all(
-              slice.map((addr) => explorerGetAddressDetail(rpcConfig, addr.address)),
-            );
-            for (const detail of details) {
-              for (const h of detail.history) mergeHistoryEntry(byTxid, h);
+          const hashes = wallet.addresses.map((a) => a.addressHashHex.toLowerCase());
+          const tipHeight = this.nodeState?.blockHeight ?? null;
+          const firstPages = await electrumGetAddressesHistory(rpcConfig, hashes, tipHeight, {
+            offset: 0,
+            limit: HISTORY_EXPORT_PAGE_SIZE,
+          });
+          for (const page of firstPages) {
+            for (const h of page.entries) mergeHistoryEntry(byTxid, h);
+            let offset = HISTORY_EXPORT_PAGE_SIZE;
+            let hasMore = page.hasMore;
+            while (hasMore && offset < HISTORY_EXPORT_MAX_ENTRIES) {
+              const [nextPage] = await electrumGetAddressesHistory(
+                rpcConfig,
+                [page.addrHashHex],
+                tipHeight,
+                { offset, limit: HISTORY_EXPORT_PAGE_SIZE },
+              );
+              if (!nextPage || nextPage.entries.length === 0) break;
+              for (const h of nextPage.entries) mergeHistoryEntry(byTxid, h);
+              hasMore = nextPage.hasMore;
+              offset += HISTORY_EXPORT_PAGE_SIZE;
             }
+            if (hasMore) truncated = true;
           }
           entries = Array.from(byTxid.values());
         } else {
@@ -1544,6 +1607,8 @@ export class MillEngine {
           }
         }
 
+        // Sort before truncating so the oldest entries are the ones dropped.
+        entries = sortHistoryNewestFirst(entries);
         if (entries.length > HISTORY_EXPORT_MAX_ENTRIES) {
           entries = entries.slice(0, HISTORY_EXPORT_MAX_ENTRIES);
           truncated = true;
@@ -1553,7 +1618,7 @@ export class MillEngine {
           walletName: wallet.name,
           network: this.metadata!.network,
           exportedAt: this.now(),
-          entries: sortHistoryNewestFirst(entries),
+          entries,
           truncated,
         };
         return res as EngineResponseMap[R['type']];
@@ -1778,12 +1843,6 @@ export class MillEngine {
           throw new Error('Vault must be unlocked to send transactions');
         }
         await this.touchActivity();
-        const activeProfile = this.getActiveNodeProfile();
-        if (this.isReadOnlyProfile(activeProfile)) {
-          throw new Error(
-            'Scruple Explorer bootstrap is read-only (balances & history only). Download and run your own Scruple full node and connect it in Settings to send XSL.',
-          );
-        }
         const ts = this.now();
         const network = this.metadata!.network;
         const targetId = request.payload.walletId ?? this.metadata!.activeWalletId;
@@ -1889,12 +1948,19 @@ export class MillEngine {
           throw new Error(detail);
         }
 
-        const rpcConfig = this.buildRpcConfig(this.getActiveNodeProfile());
-        const submitted = await rpcSubmitTx(
-          rpcConfig,
-          built.rawTxHex,
-          Boolean(request.payload.fastFluff),
-        );
+        const activeProfile = this.getActiveNodeProfile();
+        const rpcConfig = this.buildRpcConfig(activeProfile);
+        const submitted = this.isElectrumProfile(activeProfile)
+          ? await electrumBroadcastTx(
+              rpcConfig,
+              built.rawTxHex,
+              Boolean(request.payload.fastFluff),
+            )
+          : await rpcSubmitTx(
+              rpcConfig,
+              built.rawTxHex,
+              Boolean(request.payload.fastFluff),
+            );
 
         const hasChange = BigInt(built.changeGrains) > 0n;
         if (hasChange && changeDerived) {
@@ -3057,18 +3123,37 @@ export class MillEngine {
         const prevNetwork = this.metadata!.network;
         const patch: SettingsPatch = { ...request.payload };
 
-        // Auto-select a matching node profile when switching networks without explicit activeNodeId.
+        const prevActiveNodeId = this.metadata!.activeNodeId;
+        const profiles = patch.nodeProfiles ?? this.metadata!.nodeProfiles;
+        const lastActiveNodeIds = { ...(this.metadata!.lastActiveNodeIds ?? {}) };
+        if (profiles.some((n) => n.id === prevActiveNodeId && n.network === prevNetwork)) {
+          lastActiveNodeIds[prevNetwork] = prevActiveNodeId;
+        }
+
+        // Auto-select a node profile when switching networks without explicit activeNodeId.
+        // Restore the node last used on that network so a local-node user is never silently
+        // moved onto a public server; fall back to the first matching profile.
         if (patch.network && !patch.activeNodeId) {
-          const profiles = patch.nodeProfiles ?? this.metadata!.nodeProfiles;
-          const matchingNode = profiles.find((n) => n.network === patch.network);
+          const remembered = lastActiveNodeIds[patch.network];
+          const matchingNode =
+            (remembered
+              ? profiles.find((n) => n.id === remembered && n.network === patch.network)
+              : undefined) ?? profiles.find((n) => n.network === patch.network);
           if (matchingNode) {
             patch.activeNodeId = matchingNode.id;
           }
         }
 
+        const nextNetwork = patch.network ?? prevNetwork;
+        const nextActiveNodeId = patch.activeNodeId ?? prevActiveNodeId;
+        if (profiles.some((n) => n.id === nextActiveNodeId && n.network === nextNetwork)) {
+          lastActiveNodeIds[nextNetwork] = nextActiveNodeId;
+        }
+
         this.metadata = await this.store.savePublicMetadata({
           ...this.metadata!,
           ...patch,
+          lastActiveNodeIds,
         });
 
         if (patch.network && patch.network !== prevNetwork) {
