@@ -24,6 +24,7 @@ export default defineConfig({
   define: {
     __MILL_TARGET__: JSON.stringify('chrome'),
     __MILL_VERSION__: JSON.stringify(MILL_VERSION),
+    __MILL_BUILD__: JSON.stringify(''),
     __MILL_FLAVOR__: JSON.stringify('store'),
     __MILL_MINING__: JSON.stringify(false),
   },

@@ -13,6 +13,7 @@ import {
   resolveMillFlavor,
   type MillFlavor,
 } from '../manifest.shared';
+import { MILL_BUILD } from '../build-info';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(__dirname, '..');
@@ -65,6 +66,7 @@ async function buildFirefox() {
     define: {
       __MILL_TARGET__: JSON.stringify('firefox'),
       __MILL_VERSION__: JSON.stringify(MILL_VERSION),
+      __MILL_BUILD__: JSON.stringify(MILL_BUILD),
       __MILL_FLAVOR__: JSON.stringify(flavor),
       __MILL_MINING__: JSON.stringify(miningEnabled),
     },
