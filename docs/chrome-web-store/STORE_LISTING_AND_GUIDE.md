@@ -1,6 +1,6 @@
-# Chrome Web Store Listing & Submission Guide (Mill v0.2.0)
+# Chrome Web Store Listing & Submission Guide (Mill v0.3.0)
 
-Everything needed to configure and submit **Mill** (`v0.2.0`) in the [Chrome Web Store Developer Dashboard](https://chrome.google.com/webstore/devconsole).
+Everything needed to configure and submit **Mill** (`v0.3.0`) in the [Chrome Web Store Developer Dashboard](https://chrome.google.com/webstore/devconsole).
 
 ---
 
@@ -8,7 +8,7 @@ Everything needed to configure and submit **Mill** (`v0.2.0`) in the [Chrome Web
 
 1. **Developer account:** Sign in at [chrome.google.com/webstore/devconsole](https://chrome.google.com/webstore/devconsole) (one-time \$5 registration fee and 2FA enabled on your Google account).
 2. **Push `PRIVACY.md` to `main`:** Commit and push [`PRIVACY.md`](../../PRIVACY.md) so `https://github.com/dmnyc/mill/blob/main/PRIVACY.md` is live for reviewers.
-3. **Upload archive:** Confirm [`releases/mill-chrome-web-store-v0.2.0.zip`](../../releases/mill-chrome-web-store-v0.2.0.zip) is current (rebuild with `pnpm test && pnpm package:chrome`).
+3. **Upload archive:** Confirm [`releases/mill-chrome-web-store-v0.3.0.zip`](../../releases/mill-chrome-web-store-v0.3.0.zip) is current (rebuild with `pnpm test && pnpm package:chrome`).
 4. **Graphic assets:** Confirm all PNGs in [`docs/chrome-web-store/`](./) are current (rebuild with `pnpm screenshots && pnpm store:assets`).
 
 ---
@@ -18,8 +18,8 @@ Everything needed to configure and submit **Mill** (`v0.2.0`) in the [Chrome Web
 ### Step A: Upload Package (`Package` tab)
 
 1. Click **New Item** in the Developer Dashboard.
-2. Upload **`releases/mill-chrome-web-store-v0.2.0.zip`**.
-3. Wait for the dashboard to parse `manifest.json` (`Mill | Post-Quantum Scruple Wallet`, `v0.2.0`, MV3).
+2. Upload **`releases/mill-chrome-web-store-v0.3.0.zip`**.
+3. Wait for the dashboard to parse `manifest.json` (`Mill | Post-Quantum Scruple Wallet`, `v0.3.0`, MV3).
 
 ---
 
@@ -136,7 +136,7 @@ Mill is a self-custodial Chrome side-panel wallet for the Scruple (XSL) post-qua
 #### Data Usage Disclosures
 
 - **What user data do you plan to collect from users now or in the future?**
-  - Leave **all** data collection checkboxes **unchecked**. Mill does not collect or transmit any personal, financial, authentication, location, web history, or usage data to the developer or any third party. All keys and vault records stay locally encrypted on the user's device; network calls go only to the Scruple node/explorer or Nostr relays configured by the user.
+  - Leave **all** data collection checkboxes **unchecked**. Mill does not collect or transmit any personal, financial, authentication, location, web history, or usage data to the developer or any third party. All keys and vault records stay locally encrypted on the user's device; network calls go only to the Scruple Electrum server or node and the Nostr relays configured by the user.
 - **Certifications:** Check all three Limited Use disclosures:
   - `[x]` I do not sell or transfer user data to third parties, outside of the approved use cases
   - `[x]` I do not use or transfer user data for purposes that are unrelated to my item's single purpose
