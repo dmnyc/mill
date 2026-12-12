@@ -293,7 +293,7 @@ export function buildDevGalleryState(
   };
 
   // ?wallets=N (2-8) adds extra wallets to preview the wallet menu and Remove wallet.
-  const extraWalletNames = ['Savings', 'Mining Payouts', 'Spending', 'Cold Reserve', 'Gifts', 'Test Wallet', 'Old Stash'];
+  const extraWalletNames = ['Savings', 'Business', 'Spending', 'Cold Reserve', 'Gifts', 'Test Wallet', 'Old Stash'];
   const walletCount = Math.min(8, Math.max(1, Number(params.get('wallets') ?? '1') || 1));
   const extraWallets: WalletSummary[] = extraWalletNames.slice(0, walletCount - 1).map((name, i) => ({
     ...primaryWallet,

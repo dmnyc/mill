@@ -218,16 +218,3 @@ export function parseScrupleToGrains(input: string, unit: DisplayUnit = 'xsl'): 
   const total = BigInt(wholePart) * GRAINS_PER_XSL + BigInt(paddedFrac || '0');
   return signStr === '-' ? -total : total;
 }
-
-export function formatHashrate(hashesPerSecond: number): string {
-  if (!Number.isFinite(hashesPerSecond) || hashesPerSecond <= 0) {
-    return '0.0 H/s';
-  }
-  if (hashesPerSecond >= 1_000_000) {
-    return `${(hashesPerSecond / 1_000_000).toFixed(2)} MH/s`;
-  }
-  if (hashesPerSecond >= 1_000) {
-    return `${(hashesPerSecond / 1_000).toFixed(2)} kH/s`;
-  }
-  return `${hashesPerSecond.toFixed(1)} H/s`;
-}

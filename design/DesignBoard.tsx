@@ -59,7 +59,6 @@ function makeBaseStatus(theme: ThemeMode, overrides?: Partial<EngineStatusSnapsh
   };
 
   const base: EngineStatusSnapshot = {
-    flavor: 'store',
     vaultState: 'unlocked',
     activeWallet: wallet,
     activeWalletSync: {
@@ -182,8 +181,6 @@ function makeBaseStatus(theme: ThemeMode, overrides?: Partial<EngineStatusSnapsh
         },
       ],
       activeNodeId: 'electrum-mainnet',
-      poolProfiles: [],
-      activePoolId: '',
     },
     node: {
       state: 'connected',

@@ -17,7 +17,6 @@ interface BrowserGlobalLike {
   alarms?: typeof chrome.alarms;
   action?: typeof chrome.action;
   sidePanel?: typeof chrome.sidePanel;
-  offscreen?: typeof chrome.offscreen;
   tabs?: typeof chrome.tabs;
   windows?: typeof chrome.windows;
   permissions?: typeof chrome.permissions;
@@ -49,11 +48,6 @@ export function hasExtensionRuntime(): boolean {
   return Boolean(api?.runtime?.id);
 }
 
-export function supportsOffscreenDocument(): boolean {
-  const api = getRawApi();
-  return getExtensionTarget() === 'chrome' && Boolean(api?.offscreen?.createDocument);
-}
-
 export function supportsSidePanel(): boolean {
   const api = getRawApi();
   return Boolean(api?.sidePanel?.open || api?.sidebarAction?.open);
@@ -73,10 +67,6 @@ export function getAction(): typeof chrome.action | undefined {
 
 export function getSidePanel(): typeof chrome.sidePanel | undefined {
   return getRawApi()?.sidePanel;
-}
-
-export function getOffscreen(): typeof chrome.offscreen | undefined {
-  return getRawApi()?.offscreen;
 }
 
 export function getTabs(): typeof chrome.tabs | undefined {

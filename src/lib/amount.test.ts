@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
   formatCompactScruple,
-  formatHashrate,
   formatScruple,
   GRAINS_PER_XSL,
   parseScrupleToGrains,
@@ -124,10 +123,4 @@ describe('Scruple exact BigInt formatting & parsing (1 ℈ = 100,000,000 grains)
     expect(() => parseScrupleToGrains('1.5', 'grains')).toThrow(RangeError);
   });
 
-  it('formats hashrates across H/s, kH/s, and MH/s', () => {
-    expect(formatHashrate(0)).toBe('0.0 H/s');
-    expect(formatHashrate(425.4)).toBe('425.4 H/s');
-    expect(formatHashrate(2_500)).toBe('2.50 kH/s');
-    expect(formatHashrate(3_150_000)).toBe('3.15 MH/s');
-  });
 });
