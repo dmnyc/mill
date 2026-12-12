@@ -44,7 +44,7 @@ const FEATURE_SLIDES = [
     specs: [
       ['Signatures', 'SQIsign L1 compiled to WebAssembly'],
       ['Derivation', '24-word BIP-39 (scruple-hd-v1)'],
-      ['Sync', 'Explorer bootstrap or local RPC node'],
+      ['Sync', 'Scruple Electrum or your own node'],
     ],
     shot: path.join(screenshotsDir, 'mill-screenshot-2.png'),
   },
@@ -77,9 +77,9 @@ const FEATURE_SLIDES = [
   {
     file: '05-local-node-security.png',
     index: '04 / SECURITY',
-    title: 'Local vault and direct node sync',
+    title: 'Local vault, your own node',
     subtitle:
-      'Keys stay encrypted on your machine. Connect directly to your local Scruple full node to broadcast transactions.',
+      'Keys stay encrypted on your machine. Start on Scruple Electrum, then sync and send through your own Scruple full node.',
     specs: [
       ['Keystore', 'AES-GCM vault, PBKDF2-SHA256 (600k)'],
       ['Backups', 'Encrypted JSON and printable PDF sheets'],
@@ -447,200 +447,40 @@ function buildFeatureSlideHtml(logoSvg, slide) {
 </html>`;
 }
 
-function buildSmallPromoHtml(logoSvg, shotPath) {
+/** Brand-only promo tile: the Mill wordmark centered on the umber background. */
+function buildBrandTileHtml(logoSvg, { width, height, logoWidth }) {
   return `<!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8" />
   <style>
-    ${sharedFontCss()}
     * { box-sizing: border-box; margin: 0; padding: 0; }
     html, body {
-      width: 440px;
-      height: 280px;
+      width: ${width}px;
+      height: ${height}px;
       overflow: hidden;
-      font-family: 'Plus Jakarta Sans', -apple-system, sans-serif;
-      color: #f3efe4;
       background: #211c14;
-      -webkit-font-smoothing: antialiased;
     }
     .tile {
-      width: 440px;
-      height: 280px;
-      padding: 26px 22px 0 28px;
-      display: grid;
-      grid-template-columns: 1fr 158px;
-      gap: 20px;
-    }
-    .left {
+      width: ${width}px;
+      height: ${height}px;
       display: flex;
-      flex-direction: column;
-      justify-content: space-between;
-      padding-bottom: 26px;
+      align-items: center;
+      justify-content: center;
+      color: #f3efe4;
+      background:
+        radial-gradient(ellipse 60% 70% at 50% 50%, rgba(212, 155, 75, 0.14), transparent 70%),
+        #211c14;
     }
     .brand-logo {
-      height: 36px;
-      width: auto;
-      color: #f3efe4;
-      display: block;
-    }
-    .text {
-      display: flex;
-      flex-direction: column;
-      gap: 8px;
-    }
-    h1 {
-      font-size: 21px;
-      line-height: 1.2;
-      font-weight: 700;
-      letter-spacing: -0.02em;
-      color: #f6f2e8;
-    }
-    p {
-      font-size: 12.5px;
-      line-height: 1.45;
-      color: #bfb7a5;
-    }
-    .card {
-      width: 158px;
-      height: 254px;
-      border-radius: 10px 10px 0 0;
-      overflow: hidden;
-      border: 1px solid #3a3226;
-      border-bottom: 0;
-      box-shadow: 0 14px 32px rgba(0, 0, 0, 0.45);
-      background: #12100b;
-    }
-    .card img {
-      width: 100%;
-      height: 100%;
-      object-fit: cover;
-      object-position: top center;
+      width: ${logoWidth}px;
+      height: auto;
       display: block;
     }
   </style>
 </head>
 <body>
-  <div class="tile">
-    <div class="left">
-      ${styleLogo(logoSvg, 'brand-logo')}
-      <div class="text">
-        <h1>Post-quantum Scruple wallet</h1>
-        <p>Self-custodial XSL and local Nostr signer.</p>
-      </div>
-    </div>
-    <div class="card">
-      <img src="${pathToFileURL(shotPath).href}" alt="" />
-    </div>
-  </div>
-</body>
-</html>`;
-}
-
-function buildMarqueePromoHtml(logoSvg, shotPaths) {
-  return `<!doctype html>
-<html lang="en">
-<head>
-  <meta charset="utf-8" />
-  <style>
-    ${sharedFontCss()}
-    * { box-sizing: border-box; margin: 0; padding: 0; }
-    html, body {
-      width: 1400px;
-      height: 560px;
-      overflow: hidden;
-      font-family: 'Plus Jakarta Sans', -apple-system, sans-serif;
-      color: #f3efe4;
-      background: #211c14;
-      -webkit-font-smoothing: antialiased;
-    }
-    .marquee {
-      width: 1400px;
-      height: 560px;
-      padding: 56px 64px 0 72px;
-      display: grid;
-      grid-template-columns: 500px 1fr;
-      gap: 52px;
-    }
-    .copy {
-      display: flex;
-      flex-direction: column;
-      justify-content: space-between;
-      padding-bottom: 56px;
-    }
-    .brand-logo {
-      height: 46px;
-      width: auto;
-      color: #f3efe4;
-      display: block;
-    }
-    .body {
-      display: flex;
-      flex-direction: column;
-      gap: 16px;
-    }
-    h1 {
-      font-size: 46px;
-      line-height: 1.08;
-      font-weight: 700;
-      letter-spacing: -0.03em;
-      color: #f6f2e8;
-    }
-    p {
-      font-size: 18px;
-      line-height: 1.5;
-      color: #bfb7a5;
-      max-width: 470px;
-    }
-    .meta {
-      font-family: 'JetBrains Mono', monospace;
-      font-size: 12.5px;
-      color: #d49b4b;
-      letter-spacing: 0.04em;
-      padding-top: 18px;
-      border-top: 1px solid #352e23;
-    }
-    .panels {
-      display: grid;
-      grid-template-columns: repeat(3, 1fr);
-      gap: 16px;
-      align-items: end;
-      height: 100%;
-    }
-    .shot {
-      height: 504px;
-      border-radius: 10px 10px 0 0;
-      overflow: hidden;
-      background: #12100b;
-      border: 1px solid #3a3226;
-      border-bottom: 0;
-      box-shadow: 0 18px 42px rgba(0, 0, 0, 0.45);
-    }
-    .shot img {
-      width: 100%;
-      height: 100%;
-      object-fit: cover;
-      object-position: top center;
-      display: block;
-    }
-  </style>
-</head>
-<body>
-  <div class="marquee">
-    <div class="copy">
-      ${styleLogo(logoSvg, 'brand-logo')}
-      <div class="body">
-        <h1>Post-quantum Scruple wallet and Nostr signer</h1>
-        <p>SQIsign L1 signing, UTXO coin control, and isolated window.nostr keys in Chrome’s side panel.</p>
-      </div>
-      <div class="meta">Self-custodial · Local node RPC · Open source</div>
-    </div>
-    <div class="panels">
-      <div class="shot"><img src="${pathToFileURL(shotPaths[0]).href}" alt="" /></div>
-      <div class="shot"><img src="${pathToFileURL(shotPaths[1]).href}" alt="" /></div>
-      <div class="shot"><img src="${pathToFileURL(shotPaths[2]).href}" alt="" /></div>
-    </div>
-  </div>
+  <div class="tile">${styleLogo(logoSvg, 'brand-logo')}</div>
 </body>
 </html>`;
 }
@@ -691,7 +531,7 @@ async function main() {
 
     const smallPromoOut = path.join(outDir, 'promo-small-440x280.png');
     await renderHtmlToPng(chrome.cdp, {
-      html: buildSmallPromoHtml(logoSvg, path.join(screenshotsDir, 'mill-screenshot-2.png')),
+      html: buildBrandTileHtml(logoSvg, { width: 440, height: 280, logoWidth: 220 }),
       outPath: smallPromoOut,
       width: 440,
       height: 280,
@@ -702,11 +542,7 @@ async function main() {
 
     const marqueeOut = path.join(outDir, 'promo-marquee-1400x560.png');
     await renderHtmlToPng(chrome.cdp, {
-      html: buildMarqueePromoHtml(logoSvg, [
-        path.join(screenshotsDir, 'mill-screenshot-2.png'),
-        path.join(screenshotsDir, 'mill-screenshot-3.png'),
-        path.join(screenshotsDir, 'mill-screenshot-4.png'),
-      ]),
+      html: buildBrandTileHtml(logoSvg, { width: 1400, height: 560, logoWidth: 520 }),
       outPath: marqueeOut,
       width: 1400,
       height: 560,

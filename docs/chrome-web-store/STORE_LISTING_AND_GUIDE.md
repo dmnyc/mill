@@ -48,7 +48,9 @@ POST-QUANTUM SCRUPLE WALLET
 • Local SQIsign Level 1 key derivation and UTXO transaction signing compiled from Rust to WebAssembly. Private keys never leave your device.
 • Exact BigInt grain accounting (1 ℈ = 100,000,000 grains) tracking spendable balances and immature coinbase outputs separately.
 • UTXO Coin Control: inspect confirmations, freeze outputs, or select exact coins when building transactions.
-• Canonical Bech32m addresses (xsl1 / txsl1 / dxsl1) and a domain-separated QR scanner.
+• Canonical Bech32m addresses (xsl1 / txsl1 / dxsl1), receive QR codes, and a domain-separated QR scanner.
+• Create a wallet from your own dice rolls or coin flips (99 rolls or 256 flips), checkable independently with SHA-256.
+• Pending activity at a glance: incoming payments show while still in the mempool, and change from your own sends shows as pending until it confirms.
 
 ELECTRUM RPC AND LOCAL NODE SYNC
 • Connects out of the box to the Scruple Electrum server (https://electrum.scruple.money) over JSON-RPC 2.0 so you can check balances, UTXOs, and activity and broadcast locally signed transactions immediately without installing a node.
@@ -63,7 +65,7 @@ INDEPENDENT NOSTR SIGNER (window.nostr)
 
 LOCAL VAULT AND BACKUPS
 • Envelope-encrypted local vault (AES-GCM with PBKDF2-SHA256 at 600,000 iterations), RAM-only unlocked sessions, and configurable auto-lock.
-• Password-encrypted .mill-vault.json archives with non-destructive restore, plus printable vector PDF recovery sheets.
+• Password-encrypted .mill-vault.json archives with non-destructive restore, printable vector PDF recovery sheets, and SeedQR recovery phrase backups and restores.
 • Zero telemetry, zero analytics, and locally bundled fonts.
 
 OPEN SOURCE
