@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
 import type { EntropySource } from '../lib/dice-entropy';
-import { MillMark } from '../sidepanel/components/MillLogo';
+import { ScrupleSign } from '../sidepanel/components/ScrupleSign';
 
 /**
  * A CSS 3D die or coin that turns to show the result the user just entered. It has no
@@ -86,7 +86,7 @@ const COIN_EDGE_LAYERS = 14;
 const COIN_THICKNESS = 12;
 
 function Coin({ value, count }: { value: number | null; count: number }) {
-  // Heads faces front at 0°, tails at 180°; three extra flips per toss.
+  // Heads (℈ SCRUPLE) faces front at 0°, tails (1 ONE XSL) at 180°; three extra flips per toss.
   const face = value === 0 ? 180 : 0;
   const flips = value === null ? 0 : count * 360 * 3;
   const tossRef = useRef<HTMLDivElement | null>(null);
@@ -135,9 +135,9 @@ function Coin({ value, count }: { value: number | null; count: number }) {
           <div className="mill-coin-face" style={{ transform: `translateZ(${half}px)` }}>
             <div className="mill-coin-relief">
               <span className="mill-coin-emblem">
-                <span className="mill-coin-glyph">℈</span>
+                <ScrupleSign className="mill-coin-symbol" />
               </span>
-              <span>Heads</span>
+              <span>Scruple</span>
             </div>
           </div>
           <div
@@ -146,9 +146,9 @@ function Coin({ value, count }: { value: number | null; count: number }) {
           >
             <div className="mill-coin-relief">
               <span className="mill-coin-emblem">
-                <MillMark className="h-11 w-auto" />
+                <span className="mill-coin-numeral">1</span>
               </span>
-              <span>Tails</span>
+              <span>One XSL</span>
             </div>
           </div>
         </div>

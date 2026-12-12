@@ -1360,9 +1360,7 @@
     drop-shadow(1px 1.5px 0 color-mix(in srgb, black 35%, transparent));
 }
 
-/* The ℈ comes from a fallback font (the app fonts don't include it), which draws it
-   thin; a matching stroke thickens it to the weight of the grain mark on tails. */
-/* Same-height slot for each face's symbol, so HEADS and TAILS sit on one baseline. */
+/* Same-height slot for each face's symbol, so both words sit on one baseline. */
 .mill-coin-emblem {
   display: flex;
   height: 44px;
@@ -1370,13 +1368,16 @@
   justify-content: center;
 }
 
-.mill-coin-glyph {
-  font-size: 52px;
+.mill-coin-symbol {
+  height: 42px;
+  width: auto;
+}
+
+.mill-coin-numeral {
+  font-size: 54px;
   font-weight: 800;
   line-height: 0.8;
   letter-spacing: 0;
-  -webkit-text-stroke: 1.6px currentColor;
-  paint-order: stroke fill;
 }
 
 .mill-roll-shadow {
