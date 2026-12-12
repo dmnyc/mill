@@ -39,44 +39,23 @@ if (!fs.existsSync(manifestPath)) {
   const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
 
   if (manifest.name !== 'Mill | Post-Quantum Scruple Wallet') {
-    fail(
-      `Store manifest name must be "Mill | Post-Quantum Scruple Wallet", got "${manifest.name}"`,
-    );
+    fail(`Manifest name must be "Mill | Post-Quantum Scruple Wallet", got "${manifest.name}"`);
   }
 
-  const metaText = `${manifest.name ?? ''} ${manifest.description ?? ''}`;
-  if (/\b(miner|mining|randomx|hashrate)\b/i.test(metaText)) {
-    fail(`Store manifest metadata must not mention mining: "${metaText}"`);
-  }
-
-  if ('cross_origin_opener_policy' in manifest) {
-    fail('Store manifest must omit cross_origin_opener_policy');
-  }
-  if ('cross_origin_embedder_policy' in manifest) {
-    fail('Store manifest must omit cross_origin_embedder_policy');
+  if ('cross_origin_opener_policy' in manifest || 'cross_origin_embedder_policy' in manifest) {
+    fail('Manifest must not set cross-origin isolation headers');
   }
 
   const csp = manifest.content_security_policy?.extension_pages;
   if (csp !== "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'") {
-    fail(`Unexpected extension_pages CSP in store manifest: "${csp}"`);
+    fail(`Unexpected extension_pages CSP in manifest: "${csp}"`);
   }
 }
 
-const FORBIDDEN_STORE_PATTERNS = [
-  { label: 'RandomX', pattern: /RandomX/i },
-  { label: 'scruple-pool-v1', pattern: /scruple-pool-v1/i },
-  { label: 'MINER_STATUS', pattern: /MINER_STATUS/ },
-  { label: 'MINER_CONFIGURE', pattern: /MINER_CONFIGURE/ },
-  { label: 'Start Mining', pattern: /Start Mining/i },
-  { label: 'CPU Miner', pattern: /CPU\s+Miner/i },
-  { label: 'Mining Mode', pattern: /Mining Mode/i },
-  { label: 'hashrateHps', pattern: /hashrateHps/ },
-  { label: 'acceptedShares', pattern: /acceptedShares/ },
-  { label: 'rejectedShares', pattern: /rejectedShares/ },
-  { label: 'SharedArrayBuffer', pattern: /SharedArrayBuffer/ },
-  { label: 'sharedArrayBufferAvailable', pattern: /sharedArrayBufferAvailable/ },
-  { label: 'MineTab', pattern: /MineTab/ },
-];
+// Mill is a wallet and Nostr signer only. Fail the build if mining terms ever appear
+// in shipped code, so the published package always matches that description.
+// `mining` keeps word boundaries so ordinary words like "determining" don't match.
+const FORBIDDEN_PATTERN = /miner|hashrate|randomx|stratum|\bmining\b/i;
 
 const bundleFiles = walkFiles(outDir, (f) => /\.(js|html|css)$/.test(f));
 if (bundleFiles.length === 0) {
@@ -86,19 +65,18 @@ if (bundleFiles.length === 0) {
 for (const file of bundleFiles) {
   const rel = path.relative(rootDir, file);
   const content = fs.readFileSync(file, 'utf8');
-  for (const { label, pattern } of FORBIDDEN_STORE_PATTERNS) {
-    if (pattern.test(content)) {
-      fail(`Store build artifact ${rel} contains forbidden mining symbol/copy: ${label}`);
-    }
+  const match = content.match(FORBIDDEN_PATTERN);
+  if (match) {
+    fail(`Build artifact ${rel} contains a mining term: ${match[0]}`);
   }
 }
 
 if (errors.length > 0) {
-  console.error(`Store-flavor verification FAILED for ${targetArg}:`);
+  console.error(`Bundle verification FAILED for ${targetArg}:`);
   for (const err of errors) {
     console.error(`  - ${err}`);
   }
   process.exit(1);
 }
 
-console.log(`Store-flavor verification passed for ${targetArg} (0 mining bundles/symbols).`);
+console.log(`Bundle verification passed for ${targetArg}.`);

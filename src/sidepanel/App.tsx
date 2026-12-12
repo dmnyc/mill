@@ -1,8 +1,6 @@
-import { MineTabView } from '@mill/mine-ui';
 import {
   Coins,
   Compass,
-  Cpu,
   Eclipse,
   Eye,
   EyeOff,
@@ -89,8 +87,6 @@ function renderTabIcon(id: MainTabId, node: NodeStatusSnapshot) {
         </span>
       );
     }
-    case 'mine':
-      return __MILL_MINING__ ? <Cpu className="h-4 w-4" /> : null;
     case 'coins':
       return <Coins className="h-4 w-4" />;
     case 'nostr':
@@ -102,7 +98,7 @@ function renderTabIcon(id: MainTabId, node: NodeStatusSnapshot) {
 
 function MillSidePanelShell() {
   const { pushToast, hasActiveToast } = useToast();
-  const tabs = getMainTabs(__MILL_MINING__);
+  const tabs = getMainTabs();
   const [status, setStatus] = useState<EngineStatusSnapshot | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<MainTabId>(() => resolveInitialTab(tabs));
@@ -461,14 +457,12 @@ function MillSidePanelShell() {
                   onStatusChange={applyStatus}
                   onOpenSettings={() => setActiveTab('settings')}
                 />
-              ) : !__MILL_MINING__ && activeTab === 'explorer' ? (
+              ) : activeTab === 'explorer' ? (
                 <ExplorerTab
                   status={status}
                   onStatusChange={applyStatus}
                   onOpenSettings={() => setActiveTab('settings')}
                 />
-              ) : __MILL_MINING__ && activeTab === 'mine' ? (
-                <MineTabView status={status} onStatusChange={applyStatus} />
               ) : activeTab === 'coins' ? (
                 <CoinsTab
                   status={status}

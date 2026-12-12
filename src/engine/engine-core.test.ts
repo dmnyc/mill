@@ -324,7 +324,7 @@ describe('MillEngine protocol & lock/unlock/auto-lock transitions', () => {
     });
   });
 
-  it('restores active RAM session across engine restarts before timeout and updates miner config', async () => {
+  it('restores active RAM session across engine restarts before timeout', async () => {
     const localArea = new MemoryStorageArea();
     const sessionArea = new MemoryStorageArea();
     let clock = 1_700_000_000_000;
@@ -350,38 +350,8 @@ describe('MillEngine protocol & lock/unlock/auto-lock transitions', () => {
     });
     const status = await second.handle({ type: 'WALLET_STATUS' });
     expect(status.vaultState).toBe('unlocked');
-
-    const miner = await second.handle({
-      type: 'MINER_CONFIGURE',
-      payload: { mode: 'solo', threads: 999 },
-    });
-    expect(miner.mode).toBe('solo');
-    expect(miner.threads).toBeLessThanOrEqual(miner.maxThreads);
-    expect(miner.userAgent).toMatch(/^mill\//);
   });
 
-  it('excludes miner state and rejects miner requests when initialized in store flavor', async () => {
-    const localArea = new MemoryStorageArea();
-    const sessionArea = new MemoryStorageArea();
-
-    const storeEngine = new MillEngine({
-      localArea,
-      sessionArea,
-      kdfIterations: 100_000,
-      miningEnabled: false,
-    });
-
-    const status = await storeEngine.handle({ type: 'WALLET_STATUS' });
-    expect(status.flavor).toBe('store');
-    expect(status.miner).toBeUndefined();
-
-    await expect(storeEngine.handle({ type: 'MINER_STATUS' })).rejects.toThrow(
-      /wallet-only build/i,
-    );
-    await expect(
-      storeEngine.handle({ type: 'MINER_CONFIGURE', payload: { threads: 2 } }),
-    ).rejects.toThrow(/wallet-only build/i);
-  });
 
   it('derives real BIP-39 + SQIsign Bech32m addresses, adds wallets, re-encodes on network switch, and signs UTXO txs', async () => {
     const localArea = new MemoryStorageArea();

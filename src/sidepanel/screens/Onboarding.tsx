@@ -302,9 +302,7 @@ export function OnboardingScreen({ onComplete }: OnboardingScreenProps) {
             className="whitespace-nowrap text-[12.5px] font-medium tracking-[-0.01em]"
             style={{ color: 'var(--text-secondary)' }}
           >
-            {__MILL_MINING__
-              ? 'Post-quantum browser wallet & miner'
-              : 'Post-quantum browser wallet'}
+            Post-quantum browser wallet
           </span>
           <span
             className="whitespace-nowrap text-[11.5px] tracking-[0.02em]"

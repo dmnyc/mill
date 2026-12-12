@@ -1,10 +1,8 @@
-import { ConnectionBarMinerBadge } from '@mill/mine-ui';
-import type { MinerStatusSnapshot, NodeStatusSnapshot } from '../../engine/protocol';
+import type { NodeStatusSnapshot } from '../../engine/protocol';
 import { StatusDot, type StatusTone } from './ui';
 
 export interface ConnectionBarProps {
   node: NodeStatusSnapshot;
-  miner?: MinerStatusSnapshot;
   onOpenSettings?: () => void;
 }
 
@@ -33,9 +31,9 @@ function getConciseStatusLabel(node: NodeStatusSnapshot): string {
 /**
  * Slim clickable node status pill for the translucent app header.
  * Shows a status dot + concise node state (block height, Syncing, Offline)
- * and opens Settings on click. In full builds, neatly integrates active mining telemetry.
+ * and opens Settings on click.
  */
-export function NodeStatusPill({ node, miner, onOpenSettings }: ConnectionBarProps) {
+export function NodeStatusPill({ node, onOpenSettings }: ConnectionBarProps) {
   const tone = getNodeTone(node);
   const label = getConciseStatusLabel(node);
   const displayLabel = node.label;
@@ -58,7 +56,6 @@ export function NodeStatusPill({ node, miner, onOpenSettings }: ConnectionBarPro
         <StatusDot tone={tone} pulse={node.state === 'connecting'} label={displayLabel} />
         <span className="truncate">{label}</span>
       </button>
-      {__MILL_MINING__ ? <ConnectionBarMinerBadge miner={miner} /> : null}
     </div>
   );
 }

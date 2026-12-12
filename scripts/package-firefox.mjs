@@ -12,7 +12,7 @@ const releasesDir = path.join(rootDir, 'releases');
 const manifestPath = path.join(distDir, 'manifest.json');
 
 if (!fs.existsSync(manifestPath)) {
-  console.error('Missing dist-firefox/manifest.json. Run `pnpm build:firefox:store` first.');
+  console.error('Missing dist-firefox/manifest.json. Run `pnpm build:firefox` first.');
   process.exit(1);
 }
 

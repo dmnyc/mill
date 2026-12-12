@@ -30,13 +30,6 @@ export interface NodeProfile {
   rpcToken?: string;
 }
 
-export interface PoolProfile {
-  id: string;
-  label: string;
-  url: string;
-  workerName: string;
-}
-
 export interface DerivedAddressRecord {
   index: number;
   kind: 'receive' | 'change';
@@ -178,8 +171,6 @@ export interface PublicMetadata {
   autoLockMinutes: number;
   nodeProfiles: NodeProfile[];
   activeNodeId: string;
-  poolProfiles: PoolProfile[];
-  activePoolId: string;
   /** Last node selected on each network, so switching networks back restores it. */
   lastActiveNodeIds?: Partial<Record<ScrupleNetwork, string>>;
 }
@@ -219,17 +210,6 @@ export const DEFAULT_NODE_PROFILES: NodeProfile[] = [
   },
 ];
 
-export const DEFAULT_POOL_PROFILES: PoolProfile[] = __MILL_MINING__
-  ? [
-      {
-        id: 'local-pool',
-        label: 'Local scruple-pool-v1',
-        url: 'ws://127.0.0.1:3333',
-        workerName: 'mill-worker-1',
-      },
-    ]
-  : [];
-
 export function createDefaultPublicMetadata(): PublicMetadata {
   return {
     schemaVersion: KEYSTORE_SCHEMA_VERSION,
@@ -245,8 +225,6 @@ export function createDefaultPublicMetadata(): PublicMetadata {
     autoLockMinutes: 15,
     nodeProfiles: structuredClone(DEFAULT_NODE_PROFILES),
     activeNodeId: ELECTRUM_DEFAULT_NODE_ID,
-    poolProfiles: structuredClone(DEFAULT_POOL_PROFILES),
-    activePoolId: DEFAULT_POOL_PROFILES[0]?.id ?? '',
   };
 }
 
@@ -881,15 +859,6 @@ export function migratePublicMetadata(raw: unknown): PublicMetadata {
       ? migratedActiveNodeId
       : defaults.activeNodeId;
 
-  const poolProfiles =
-    Array.isArray(raw.poolProfiles) && raw.poolProfiles.length > 0
-      ? (raw.poolProfiles as PoolProfile[])
-      : defaults.poolProfiles;
-  const activePoolId =
-    typeof raw.activePoolId === 'string' && poolProfiles.some((p) => p.id === raw.activePoolId)
-      ? raw.activePoolId
-      : poolProfiles[0]?.id ?? '';
-
   const lastActiveNodeIds: Partial<Record<ScrupleNetwork, string>> = {};
   if (raw.lastActiveNodeIds && typeof raw.lastActiveNodeIds === 'object') {
     for (const [net, id] of Object.entries(raw.lastActiveNodeIds as Record<string, unknown>)) {
@@ -915,8 +884,6 @@ export function migratePublicMetadata(raw: unknown): PublicMetadata {
     autoLockMinutes,
     nodeProfiles,
     activeNodeId,
-    poolProfiles,
-    activePoolId,
     ...(Object.keys(lastActiveNodeIds).length > 0 ? { lastActiveNodeIds } : {}),
   };
 }

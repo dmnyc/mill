@@ -33,7 +33,7 @@ Wallets created or restored in Mill use the exact same 24-word BIP-39 recovery p
 - **End-to-End Encrypted & Printable Paper Backups** — Password-encrypted `mill-vault-backup-v1` (`.mill-vault.json`) vault archives with non-destructive additive restore (preserving existing wallets and identities), plus zero-dependency vector PDF 1.4 printable recovery sheets for Scruple 24-word mnemonics and Nostr `nsec` / `ncryptsec` keys.
 - **MV3 Dual-Target Build** — Single codebase building Chrome MV3 (`dist/`, Side Panel + MV3 Service Worker) and Firefox MV3 (`dist-firefox/`, Sidebar Action + ES-module Background Event Page), plus a standalone domain-separated camera QR scanner tab (`scruple-address` vs `nostr-secret`).
 - **Strict UI/Engine Boundary & Earth-Tone Theme** — Side panel and approval popup UIs never import engine, keystore, or cryptographic modules directly; all state flows over typed extension protocols. Styled in **Dark Umber** (default), **Light Vellum**, and **Pitch** (blackout), with locally bundled fonts and zero external network/font requests.
-- **Wallet-Only Design (No Browser Miner)** — Mill is strictly a wallet and Nostr signer with **no built-in or planned miner**; mining is handled by the native [`scruple`](https://github.com/scruple-money/scruple) node/CLI. Builds are verified by `scripts/check-store-bundle.mjs` to ensure zero mining code or symbols are bundled.
+- **Wallet-Only Design (No Browser Miner)** — Mill is strictly a wallet and Nostr signer. It contains **no mining code**, and none is planned; mining is handled by the native [`scruple`](https://github.com/scruple-money/scruple) node/CLI. Every build is checked by `scripts/check-store-bundle.mjs`, which fails if mining terms appear in the bundle.
 - **Planned Multisig (Roadmap)** — `xsl2:` multisig descriptors are specified in [PLAN.md](./PLAN.md).
 
 ## Start with Electrum, Run Your Own Node
@@ -113,7 +113,7 @@ mill/
 │   ├── build-firefox.ts        # Firefox 128+ MV3 bundler -> dist-firefox/
 │   ├── build-wasm.mjs          # wasm-pack builder -> src/wasm/scruple-wasm/
 │   ├── check-prebuild.mjs      # Prebuild hygiene, CSP, token, and UI boundary guard
-│   ├── check-store-bundle.mjs  # Post-build bundle verifier (0 mining code/copy)
+│   ├── check-store-bundle.mjs  # Post-build bundle verifier (manifest, CSP, no mining terms)
 │   └── generate-icons.mjs      # Crisp raster icon generator
 ├── src/
 │   ├── background/             # Chrome SW / Firefox background host, Nostr coordinator, alarms, badge
@@ -123,7 +123,6 @@ mill/
 │   ├── keystore/               # mill-keystore-v2 DEK + key-slot envelope vault & v1->v2 migrations
 │   ├── lib/                    # Cross-browser WebExtension helper & BigInt XSL/grain math
 │   ├── nostr/                  # secp256k1, NIP-44/04, Web-Worker NIP-49, policy & site permissions
-│   ├── offscreen/              # Chrome MV3 offscreen document scaffold
 │   ├── prompt/                 # Human-readable Nostr signing/encryption approval popup
 │   ├── provider/               # Content-script bridge & popup prompt protocol
 │   ├── rpc/                    # Scruple Electrum JSON-RPC 2.0 and authenticated node RPC clients

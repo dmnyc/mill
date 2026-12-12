@@ -1,6 +1,6 @@
 # Mill — Clean-Room Architecture & Roadmap (Phases 0–4)
 
-**Mill** is an independent browser extension wallet for **Scruple (`XSL` / `℈`)** and **Nostr** identity management & signing (with a separate direct-release opt-in CPU miner flavor sidelined for a future release).
+**Mill** is an independent browser extension wallet for **Scruple (`XSL` / `℈`)** and **Nostr** identity management & signing. It is a wallet and signer only: it never mines.
 
 ---
 
@@ -9,12 +9,11 @@
 1. **Strict Clean-Room Independence**
    - All protocols, storage schemas, manifests, cryptographic domains, and UI primitives are authored cleanly for Mill.
    - Identifiers:
-     - Display Name: `Mill` (`Mill — Scruple Wallet` in `store` flavor; `Mill — Scruple Wallet & Miner` in `full` flavor)
+     - Display Name: `Mill` (`Mill | Post-Quantum Scruple Wallet`)
      - Engine Port: `mill-engine`
      - Keystore Format: `mill-keystore-v2` (DEK + Key Slots; auto-migrates `mill-keystore-v1`)
      - Vault Backup Format: `mill-vault-backup-v1` (`.mill-vault.json`)
      - Card Surface Class: `mill-panel`
-     - Pool User-Agent (`full` flavor): `mill/<version>`
      - Firefox Add-on ID: `mill@scruple.money`
      - dApp Providers: `window.scruple` (`{ id: "mill", name: "Mill" }`) and `window.nostr` (NIP-07 + NIP-44 + NIP-04)
 
@@ -23,21 +22,15 @@
    - Mill **never** derives Nostr keys from a Scruple mnemonic, and **never** derives Scruple wallets from a Nostr key.
    - Each domain can be created, imported, renamed, reordered, backed up, restored, or deleted independently — users may hold Scruple wallets without Nostr identities, Nostr identities alongside Scruple wallets, or both.
 
-3. **Compile-Time Distribution Flavor Split (`VITE_MILL_FLAVOR=store|full`, `__MILL_MINING__`)**
-   - **`store` (default — Chrome Web Store & Firefox AMO):**
-     - **Zero mining capacity** — excluded at compile time via Vite module aliases (`@mill/miner-feature` → `miner-feature.store.ts`, `@mill/mine-ui` → `mine-ui.store.tsx`) and `__MILL_MINING__ = false` dead-code elimination (never merely hidden via CSS or runtime flags).
-     - Manifest title (`Mill — Scruple Wallet`) and description describe a pure wallet & signer, omitting COOP/COEP headers.
-     - Excludes miner telemetry from `ConnectionBar` and excludes all miner engine handlers/state from the bundle.
-     - Enforced after every `store` build by `scripts/check-store-bundle.mjs`.
-   - **`full` (direct / sideloaded releases — sidelined for a future version):**
-     - Enables `__MILL_MINING__ = true`, aliases `@mill/miner-feature` and `@mill/mine-ui` to the full implementations, adds the `Mine` tab and `ConnectionBar` miner readout, and emits COOP/COEP (`same-origin` / `require-corp`) headers for `SharedArrayBuffer` RandomX Light cache sharing.
+3. **Wallet-Only Scope**
+   - Mill holds keys, syncs balances, builds and signs transactions, and signs Nostr events. It contains no mining code, and none is planned; mining is done with the native [`scruple`](https://github.com/scruple-money/scruple) node.
+   - Every Chrome and Firefox build is checked by `scripts/check-store-bundle.mjs`, which fails if mining terms appear in the shipped bundle.
 
 4. **MV3 Dual-Target Runtime**
    - **Stack:** Vite 7 + React 19 + TypeScript 5.9 (strict) + Tailwind CSS v4 (`@tailwindcss/vite`) + `@crxjs/vite-plugin` + Vitest + `qrcode.react`.
    - **Chrome MV3 (`dist/`, min Chrome 116):**
-     - `sidePanel` UI, `offscreen` document (`reasons: ["WORKERS"]`) hosting `engine-core.ts`, service worker router using a dedicated point-to-point `runtime.connect({ name: "mill-engine" })` port (no broadcast `runtime.sendMessage` for sensitive engine payloads).
+     - `sidePanel` UI, MV3 service worker hosting `engine-core.ts` using a dedicated point-to-point `runtime.connect({ name: "mill-engine" })` port (no broadcast `runtime.sendMessage` for sensitive engine payloads).
      - Strict CSP: `script-src 'self' 'wasm-unsafe-eval'; object-src 'self'`.
-     - COOP/COEP enabled in `full` flavor only.
    - **Firefox MV3 (`dist-firefox/`, min Firefox 128):**
      - `sidebar_action` UI, ES-module background event page (`type: "module"`) hosting `engine-core.ts` directly.
      - `browser_specific_settings.gecko`: `id: "mill@scruple.money"`, `strict_min_version: "128.0"`, `data_collection_permissions: { required: ["none"] }`.
@@ -95,9 +88,9 @@
 
 ## Phased Delivery Roadmap
 
-### Phase 0 — Clean-Room Repo Scaffold, Flavor Split, Mill Theme & UI Primitives *(Completed)*
+### Phase 0 — Clean-Room Repo Scaffold, Mill Theme & UI Primitives *(Completed)*
 - Initialize repository, finalized SVG wordmark (`mill-logo.svg`) and grain symbol (`mill-symbol.svg`), and crisp raster PNG extension icons (`16`, `32`, `48`, `128`).
-- Dual-target Chrome MV3 (`dist/`) and Firefox MV3 (`dist-firefox/`) build pipeline with compile-time `store` (default, wallet-only) vs `full` (wallet + opt-in miner) flavor split, plus `scripts/check-prebuild.mjs` and `scripts/check-store-bundle.mjs`.
+- Dual-target Chrome MV3 (`dist/`) and Firefox MV3 (`dist-firefox/`) build pipeline, plus `scripts/check-prebuild.mjs` and `scripts/check-store-bundle.mjs`.
 - Earth-tone design token system (`src/sidepanel/theme.css`) in **Dark Umber** (default), **Light Vellum** (`[data-theme="light"]`), and **Pitch** blackout (`[data-theme="pitch"]`), self-hosted variable fonts (Plus Jakarta Sans & JetBrains Mono), zero hardcoded colors in UI components.
 - Core runtime seams, UI primitives, and standalone `src/scanner/` QR tab scaffold.
 
@@ -110,20 +103,15 @@
 - Upgrade keystore to **`mill-keystore-v2`** (DEK + Key-Slot envelope, atomic password rotation, session verifier, one-cycle `v1 → v2` migration backup, serialized mutation queue, memory wiping) holding completely independent `scrupleWallets` and `nostrIdentities` collections.
 - Pure Nostr crypto & policy core (`src/nostr/`): secp256k1 keygen & NIP-19 (`npub`/`nsec`), BIP-340 Schnorr signing, NIP-44 v2 + NIP-04 encrypt/decrypt (session-cached ECDH keys cleared on lock), Web-Worker NIP-49 (`ncryptsec1...`) encrypt/decrypt, canonical high-risk kind Signing Policy, and per-identity per-origin permissions (trust tiers, standing per-kind grants, ephemeral timed relax windows).
 - End-to-end backups: zero-dependency vector PDF paper backup generator (Nostr plain `nsec` / encrypted `ncryptsec` + Scruple 24-word sheet), NIP-49 export/import modal, and `mill-vault-backup-v1` encrypted `.mill-vault.json` export & non-destructive additive restore.
-- Side panel **`Nostr`** tab (bringing `store` flavor to 4 tabs: `Wallet`, `Coins`, `Nostr`, `Settings`), QR scanner domain separation, injected `window.nostr` provider (`content` + `page` bridge), and human-readable signing approval prompt window.
+- Side panel **`Nostr`** tab (tabs: `Wallet`, `Explorer`, `Coins`, `Nostr`, `Settings`), QR scanner domain separation, injected `window.nostr` provider (`content` + `page` bridge), and human-readable signing approval prompt window.
 
-### Phase 3 — Scruple Node JSON-RPC & Full UTXO Lifecycle *(Both `store` & `full`)*
-- Typed JSON-RPC client implementing all **17 Scruple JSON-RPC endpoints** (chain tip, block headers/blocks, mempool, UTXO set queries, balance/history scans, fee estimation, raw transaction broadcast, node info, and mining templates).
+### Phase 3 — Scruple Node JSON-RPC & Full UTXO Lifecycle
+- Typed JSON-RPC client for the Scruple wallet endpoints (chain tip, block headers/blocks, mempool, UTXO set queries, balance/history scans, fee estimation, raw transaction broadcast, and node info).
 - Optional host permission requests (`optional_host_permissions`) for user-configured local (`127.0.0.1` / `localhost`) or remote Scruple nodes with automatic health checks reflected in `ConnectionBar`.
 - Full Coin Control (`Coins` tab): UTXO listing, maturity/confirmations tracking, coin selection, fee breakdown, send confirmation modal, and transaction history.
 
 ### Phase 4 — Scruple Multisig (`xsl2:`), `window.scruple` dApp Provider & Store Release *(v1 Wallet + Signer)*
 - `xsl2:` M-of-N post-quantum multisig descriptors, partial signature exchange (QR + clipboard/file bundles), and cosigner verification.
 - Injected page provider `window.scruple` (`{ id: "mill", name: "Mill" }`) with per-origin permission prompts, account/network queries, and explicit user-approved transaction/message signing dialogs.
-- End-to-end hardening, store packaging (`store` flavor for Chrome Web Store & Firefox AMO `mill@scruple.money`), and security audit checklist.
+- End-to-end hardening, store packaging (Chrome Web Store, and Firefox `mill@scruple.money`), and security audit checklist.
 
-### Future / Later Version — Sideloaded RandomX CPU Miner (`crates/randomx-wasm`) *(`full` flavor — sidelined for v1)*
-- Deferred until after Chrome Web Store and Firefox AMO releases ship, since browser extension stores prohibit in-extension mining.
-- Emscripten C/C++ → WASM (`SIMD128`) RandomX Light-mode implementation in `crates/randomx-wasm`, compiled and distributed exclusively via sideloaded/direct `VITE_MILL_FLAVOR=full` builds (never bundled in `store` releases).
-- Multi-worker Web Worker pool sharing the ~256 MiB RandomX Light cache via `SharedArrayBuffer` (enabled by `full`-flavor COOP/COEP headers) with graceful non-SAB fallback.
-- Dual mining modes: `scruple-pool-v1` WebSocket pool (`User-Agent: mill/<version>`) and direct Solo RPC (`getblocktemplate` / `submitblock`).

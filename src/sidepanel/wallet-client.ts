@@ -5,7 +5,6 @@ import {
   type EngineRequest,
   type EngineResponseMap,
   type EngineStatusSnapshot,
-  type MinerMode,
   type NostrApprovalGrant,
   type NostrProfileMetadata,
   type NostrRelayMap,
@@ -671,20 +670,6 @@ class ExtensionWalletClient {
     return this.request({ type: 'SETTINGS_UPDATE', payload: patch });
   }
 
-  getMinerStatus() {
-    if (!__MILL_MINING__) {
-      return Promise.reject(new Error('Unsupported request in wallet-only build'));
-    }
-    return this.request({ type: 'MINER_STATUS' });
-  }
-
-  configureMiner(payload: { mode?: MinerMode; threads?: number }) {
-    if (!__MILL_MINING__) {
-      return Promise.reject(new Error('Unsupported request in wallet-only build'));
-    }
-    return this.request({ type: 'MINER_CONFIGURE', payload });
-  }
-
   pingNode(nodeId?: string) {
     return this.request({ type: 'NODE_PING', payload: { nodeId } });
   }
@@ -700,11 +685,6 @@ class ExtensionWalletClient {
  */
 const previewFallbackClient = (() => {
   const version = typeof __MILL_VERSION__ !== 'undefined' ? __MILL_VERSION__ : '0.1.0';
-  const maxThreads = __MILL_MINING__
-    ? typeof navigator !== 'undefined' && navigator.hardwareConcurrency
-      ? Math.max(1, Math.min(32, navigator.hardwareConcurrency))
-      : 4
-    : 1;
 
   const PREVIEW_WORDS = [
     'abandon', 'abandon', 'abandon', 'abandon', 'abandon', 'abandon',
@@ -721,7 +701,6 @@ const previewFallbackClient = (() => {
   }
 
   let snapshot: EngineStatusSnapshot = {
-    flavor: __MILL_MINING__ ? 'full' : 'store',
     vaultState: 'uninitialized',
     activeWallet: null,
     activeWalletSync: null,
@@ -771,17 +750,6 @@ const previewFallbackClient = (() => {
         },
       ],
       activeNodeId: 'electrum-mainnet',
-      poolProfiles: __MILL_MINING__
-        ? [
-            {
-              id: 'local-pool',
-              label: 'Local scruple-pool-v1',
-              url: 'ws://127.0.0.1:3333',
-              workerName: 'mill-worker-1',
-            },
-          ]
-        : [],
-      activePoolId: __MILL_MINING__ ? 'local-pool' : '',
     },
     node: {
       state: 'disconnected',
@@ -800,23 +768,6 @@ const previewFallbackClient = (() => {
       errorCode: null,
       errorMessage: null,
     },
-    ...(__MILL_MINING__
-      ? {
-          miner: {
-            state: 'idle' as const,
-            mode: 'pool' as const,
-            threads: Math.max(1, Math.floor(maxThreads / 2)),
-            maxThreads,
-            hashrateHps: 0,
-            acceptedShares: 0,
-            rejectedShares: 0,
-            sharedArrayBufferAvailable:
-              typeof SharedArrayBuffer !== 'undefined' && Boolean(globalThis.crossOriginIsolated),
-            userAgent: `mill/${version}`,
-            wasmReady: false,
-          },
-        }
-      : {}),
     version,
     target: 'chrome',
     unlockedAt: null,
@@ -834,23 +785,6 @@ const previewFallbackClient = (() => {
   async function request<R extends EngineRequest>(
     req: R,
   ): Promise<EngineResponseMap[R['type']]> {
-    if (__MILL_MINING__) {
-      if (req.type === 'MINER_STATUS') {
-        return structuredClone(snapshot.miner!) as EngineResponseMap[R['type']];
-      }
-      if (req.type === 'MINER_CONFIGURE' && snapshot.miner) {
-        snapshot = {
-          ...snapshot,
-          miner: {
-            ...snapshot.miner,
-            mode: req.payload.mode ?? snapshot.miner.mode,
-            threads: req.payload.threads ?? snapshot.miner.threads,
-          },
-        };
-        return structuredClone(snapshot.miner) as EngineResponseMap[R['type']];
-      }
-    }
-
     switch (req.type) {
       case 'WALLET_STATUS':
         return structuredClone(snapshot) as EngineResponseMap[R['type']];
