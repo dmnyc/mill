@@ -3,6 +3,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { archiveOldReleases } from './archive-old-releases.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(__dirname, '..');
@@ -50,6 +51,7 @@ for (const iconPath of Object.values(manifest.icons ?? {})) {
 }
 
 fs.mkdirSync(releasesDir, { recursive: true });
+archiveOldReleases(releasesDir, /^mill-chrome-web-store-v(.+)\.zip$/, version);
 const zipName = `mill-chrome-web-store-v${version}.zip`;
 const zipPath = path.join(releasesDir, zipName);
 if (fs.existsSync(zipPath)) {
