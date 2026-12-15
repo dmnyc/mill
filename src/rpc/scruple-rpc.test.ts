@@ -196,7 +196,7 @@ describe('scruple-rpc client', () => {
       ['cc'.repeat(32)],
     );
     expect(history).toHaveLength(1);
-    expect(history[0]!.direction).toBe('mined');
+    expect(history[0]!.direction).toBe('received');
     expect(history[0]!.amountGrains).toBe('5000000000');
     expect(history[0]!.confirmations).toBe(42);
 

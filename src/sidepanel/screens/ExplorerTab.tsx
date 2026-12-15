@@ -276,7 +276,7 @@ export function ExplorerTab({ status, onStatusChange, onOpenSettings }: Explorer
 
           <div className="min-w-0 space-y-0.5">
             <p className="text-[10px] font-medium truncate" style={{ color: 'var(--text-subtle)' }}>
-              Maturity
+              Lock
             </p>
             <p
               className="mill-telemetry text-xs font-semibold truncate select-text cursor-text"

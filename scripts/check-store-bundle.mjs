@@ -54,8 +54,9 @@ if (!fs.existsSync(manifestPath)) {
 
 // Mill is a wallet and Nostr signer only. Fail the build if mining terms ever appear
 // in shipped code, so the published package always matches that description.
-// `mining` keeps word boundaries so ordinary words like "determining" don't match.
-const FORBIDDEN_PATTERN = /miner|hashrate|randomx|stratum|\bmining\b/i;
+// `mine`, `mined`, `mines` and `mining` keep word boundaries so ordinary words like
+// "determining" and "examined" don't match.
+const FORBIDDEN_PATTERN = /miner|hashrate|randomx|stratum|\bmin(?:e|ed|es|ing)\b/i;
 
 const bundleFiles = walkFiles(outDir, (f) => /\.(js|html|css)$/.test(f));
 if (bundleFiles.length === 0) {

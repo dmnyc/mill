@@ -19,7 +19,6 @@ export const HISTORY_CSV_COLUMNS = [
 const TYPE_LABELS: Record<WalletHistoryRecord['direction'], string> = {
   received: 'Received',
   sent: 'Sent',
-  mined: 'Mined',
   self: 'Self-transfer',
 };
 
