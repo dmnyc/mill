@@ -67,7 +67,7 @@ export interface ScrupleRpcUtxo {
 
 export interface ScrupleRpcHistoryEntry {
   txid: string;
-  direction: 'received' | 'sent' | 'mined' | 'self';
+  direction: 'received' | 'sent' | 'self';
   amountGrains: string;
   feeGrains: string;
   blockHeight: number | null;
@@ -145,8 +145,10 @@ function normalizeNodeNetwork(raw: unknown): ScrupleNetwork {
 }
 
 function normalizeDirection(raw: unknown, coinbase: boolean, signedAmount: bigint): ScrupleRpcHistoryEntry['direction'] {
-  if (coinbase) return 'mined';
-  if (raw === 'received' || raw === 'sent' || raw === 'mined' || raw === 'self') {
+  // Coinbase outputs are shown as ordinary receipts. Any other label from the node
+  // falls through to the sign of the amount.
+  if (coinbase) return 'received';
+  if (raw === 'received' || raw === 'sent' || raw === 'self') {
     return raw;
   }
   if (signedAmount > 0n) return 'received';

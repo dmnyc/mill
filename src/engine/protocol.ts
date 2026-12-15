@@ -115,7 +115,7 @@ export interface WalletUtxoRecord {
 
 export interface WalletHistoryRecord {
   txid: string;
-  direction: 'received' | 'sent' | 'mined' | 'self';
+  direction: 'received' | 'sent' | 'self';
   amountGrains: string;
   feeGrains: string;
   blockHeight: number | null;

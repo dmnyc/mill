@@ -150,14 +150,13 @@ function mergeHistoryEntry(
     return;
   }
   const combinedAmount = BigInt(existing.amountGrains) + BigInt(h.amountGrains);
+  // Coinbase outputs are shown as ordinary receipts.
   const direction =
-    existing.coinbase || h.coinbase
-      ? 'mined'
-      : combinedAmount > 0n
-        ? 'received'
-        : combinedAmount < 0n
-          ? 'sent'
-          : 'self';
+    existing.coinbase || h.coinbase || combinedAmount > 0n
+      ? 'received'
+      : combinedAmount < 0n
+        ? 'sent'
+        : 'self';
   byTxid.set(h.txid, {
     ...existing,
     direction,
