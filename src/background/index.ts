@@ -24,14 +24,26 @@ import {
   getWindows,
 } from '../lib/ext';
 import { type RawPageRequest, validatePageRequest } from '../nostr/page-request';
+import {
+  type RawScruplePageRequest,
+  validateScruplePageRequest,
+} from '../scruple/page-request';
 import type {
   PortPromptActionEnvelope,
   PortPromptActionResponseEnvelope,
   PortUiHelloEnvelope,
   PromptBgRequest,
 } from '../provider/prompt-protocol';
+import type {
+  PortScruplePromptActionEnvelope,
+  PortScruplePromptActionResponseEnvelope,
+} from '../provider/scruple-protocol';
 import { NostrPromptManager } from './nostr-prompt-manager';
 import { validateNostrMessageSender } from './sender-guard';
+import {
+  broadcastScrupleProviderEvent,
+  ScruplePromptManager,
+} from './scruple-prompt-manager';
 import { SCANNED_SECRET_ALARM_NAME, discardExpiredScannedSecret } from '../lib/scanned-secret';
 
 const uiPorts = new Set<chrome.runtime.Port>();
@@ -39,14 +51,32 @@ const uiPorts = new Set<chrome.runtime.Port>();
 let engineInstance: MillEngine | null = null;
 let engineInitPromise: Promise<MillEngine> | null = null;
 let lastStatusSnapshot: EngineStatusSnapshot | null = null;
+let lastBroadcastAddress: string | null = null;
+let lastBroadcastNetwork: string | null = null;
 
 function broadcastEventToUi(event: EngineEvent): void {
   if (event.type === 'STATE_CHANGED') {
     lastStatusSnapshot = event.snapshot;
     void updateBadge(event.snapshot);
     void syncAutoLockAlarm(event.snapshot);
+
+    if (event.snapshot.vaultState === 'uninitialized') {
+      void broadcastScrupleProviderEvent('accountsChanged', []);
+    }
+
+    const nextAddr = event.snapshot.activeWallet?.primaryAddress ?? '';
+    const nextNet = event.snapshot.metadata.network;
+    if (lastBroadcastNetwork !== null && lastBroadcastNetwork !== nextNet) {
+      void broadcastScrupleProviderEvent('networkChanged', nextNet);
+    }
+    if (lastBroadcastAddress !== null && lastBroadcastAddress !== nextAddr) {
+      void broadcastScrupleProviderEvent('accountsChanged', nextAddr ? [nextAddr] : []);
+    }
+    lastBroadcastAddress = nextAddr;
+    lastBroadcastNetwork = nextNet;
   }
   promptManager.handleEngineEvent(event);
+  scruplePromptManager.handleEngineEvent(event);
 
   const envelope: PortEventEnvelope = { kind: 'event', event };
   for (const port of uiPorts) {
@@ -63,7 +93,7 @@ async function updateBadge(snapshot: EngineStatusSnapshot | null = lastStatusSna
   if (!action) return;
 
   try {
-    const pendingCount = promptManager.getPendingCount();
+    const pendingCount = promptManager.getPendingCount() + scruplePromptManager.getPendingCount();
     if (pendingCount > 0) {
       await action.setBadgeText({ text: pendingCount > 99 ? '99+' : String(pendingCount) });
       await action.setBadgeBackgroundColor({ color: '#c4923f' });
@@ -155,6 +185,15 @@ const promptManager = new NostrPromptManager({
   },
 });
 
+const scruplePromptManager = new ScruplePromptManager({
+  dispatch: dispatchToEngine,
+  getPromptUrl: () => `${getExtensionUrl('src/prompt/prompt.html')}?mode=scruple`,
+  windowsApi: getWindows(),
+  onQueueCountChange: () => {
+    void updateBadge();
+  },
+});
+
 function safePostMessage(port: chrome.runtime.Port, message: unknown): void {
   try {
     port.postMessage(message);
@@ -162,7 +201,36 @@ function safePostMessage(port: chrome.runtime.Port, message: unknown): void {
     uiPorts.delete(port);
     promptManager.unregisterPanelPort(port);
     promptManager.unregisterPopupPort(port);
+    scruplePromptManager.unregisterPanelPort(port);
+    scruplePromptManager.unregisterPopupPort(port);
   }
+}
+
+function handlePortScruplePromptAction(
+  port: chrome.runtime.Port,
+  envelope: PortScruplePromptActionEnvelope,
+): void {
+  void scruplePromptManager
+    .handlePromptRequest(envelope.request)
+    .then((res) => {
+      const reply: PortScruplePromptActionResponseEnvelope = {
+        kind: 'scruple-prompt-action-response',
+        id: envelope.id,
+        ok: res.ok,
+        data: res.data,
+        error: res.error,
+      };
+      safePostMessage(port, reply);
+    })
+    .catch((err: unknown) => {
+      const reply: PortScruplePromptActionResponseEnvelope = {
+        kind: 'scruple-prompt-action-response',
+        id: envelope.id,
+        ok: false,
+        error: err instanceof Error ? err.message : String(err),
+      };
+      safePostMessage(port, reply);
+    });
 }
 
 function handlePortPromptAction(port: chrome.runtime.Port, envelope: PortPromptActionEnvelope): void {
@@ -192,13 +260,15 @@ function handlePortPromptAction(port: chrome.runtime.Port, envelope: PortPromptA
 function attachUiPort(port: chrome.runtime.Port): void {
   uiPorts.add(port);
   promptManager.registerPanelPort(port);
+  scruplePromptManager.registerPanelPort(port);
 
   port.onMessage.addListener((raw: unknown) => {
     if (!raw || typeof raw !== 'object' || !('kind' in raw)) return;
     const envelope = raw as
       | PortEnvelope
       | PortUiHelloEnvelope
-      | PortPromptActionEnvelope;
+      | PortPromptActionEnvelope
+      | PortScruplePromptActionEnvelope;
 
     if (envelope.kind === 'ui-hello') {
       promptManager.updatePanelMeta(port, {
@@ -210,6 +280,11 @@ function attachUiPort(port: chrome.runtime.Port): void {
 
     if (envelope.kind === 'prompt-action') {
       handlePortPromptAction(port, envelope);
+      return;
+    }
+
+    if (envelope.kind === 'scruple-prompt-action') {
+      handlePortScruplePromptAction(port, envelope);
       return;
     }
 
@@ -251,23 +326,60 @@ function attachUiPort(port: chrome.runtime.Port): void {
   port.onDisconnect.addListener(() => {
     uiPorts.delete(port);
     promptManager.unregisterPanelPort(port);
+    scruplePromptManager.unregisterPanelPort(port);
   });
 }
 
 function attachPromptPort(port: chrome.runtime.Port): void {
   promptManager.registerPopupPort(port);
+  scruplePromptManager.registerPopupPort(port);
 
   port.onMessage.addListener((raw: unknown) => {
     if (!raw || typeof raw !== 'object' || !('kind' in raw)) return;
-    const envelope = raw as PortPromptActionEnvelope;
+    const envelope = raw as PortPromptActionEnvelope | PortScruplePromptActionEnvelope;
     if (envelope.kind === 'prompt-action') {
       handlePortPromptAction(port, envelope);
+    } else if (envelope.kind === 'scruple-prompt-action') {
+      handlePortScruplePromptAction(port, envelope);
     }
   });
 
   port.onDisconnect.addListener(() => {
     promptManager.unregisterPopupPort(port);
+    scruplePromptManager.unregisterPopupPort(port);
   });
+}
+
+async function handleScruplePageRequest(
+  rawMsg: RawScruplePageRequest,
+  sender: chrome.runtime.MessageSender,
+): Promise<{ ok: boolean; result?: unknown; error?: string }> {
+  const senderCheck = validateNostrMessageSender(sender);
+  if (!senderCheck.ok) {
+    return {
+      ok: false,
+      error: senderCheck.error.replace(/Mill Nostr/g, 'Mill Scruple'),
+    };
+  }
+
+  const validated = validateScruplePageRequest(rawMsg);
+  if (!validated.ok) {
+    return { ok: false, error: validated.error };
+  }
+
+  try {
+    return await scruplePromptManager.handlePageRequest({
+      origin: senderCheck.origin,
+      tabId: typeof sender.tab?.id === 'number' ? sender.tab.id : null,
+      windowId: typeof sender.tab?.windowId === 'number' ? sender.tab.windowId : null,
+      ...validated.request,
+    });
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Scruple request failed',
+    };
+  }
 }
 
 async function handleNostrPageRequest(
@@ -333,6 +445,16 @@ function setupBackgroundListeners(): void {
     }
 
     const msg = rawMsg as Record<string, unknown>;
+    if (msg.channel === 'mill-scruple-bg') {
+      void handleScruplePageRequest(msg as RawScruplePageRequest, sender).then(sendResponse, (err) =>
+        sendResponse({
+          ok: false,
+          error: err instanceof Error ? err.message : 'Scruple request failed',
+        }),
+      );
+      return true;
+    }
+
     if (msg.channel === 'mill-nostr-bg') {
       void handleNostrPageRequest(msg as RawPageRequest, sender).then(sendResponse, (err) =>
         sendResponse({
@@ -358,15 +480,18 @@ function setupBackgroundListeners(): void {
 
   windowsApi?.onRemoved.addListener((closedWindowId) => {
     promptManager.handleWindowRemoved(closedWindowId);
+    scruplePromptManager.handleWindowRemoved(closedWindowId);
   });
 
   tabsApi?.onRemoved?.addListener((closedTabId) => {
     promptManager.handleTabClosed(closedTabId);
+    scruplePromptManager.handleTabClosed(closedTabId);
   });
 
   tabsApi?.onUpdated?.addListener((tabId, changeInfo) => {
     if (typeof changeInfo.url === 'string') {
       promptManager.handleTabNavigated(tabId, changeInfo.url);
+      scruplePromptManager.handleTabNavigated(tabId, changeInfo.url);
     }
   });
 

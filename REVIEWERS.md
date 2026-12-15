@@ -74,11 +74,11 @@ two zips with the same contents can have different hashes.
 
 | Shipped file(s) | Source | Produced by |
 |---|---|---|
-| `background.js`, `nostr-content.js`, `assets/*.js`, `assets/*.css` | `src/` (TypeScript, React, Tailwind CSS) and npm dependencies pinned in `pnpm-lock.yaml` | `scripts/build-firefox.ts` (Vite, minified) |
+| `background.js`, `nostr-content.js`, `scruple-content.js`, `assets/*.js`, `assets/*.css` | `src/` (TypeScript, React, Tailwind CSS) and npm dependencies pinned in `pnpm-lock.yaml` | `scripts/build-firefox.ts` (Vite, minified) |
 | `src/**/*.html` | `src/sidepanel/index.html`, `src/scanner/scanner.html`, `src/prompt/prompt.html` | Vite |
 | `assets/scruple_wasm_bg-*.wasm` | `crates/scruple-wasm/` (Rust) | `scripts/build-wasm.mjs` (wasm-pack), committed to `src/wasm/scruple-wasm/` |
 | `assets/*.woff2` | `@fontsource-variable/jetbrains-mono` and `@fontsource-variable/plus-jakarta-sans` | copied from npm by Vite |
-| `nostr-page.js`, `icons/` | `public/` | copied as-is |
+| `nostr-page.js`, `scruple-page.js`, `icons/` | `public/` | copied as-is |
 | `manifest.json` | `manifest.shared.ts` | `scripts/build-firefox.ts` |
 
 ### Rebuilding the WebAssembly binary

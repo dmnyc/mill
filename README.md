@@ -55,6 +55,28 @@ Electrum is there to make onboarding easy. We still recommend running your own *
 
 > You can also change the **RPC Endpoint URL** in Settings at any time to point to another self-hosted or remote Scruple RPC server.
 
+## Scruple Provider (`window.scruple`)
+
+Mill injects `window.scruple` into top-level `http`/`https` pages so Scruple web apps, faucets, and checkouts can request address discovery, post-quantum SQIsign message signatures, and on-chain XSL payments with explicit user approval:
+
+```js
+await window.scruple.connect();         // -> { address, network, kind }
+await window.scruple.getAddress();      // -> { address, network, kind }
+await window.scruple.getPublicKey();    // -> { publicKey, address, network }
+await window.scruple.getNetwork();      // -> { network }
+await window.scruple.getNodeInfo();     // -> connected node / Electrum status
+await window.scruple.signMessage(msg);  // -> { address, publicKey, signature }
+await window.scruple.sendTransaction({  // or 'scruple:xsl1p...?amount=2.5'
+  to: 'xsl1p...',
+  amountXsl: '2.5',                     // or amountGrains: '250000000'
+});                                     // -> { txid, wtxid, amountGrains, feeGrains, ... }
+
+window.scruple.on('accountsChanged', (addrs) => { ... });
+window.scruple.on('networkChanged', (net) => { ... });
+```
+
+Connected sites can be reviewed and disconnected at any time under **Settings → Connected sites**.
+
 ## Development
 
 ### Prerequisites

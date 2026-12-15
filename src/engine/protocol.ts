@@ -20,6 +20,14 @@ import type {
   NostrSigningHistoryOutcome,
 } from '../nostr/permissions';
 import type {
+  ScrupleProviderMethod,
+  ScrupleWalletResolutionSource,
+} from '../provider/scruple-protocol';
+import type {
+  ScrupleAuthorizedAppEntry,
+  ScrupleTrustLevel,
+} from '../scruple/permissions';
+import type {
   EventKindClassification,
   NostrProviderMethod,
   NostrSecurityAlert,
@@ -52,7 +60,11 @@ export type {
   PolicyDecision,
   PolicyDenyCode,
   PublicMetadata,
+  ScrupleAuthorizedAppEntry,
   ScrupleNetwork,
+  ScrupleProviderMethod,
+  ScrupleTrustLevel,
+  ScrupleWalletResolutionSource,
   SignedNostrEvent,
   ThemeMode,
   UnsignedNostrEvent,
@@ -266,6 +278,23 @@ export interface NostrProviderEvaluateResult {
   hostTrustByPubkey: Record<string, NostrTrustLevel>;
   summary: string | null;
   vaultState: VaultState;
+}
+
+export interface ScrupleProviderEvaluateResult {
+  decision: 'allow' | 'deny' | 'prompt';
+  denyCode?: 'no_wallet' | 'blocked';
+  denyReason?: string;
+  host: string;
+  wallet: WalletSummary | null;
+  walletSource: ScrupleWalletResolutionSource;
+  activeWalletId: string | null;
+  availableWallets: WalletSummary[];
+  hostTrustByWalletId: Record<string, ScrupleTrustLevel>;
+  vaultState: VaultState;
+  network: ScrupleNetwork;
+  theme: ThemeMode;
+  hideBalances: boolean;
+  node: NodeStatusSnapshot;
 }
 
 export interface EngineStatusSnapshot {
@@ -532,6 +561,52 @@ export type EngineRequest =
         auditReason?: string;
       };
     }
+  | { type: 'SCRUPLE_PERMISSIONS_GET_ALL' }
+  | {
+      type: 'SCRUPLE_PERMISSION_SET_TRUST';
+      payload: {
+        walletId: string;
+        host: string;
+        level: ScrupleTrustLevel;
+      };
+    }
+  | {
+      type: 'SCRUPLE_PERMISSION_REMOVE_HOST';
+      payload: {
+        walletId: string;
+        host: string;
+      };
+    }
+  | { type: 'SCRUPLE_PERMISSIONS_DISCONNECT_ALL' }
+  | {
+      type: 'SCRUPLE_SITE_WALLET_SET';
+      payload: {
+        host: string;
+        walletId: string;
+      };
+    }
+  | {
+      type: 'SCRUPLE_PROVIDER_EVALUATE';
+      payload: {
+        origin: string;
+        method: ScrupleProviderMethod;
+        walletId?: string;
+      };
+    }
+  | {
+      type: 'SCRUPLE_PROVIDER_EXECUTE';
+      payload: {
+        origin: string;
+        method: ScrupleProviderMethod;
+        walletId?: string;
+        message?: string;
+        toAddress?: string;
+        amountGrains?: string;
+        feeRateGrainsPerByte?: number;
+        fastFluff?: boolean;
+        rememberConnection?: boolean;
+      };
+    }
   | { type: 'SETTINGS_UPDATE'; payload: SettingsPatch }
   | { type: 'NODE_PING'; payload?: { nodeId?: string } }
   | { type: 'VAULT_RESET' };
@@ -676,6 +751,13 @@ export interface EngineResponseMap {
     blockedByGuard?: boolean;
     securityAlerts?: NostrSecurityAlert[];
   };
+  SCRUPLE_PERMISSIONS_GET_ALL: { apps: ScrupleAuthorizedAppEntry[] };
+  SCRUPLE_PERMISSION_SET_TRUST: { apps: ScrupleAuthorizedAppEntry[] };
+  SCRUPLE_PERMISSION_REMOVE_HOST: { apps: ScrupleAuthorizedAppEntry[] };
+  SCRUPLE_PERMISSIONS_DISCONNECT_ALL: { apps: ScrupleAuthorizedAppEntry[] };
+  SCRUPLE_SITE_WALLET_SET: { apps: ScrupleAuthorizedAppEntry[] };
+  SCRUPLE_PROVIDER_EVALUATE: ScrupleProviderEvaluateResult;
+  SCRUPLE_PROVIDER_EXECUTE: { result: unknown };
   SETTINGS_UPDATE: EngineStatusSnapshot;
   NODE_PING: NodeStatusSnapshot;
   VAULT_RESET: EngineStatusSnapshot;
@@ -724,6 +806,11 @@ export type EngineEvent =
   | {
       type: 'NOSTR_HISTORY_CHANGED';
       pubkey?: string;
+      host?: string;
+    }
+  | {
+      type: 'SCRUPLE_PERMISSIONS_CHANGED';
+      walletId?: string;
       host?: string;
     };
 

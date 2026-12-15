@@ -20,10 +20,12 @@ import type {
   ThemeMode,
 } from '../engine/protocol';
 import type { PendingNostrPromptView } from '../provider/prompt-protocol';
+import type { PendingScruplePromptView } from '../provider/scruple-protocol';
 import { hasExtensionRuntime } from '../lib/ext';
-import { MillLogo } from './components/MillLogo';
+import { MillLogo, MillMark } from './components/MillLogo';
 import { MillScene } from './components/MillScene';
 import { NostrApprovalQueue } from './components/NostrApprovalQueue';
+import { ScrupleApprovalQueue } from './components/ScrupleApprovalQueue';
 import { ToastProvider, useToast } from './components/Toast';
 import { IconButton, Spinner, StatusDot } from './components/ui';
 import { getMainTabs, type MainTabId } from './navigation';
@@ -105,6 +107,9 @@ function MillSidePanelShell() {
   const [pendingPrompts, setPendingPrompts] = useState<PendingNostrPromptView[]>([]);
   const [promptsMinimized, setPromptsMinimized] = useState(false);
   const seenPromptIdsRef = useRef<Set<string>>(new Set());
+  const [pendingScruplePrompts, setPendingScruplePrompts] = useState<PendingScruplePromptView[]>([]);
+  const [scruplePromptsMinimized, setScruplePromptsMinimized] = useState(false);
+  const seenScruplePromptIdsRef = useRef<Set<string>>(new Set());
   const prevVaultStateRef = useRef<EngineStatusSnapshot['vaultState'] | null>(null);
   const mainRef = useRef<HTMLElement | null>(null);
 
@@ -158,9 +163,19 @@ function MillSidePanelShell() {
         setPromptsMinimized(false);
       }
     });
+    const unsubscribeScruplePrompts = walletClient.subscribeScruplePrompts((nextPrompts) => {
+      const prevSeen = seenScruplePromptIdsRef.current;
+      const hasNewPrompt = nextPrompts.some((p) => !prevSeen.has(p.promptId));
+      seenScruplePromptIdsRef.current = new Set(nextPrompts.map((p) => p.promptId));
+      setPendingScruplePrompts(nextPrompts);
+      if (nextPrompts.length === 0 || hasNewPrompt) {
+        setScruplePromptsMinimized(false);
+      }
+    });
     return () => {
       unsubscribe();
       unsubscribePrompts();
+      unsubscribeScruplePrompts();
     };
   }, [refreshStatus, applyStatus, pushToast]);
 
@@ -292,6 +307,37 @@ function MillSidePanelShell() {
     [],
   );
 
+  const handleScruplePromptUnlock = useCallback(async (password: string) => {
+    const remaining = await walletClient.unlockScruplePrompts(password);
+    setPendingScruplePrompts(remaining);
+  }, []);
+
+  const handleScruplePromptSelectWallet = useCallback(async (promptId: string, walletId: string) => {
+    const updated = await walletClient.setScruplePromptWallet(promptId, walletId);
+    setPendingScruplePrompts(updated);
+  }, []);
+
+  const handleScruplePromptDecide = useCallback(
+    async (promptId: string, decision: 'approve' | 'deny' | 'block') => {
+      const remaining = await walletClient.decideScruplePrompt(promptId, decision);
+      setPendingScruplePrompts(remaining);
+    },
+    [],
+  );
+
+  const handleScruplePromptDecideBulk = useCallback(
+    async (params: {
+      scope: 'all' | 'host';
+      host?: string;
+      decision: 'deny' | 'block';
+      walletId?: string;
+    }) => {
+      const remaining = await walletClient.decideScruplePromptsBulk(params);
+      setPendingScruplePrompts(remaining);
+    },
+    [],
+  );
+
   if (!status) {
     return (
       <div className="relative flex h-full w-full flex-col items-center justify-center p-6 text-center">
@@ -316,6 +362,33 @@ function MillSidePanelShell() {
   return (
     <div className="relative mx-auto flex h-screen w-full max-w-[440px] flex-col overflow-hidden">
       <MillScene enabled={ambientScene} theme={theme} />
+
+      {/* Minimized Pending Scruple Approval Banner */}
+      {pendingScruplePrompts.length > 0 && scruplePromptsMinimized && (
+        <button
+          type="button"
+          onClick={() => setScruplePromptsMinimized(false)}
+          className="mill-banner-interactive relative z-30 flex shrink-0 items-center justify-between gap-2 border-b px-3.5 py-2 text-left cursor-pointer"
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            <MillMark className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--accent-strong)' }} />
+            <span className="truncate text-xs font-semibold">
+              {pendingScruplePrompts.length === 1
+                ? `Scruple request from ${pendingScruplePrompts[0]!.host}`
+                : `${pendingScruplePrompts.length} Scruple requests pending`}
+            </span>
+          </div>
+          <span
+            className="shrink-0 rounded-[var(--radius-chip)] px-2 py-0.5 text-[11px] font-semibold"
+            style={{
+              backgroundColor: 'var(--accent)',
+              color: 'var(--accent-fg)',
+            }}
+          >
+            Review
+          </span>
+        </button>
+      )}
 
       {/* Minimized Pending Nostr Approval Banner */}
       {pendingPrompts.length > 0 && promptsMinimized && (
@@ -539,6 +612,21 @@ function MillSidePanelShell() {
             onDecide={handlePromptDecide}
             onDecideBulk={handlePromptDecideBulk}
             onMinimize={() => setPromptsMinimized(true)}
+          />
+        </div>
+      )}
+
+      {/* Full-panel Stacked Scruple Approval Overlay */}
+      {pendingScruplePrompts.length > 0 && !scruplePromptsMinimized && (
+        <div className="mill-overlay-enter absolute inset-0 z-40 flex flex-col">
+          <ScrupleApprovalQueue
+            mode="panel"
+            prompts={pendingScruplePrompts}
+            onUnlock={handleScruplePromptUnlock}
+            onSelectWallet={handleScruplePromptSelectWallet}
+            onDecide={handleScruplePromptDecide}
+            onDecideBulk={handleScruplePromptDecideBulk}
+            onMinimize={() => setScruplePromptsMinimized(true)}
           />
         </div>
       )}

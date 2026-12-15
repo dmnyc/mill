@@ -4,7 +4,7 @@
 **Applies to:** Mill | Post-Quantum Scruple Wallet (`Chrome` and `Firefox` browser extensions)
 **Repository:** [github.com/dmnyc/mill](https://github.com/dmnyc/mill)
 
-Mill is an independent, open-source, self-custodial browser wallet for the Scruple (`XSL` / `℈`) network and an independent NIP-07 Nostr signer (`window.nostr`). Privacy and local key ownership are foundational to Mill's design.
+Mill is an independent, open-source, self-custodial browser wallet for the Scruple (`XSL` / `℈`) network (including the `window.scruple` web provider) and an independent NIP-07 Nostr signer (`window.nostr`). Privacy and local key ownership are foundational to Mill's design.
 
 ## Summary
 
@@ -16,7 +16,7 @@ Mill is an independent, open-source, self-custodial browser wallet for the Scrup
 
 Mill uses the browser `storage` API solely to store your local wallet and extension state:
 
-- **`chrome.storage.local`:** Your encrypted vault (`mill-keystore-v2`), wallet labels, node RPC profile settings, Nostr relay preferences, per-site Nostr signing permissions, and non-sensitive UI preferences (such as theme and auto-lock timeout).
+- **`chrome.storage.local`:** Your encrypted vault (`mill-keystore-v2`), wallet labels, node RPC profile settings, connected Scruple site permissions, Nostr relay preferences, per-site Nostr signing permissions, and non-sensitive UI preferences (such as theme and auto-lock timeout).
 - **`chrome.storage.session`:** A RAM-only unlocked session key held temporarily while your vault is unlocked, automatically cleared when you lock Mill, when the auto-lock alarm triggers, or when the browser closes.
 
 No private keys, recovery phrases, vault passwords, or decrypted secrets are ever sent off your device.
@@ -33,13 +33,13 @@ Because Mill communicates directly with decentralized networks you configure, it
 3. **Optional Profile Media Uploads:**
    - Only when you explicitly choose to upload an avatar or banner image in **Nostr → Edit Profile**, Mill strips image EXIF/GPS metadata locally in the browser and uploads the image to `nostr.build` (Blossom) signed with your Nostr identity.
 
-## Web Page Interaction (`window.nostr` Content Script)
+## Web Page Interaction (`window.scruple` & `window.nostr` Content Scripts)
 
-Mill injects a minimal NIP-07 bridge script (`nostr-content` / `nostr-page.js`) into web pages solely to expose the standard `window.nostr` signer API to Nostr web apps you choose to use.
+Mill injects minimal provider bridge scripts (`scruple-content` / `scruple-page.js` and `nostr-content` / `nostr-page.js`) into top-level `http`/`https` pages solely to expose `window.scruple` and `window.nostr` to web apps you choose to use.
 
-- The script remains idle unless a page explicitly calls a `window.nostr` method (`getPublicKey`, `getRelays`, `signEvent`, `nip44`, or `nip04`).
+- Both scripts remain idle unless a page explicitly calls a `window.scruple` or `window.nostr` method.
 - Mill never scrapes, inspects, modifies, or transmits web page content, form inputs, cookies, or browsing history.
-- Every site signing request is gated by your explicit approval popup and per-origin permission rules.
+- Every site connection, SQIsign message signature, XSL payment, and Nostr signing request requires Mill to be unlocked and is gated by your explicit approval and per-origin permission rules.
 
 ## Third-Party Sharing
 

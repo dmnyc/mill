@@ -51,11 +51,13 @@ async function buildFirefox() {
           prompt: path.resolve(rootDir, 'src/prompt/prompt.html'),
           background: path.resolve(rootDir, 'src/background/index.ts'),
           'nostr-content': path.resolve(rootDir, 'src/provider/nostr-content.ts'),
+          'scruple-content': path.resolve(rootDir, 'src/provider/scruple-content.ts'),
         },
         output: {
           entryFileNames: (chunk) => {
             if (chunk.name === 'background') return 'background.js';
             if (chunk.name === 'nostr-content') return 'nostr-content.js';
+            if (chunk.name === 'scruple-content') return 'scruple-content.js';
             return 'assets/[name]-[hash].js';
           },
           chunkFileNames: 'assets/[name]-[hash].js',
@@ -75,6 +77,8 @@ async function buildFirefox() {
     'src/prompt/prompt.html',
     'nostr-page.js',
     'nostr-content.js',
+    'scruple-page.js',
+    'scruple-content.js',
     ...manifest.background.scripts,
     ...Object.values(manifest.icons),
   ];
