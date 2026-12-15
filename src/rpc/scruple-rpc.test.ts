@@ -159,7 +159,7 @@ describe('scruple-rpc client', () => {
           result: [
             {
               txid: 'dd'.repeat(32),
-              direction: 'mined',
+              direction: 'generated',
               amount: 5000000000,
               fee: 0,
               block_height: 120,

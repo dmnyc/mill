@@ -1312,19 +1312,24 @@
   overflow: hidden;
 }
 
-/* Beaded ring inside the rim. */
-.mill-coin-face::before {
-  content: '';
+/* Beaded ring inside the rim and the sprout mint mark set into it (see CoinRim). */
+.mill-coin-beads,
+.mill-coin-mint {
   position: absolute;
-  inset: 13px;
-  border-radius: 9999px;
-  background: repeating-conic-gradient(
-    from 0deg,
-    color-mix(in srgb, var(--coin-ink) 70%, transparent) 0deg 3deg,
-    transparent 3deg 9deg
-  );
-  -webkit-mask: radial-gradient(circle closest-side, transparent calc(100% - 4px), black calc(100% - 3px));
-  mask: radial-gradient(circle closest-side, transparent calc(100% - 4px), black calc(100% - 3px));
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.mill-coin-beads {
+  fill: color-mix(in srgb, var(--coin-ink) 75%, transparent);
+  filter: drop-shadow(-0.5px -0.5px 0 color-mix(in srgb, var(--coin-light) 60%, transparent));
+}
+
+.mill-coin-mint {
+  color: var(--coin-ink);
+  filter: drop-shadow(-1px -1px 0 color-mix(in srgb, var(--coin-light) 75%, transparent))
+    drop-shadow(1px 1.5px 0 color-mix(in srgb, black 35%, transparent));
 }
 
 /* A soft specular sweep across the face. */
@@ -1351,6 +1356,8 @@
   align-items: center;
   justify-content: center;
   gap: 6px;
+  /* Lift the emblem and word a little to leave room above the mint mark. */
+  padding-bottom: 10px;
   color: var(--coin-ink);
   font-size: 10px;
   font-weight: 700;
@@ -1360,9 +1367,7 @@
     drop-shadow(1px 1.5px 0 color-mix(in srgb, black 35%, transparent));
 }
 
-/* The ℈ comes from a fallback font (the app fonts don't include it), which draws it
-   thin; a matching stroke thickens it to the weight of the grain mark on tails. */
-/* Same-height slot for each face's symbol, so HEADS and TAILS sit on one baseline. */
+/* Same-height slot for each face's symbol, so both words sit on one baseline. */
 .mill-coin-emblem {
   display: flex;
   height: 44px;
@@ -1370,13 +1375,16 @@
   justify-content: center;
 }
 
-.mill-coin-glyph {
-  font-size: 52px;
+.mill-coin-symbol {
+  height: 42px;
+  width: auto;
+}
+
+.mill-coin-numeral {
+  font-size: 54px;
   font-weight: 800;
   line-height: 0.8;
   letter-spacing: 0;
-  -webkit-text-stroke: 1.6px currentColor;
-  paint-order: stroke fill;
 }
 
 .mill-roll-shadow {
