@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
 import type { EntropySource } from '../lib/dice-entropy';
 import { ScrupleSign } from '../sidepanel/components/ScrupleSign';
+import { MillMark } from '../sidepanel/components/MillLogo';
 
 /**
  * A CSS 3D die or coin that turns to show the result the user just entered. It has no
@@ -85,6 +86,33 @@ function Die({ value, count }: { value: number | null; count: number }) {
 const COIN_EDGE_LAYERS = 14;
 const COIN_THICKNESS = 12;
 
+/** Bead ring inside the rim: evenly spaced round dots, leaving room at the bottom for the mint mark. */
+const RIM_BEADS = 48;
+const RIM_RADIUS = 59;
+const RIM_GAP = 1; // beads left out on each side of the bottom one
+const RIM_DOTS = Array.from({ length: RIM_BEADS }, (_, i) => i).flatMap((i) => {
+  const fromBottom = Math.abs(i - RIM_BEADS / 2);
+  if (fromBottom <= RIM_GAP) return [];
+  const angle = (2 * Math.PI * i) / RIM_BEADS;
+  return [{ cx: 75 + RIM_RADIUS * Math.sin(angle), cy: 75 - RIM_RADIUS * Math.cos(angle) }];
+});
+
+/** Beaded ring with the Mill sprout set into it as a mint mark, drawn in a 150-unit face. */
+function CoinRim() {
+  return (
+    <>
+      <svg className="mill-coin-beads" viewBox="0 0 150 150" aria-hidden="true" focusable="false">
+        {RIM_DOTS.map(({ cx, cy }) => (
+          <circle key={`${cx.toFixed(2)}-${cy.toFixed(2)}`} cx={cx} cy={cy} r={1.7} />
+        ))}
+      </svg>
+      <svg className="mill-coin-mint" viewBox="0 0 150 150" aria-hidden="true" focusable="false">
+        <MillMark className="" role="presentation" aria-label={undefined} x={66} y={114.9} width={18} height={22.1} />
+      </svg>
+    </>
+  );
+}
+
 function Coin({ value, count }: { value: number | null; count: number }) {
   // Heads (℈ SCRUPLE) faces front at 0°, tails (1 ONE XSL) at 180°; three extra flips per toss.
   const face = value === 0 ? 180 : 0;
@@ -133,6 +161,7 @@ function Coin({ value, count }: { value: number | null; count: number }) {
             return <div key={i} className="mill-coin-edge" style={{ transform: `translateZ(${z}px)` }} />;
           })}
           <div className="mill-coin-face" style={{ transform: `translateZ(${half}px)` }}>
+            <CoinRim />
             <div className="mill-coin-relief">
               <span className="mill-coin-emblem">
                 <ScrupleSign className="mill-coin-symbol" />
@@ -144,6 +173,7 @@ function Coin({ value, count }: { value: number | null; count: number }) {
             className="mill-coin-face"
             style={{ transform: `rotateY(180deg) translateZ(${half}px)` }}
           >
+            <CoinRim />
             <div className="mill-coin-relief">
               <span className="mill-coin-emblem">
                 <span className="mill-coin-numeral">1</span>
