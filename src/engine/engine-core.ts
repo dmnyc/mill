@@ -1,4 +1,3 @@
-import { createMinerFeature } from '@mill/miner-feature';
 import {
   buildNostrPaperBackupPdf,
   buildScruplePaperBackupPdf,
@@ -93,7 +92,6 @@ import {
   type ScrupleRpcHistoryEntry,
   type ScrupleRpcUtxo,
 } from '../rpc/scruple-rpc';
-import type { MinerFeatureController } from './miner-feature.full';
 import type {
   AddressValidationResult,
   EngineEvent,
@@ -152,14 +150,13 @@ function mergeHistoryEntry(
     return;
   }
   const combinedAmount = BigInt(existing.amountGrains) + BigInt(h.amountGrains);
+  // Coinbase outputs are shown as ordinary receipts.
   const direction =
-    existing.coinbase || h.coinbase
-      ? 'mined'
-      : combinedAmount > 0n
-        ? 'received'
-        : combinedAmount < 0n
-          ? 'sent'
-          : 'self';
+    existing.coinbase || h.coinbase || combinedAmount > 0n
+      ? 'received'
+      : combinedAmount < 0n
+        ? 'sent'
+        : 'self';
   byTxid.set(h.txid, {
     ...existing,
     direction,
@@ -222,8 +219,6 @@ export interface MillEngineOptions {
   kdfIterations?: number;
   /** Override NIP-49 scrypt log_n in tests (defaults to spec 16). */
   nip49LogN?: number;
-  /** Override compile-time flavor in tests (`false` simulates `store`, `true` simulates `full`). */
-  miningEnabled?: boolean;
   now?: () => number;
   /** Override fetch implementation for Scruple JSON-RPC tests. */
   fetchImpl?: typeof fetch;
@@ -239,8 +234,6 @@ export class MillEngine {
   private readonly kdfIterations: number;
   private readonly nip49LogN?: number;
   private readonly now: () => number;
-  private readonly miningEnabled: boolean;
-  private readonly minerFeature: MinerFeatureController | null;
   private readonly fetchImpl?: typeof fetch;
   private readonly nostrRelayClient: NostrRelayNetworkClient;
   private readonly listeners = new Set<EngineEventListener>();
@@ -282,10 +275,6 @@ export class MillEngine {
     this.nostrRelayClient =
       options?.nostrRelayClient ??
       (isVitestEnv() ? OFFLINE_NOSTR_RELAY_CLIENT : createDefaultNostrRelayClient());
-    const compileTimeMining = typeof __MILL_MINING__ !== 'undefined' ? __MILL_MINING__ : false;
-    this.miningEnabled = compileTimeMining && (options?.miningEnabled ?? true);
-    this.minerFeature =
-      __MILL_MINING__ && this.miningEnabled ? createMinerFeature(getVersionString()) : null;
   }
 
   private async getPendingSends(): Promise<PendingSendRecord[]> {
@@ -445,8 +434,7 @@ export class MillEngine {
       nostrIdentities[0] ??
       null;
 
-    const base: EngineStatusSnapshot = {
-      flavor: __MILL_MINING__ && this.miningEnabled ? 'full' : 'store',
+    const snapshot: EngineStatusSnapshot = {
       vaultState: this.getVaultState(),
       activeWallet,
       activeWalletSync,
@@ -461,11 +449,7 @@ export class MillEngine {
       lastActivityAt: this.lastActivityAt,
     };
 
-    if (__MILL_MINING__ && this.minerFeature) {
-      base.miner = this.minerFeature.getSnapshot();
-    }
-
-    return base;
+    return snapshot;
   }
 
   private resolveNostrIdentity(identityIdOrPubkey?: string): NostrIdentitySecretRecord | null {
@@ -1175,26 +1159,6 @@ export class MillEngine {
   private async handleRequest<R extends EngineRequest>(
     request: R,
   ): Promise<EngineResponseMap[R['type']]> {
-
-    // Compile-time dead-code eliminated in `store` builds (zero miner handlers in output).
-    if (__MILL_MINING__) {
-      if (request.type === 'MINER_STATUS') {
-        if (!this.minerFeature) {
-          throw new Error('Unsupported request in wallet-only build');
-        }
-        return this.minerFeature.getSnapshot() as EngineResponseMap[R['type']];
-      }
-
-      if (request.type === 'MINER_CONFIGURE') {
-        if (!this.minerFeature) {
-          throw new Error('Unsupported request in wallet-only build');
-        }
-        await this.touchActivity();
-        const miner = this.minerFeature.configure(request.payload);
-        this.emit({ type: 'STATE_CHANGED', snapshot: this.getStatusSnapshot() });
-        return miner as EngineResponseMap[R['type']];
-      }
-    }
 
     switch (request.type) {
       case 'WALLET_STATUS': {

@@ -121,23 +121,25 @@ export function CoinsTab({ status, onStatusChange, onOpenSettings }: CoinsTabPro
             </div>
           </div>
 
-          <div className="pt-2.5 space-y-0.5" style={{ borderColor: 'var(--divider)' }}>
-            <p
-              className="text-[10.5px] font-semibold uppercase tracking-[0.08em]"
-              style={{ color: 'var(--text-subtle)' }}
-            >
-              Immature Coinbase
-            </p>
-            <div className="overflow-x-auto">
-              <HiddenValue hidden={metadata.hideBalances} size="sm" grains={3}>
-                <TelemetryNumber
-                  size="md"
-                  value={unit === 'xsl' ? `${XSL_GLYPH} ${immatureFormatted}` : immatureFormatted}
-                  unit={immatureUnit}
-                />
-              </HiddenValue>
+          {BigInt(immatureGrains) > 0n ? (
+            <div className="pt-2.5 space-y-0.5" style={{ borderColor: 'var(--divider)' }}>
+              <p
+                className="text-[10.5px] font-semibold uppercase tracking-[0.08em]"
+                style={{ color: 'var(--text-subtle)' }}
+              >
+                Not Yet Spendable
+              </p>
+              <div className="overflow-x-auto">
+                <HiddenValue hidden={metadata.hideBalances} size="sm" grains={3}>
+                  <TelemetryNumber
+                    size="md"
+                    value={unit === 'xsl' ? `${XSL_GLYPH} ${immatureFormatted}` : immatureFormatted}
+                    unit={immatureUnit}
+                  />
+                </HiddenValue>
+              </div>
             </div>
-          </div>
+          ) : null}
         </div>
 
         {activeWalletSync?.discoveredAddresses ? (
@@ -240,19 +242,13 @@ export function CoinsTab({ status, onStatusChange, onOpenSettings }: CoinsTabPro
                       style={{ color: 'var(--text-subtle)' }}
                     >
                       <span>{kindLabel}</span>
-                      {utxo.isCoinbase ? (
-                        <>
-                          <span> · </span>
-                          <span style={{ color: 'var(--accent-strong)' }}>Coinbase</span>
-                        </>
-                      ) : null}
                       <span> · </span>
                       <span
                         style={{
                           color: utxo.mature ? 'var(--success-text)' : 'var(--warning-text)',
                         }}
                       >
-                        {utxo.mature ? 'Mature' : 'Immature'}
+                        {utxo.mature ? 'Spendable' : 'Locked'}
                       </span>
                       <span> · {utxo.confirmations.toLocaleString()} conf</span>
                     </p>

@@ -75,10 +75,7 @@ async function updateBadge(snapshot: EngineStatusSnapshot | null = lastStatusSna
       return;
     }
 
-    if (__MILL_MINING__ && snapshot.miner?.state === 'mining') {
-      await action.setBadgeText({ text: 'M' });
-      await action.setBadgeBackgroundColor({ color: '#c4923f' });
-    } else if (snapshot.vaultState === 'unlocked') {
+    if (snapshot.vaultState === 'unlocked') {
       await action.setBadgeText({ text: '℈' });
       await action.setBadgeBackgroundColor({ color: '#2e291f' });
     } else {

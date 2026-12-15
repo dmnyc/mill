@@ -32,7 +32,7 @@ From the root of the extracted source archive:
 
 ```sh
 pnpm install --frozen-lockfile
-MILL_BUILD=<build id> pnpm build:firefox:store
+MILL_BUILD=<build id> pnpm build:firefox
 ```
 
 The unpacked extension is written to `dist-firefox/`. To zip it the same way
@@ -109,16 +109,16 @@ All JavaScript and the WebAssembly module ship inside the package. Mill never
 downloads or evaluates code at runtime. The `'wasm-unsafe-eval'` entry in the
 content security policy exists only to instantiate the bundled `.wasm` file.
 
-## 6. Store build checks
+## 6. Build checks
 
-`pnpm build:firefox:store` runs two guards:
+`pnpm build:firefox` runs two guards:
 
 - `scripts/check-prebuild.mjs` checks the source tree before building: no
   `.env` secret files, no external font or CDN URLs, a strict content security
   policy, and that the UI never imports the key store or WebAssembly directly.
 - `scripts/check-store-bundle.mjs dist-firefox` checks the output: the manifest,
-  and that no mining code or symbols are bundled. Mill is a wallet and Nostr
-  signer only; it never mines.
+  and that no mining terms appear in the bundle. Mill is a wallet and Nostr
+  signer only. It contains no mining code and never mines.
 
 ## 7. What the extension does on the network
 

@@ -12,7 +12,7 @@ const releasesDir = path.join(rootDir, 'releases');
 const manifestPath = path.join(distDir, 'manifest.json');
 
 if (!fs.existsSync(manifestPath)) {
-  console.error('Missing dist/manifest.json. Run `pnpm build:store` first.');
+  console.error('Missing dist/manifest.json. Run `pnpm build` first.');
   process.exit(1);
 }
 

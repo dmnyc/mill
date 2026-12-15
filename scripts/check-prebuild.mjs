@@ -57,16 +57,13 @@ for (const rel of requiredIcons) {
   }
 }
 
-// 3. Verify manifest consistency, strict CSP, flavor-split COOP/COEP, and dual-target identifiers.
+// 3. Verify manifest consistency, strict CSP, and dual-target identifiers.
 const sharedManifest = readText('manifest.shared.ts');
 const chromeManifest = readText('manifest.config.ts');
 
 const requiredSharedMarkers = [
   "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'",
-  "value: 'same-origin' as const",
-  "value: 'require-corp' as const",
-  "MILL_STORE_NAME = 'Mill | Post-Quantum Scruple Wallet'",
-  "MILL_FULL_NAME = 'Mill | Post-Quantum Scruple Wallet & Miner'",
+  "MILL_NAME = 'Mill | Post-Quantum Scruple Wallet'",
   "MILL_GECKO_ID = 'mill@scruple.money'",
   "strict_min_version: '128.0'",
   'data_collection_permissions',
@@ -74,7 +71,6 @@ const requiredSharedMarkers = [
   "MILL_KEYSTORE_FORMAT = 'mill-keystore-v2'",
   "minimum_chrome_version: '116'",
   "'sidePanel'",
-  "'offscreen'",
   "'storage'",
   "'alarms'",
 ];

@@ -56,7 +56,6 @@ import {
 import { BlankSheetPrompt } from '../components/BlankSheetPrompt';
 import { HiddenValue } from '../components/HiddenValue';
 import { WalletSwitcher } from '../components/WalletSwitcher';
-import { MillGrain } from '../components/MillLogo';
 import {
   NewPhraseSource,
   useDicePhraseWaiting,
@@ -142,13 +141,6 @@ function isPendingTx(tx: { blockHeight: number | null; confirmations: number }):
 
 function historyDirectionMeta(direction: WalletHistoryRecord['direction']) {
   switch (direction) {
-    case 'mined':
-      return {
-        label: 'Mined',
-        sign: '+',
-        color: 'var(--accent-strong)',
-        bg: 'var(--accent-soft)',
-      };
     case 'received':
       return {
         label: 'Received',
@@ -1084,7 +1076,7 @@ export function WalletTab({
                   <HiddenValue hidden={metadata.hideBalances} size="sm" grains={2}>
                     <span className="select-text">{formattedImmature}</span>
                   </HiddenValue>{' '}
-                  immature
+                  locked
                 </span>
               ) : null}
               {pendingIncomingGrains > 0n ? (
@@ -1436,8 +1428,6 @@ export function WalletTab({
                     >
                       {tx.direction === 'sent' ? (
                         <ArrowUpRight className="h-3.5 w-3.5" />
-                      ) : tx.direction === 'mined' ? (
-                        <MillGrain className="h-3.5 w-auto" />
                       ) : tx.direction === 'self' ? (
                         <RefreshCw className="h-3.5 w-3.5" />
                       ) : (

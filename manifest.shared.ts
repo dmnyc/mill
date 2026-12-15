@@ -1,27 +1,11 @@
 import pkg from './package.json' with { type: 'json' };
 
-export type MillFlavor = 'store' | 'full';
-
-export function resolveMillFlavor(raw: string | undefined = process.env.VITE_MILL_FLAVOR): MillFlavor {
-  if (!raw || raw === 'store') return 'store';
-  if (raw === 'full') return 'full';
-  throw new Error(`Invalid VITE_MILL_FLAVOR="${raw}". Expected "store" or "full".`);
-}
-
-export function isMiningFlavor(flavor: MillFlavor): boolean {
-  return flavor === 'full';
-}
-
 export const MILL_VERSION = pkg.version;
 export const MILL_SHORT_NAME = 'Mill';
 
-export const MILL_STORE_NAME = 'Mill | Post-Quantum Scruple Wallet';
-export const MILL_STORE_DESCRIPTION =
+export const MILL_NAME = 'Mill | Post-Quantum Scruple Wallet';
+export const MILL_DESCRIPTION =
   'Independent browser extension wallet for Scruple (XSL / ℈).';
-
-export const MILL_FULL_NAME = 'Mill | Post-Quantum Scruple Wallet & Miner';
-export const MILL_FULL_DESCRIPTION =
-  'Independent browser extension wallet and CPU miner for Scruple (XSL / ℈).';
 
 export const MILL_ENGINE_PORT = 'mill-engine';
 export const MILL_KEYSTORE_FORMAT = 'mill-keystore-v2';
@@ -50,14 +34,13 @@ export const MILL_OPTIONAL_HOST_PERMISSIONS = [
 
 export const MILL_EXTENSION_CSP = "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'";
 
-export function buildSharedManifest(flavor: MillFlavor = resolveMillFlavor()) {
-  const mining = isMiningFlavor(flavor);
-  const base = {
+export function buildSharedManifest() {
+  return {
     manifest_version: 3 as const,
-    name: mining ? MILL_FULL_NAME : MILL_STORE_NAME,
+    name: MILL_NAME,
     short_name: MILL_SHORT_NAME,
     version: MILL_VERSION,
-    description: mining ? MILL_FULL_DESCRIPTION : MILL_STORE_DESCRIPTION,
+    description: MILL_DESCRIPTION,
     icons: { ...MILL_ICONS },
     action: {
       default_title: MILL_SHORT_NAME,
@@ -75,31 +58,13 @@ export function buildSharedManifest(flavor: MillFlavor = resolveMillFlavor()) {
       },
     ],
   };
-
-  // COOP/COEP headers are only included in the `full` flavor for SharedArrayBuffer RandomX Light cache.
-  if (mining) {
-    return {
-      ...base,
-      cross_origin_opener_policy: {
-        value: 'same-origin' as const,
-      },
-      cross_origin_embedder_policy: {
-        value: 'require-corp' as const,
-      },
-    };
-  }
-
-  return base;
 }
 
-export function buildChromeManifest(flavor: MillFlavor = resolveMillFlavor()) {
-  const mining = isMiningFlavor(flavor);
+export function buildChromeManifest() {
   return {
-    ...buildSharedManifest(flavor),
+    ...buildSharedManifest(),
     minimum_chrome_version: '116',
-    permissions: mining
-      ? ['sidePanel', 'offscreen', 'storage', 'alarms']
-      : ['sidePanel', 'storage', 'alarms'],
+    permissions: ['sidePanel', 'storage', 'alarms'],
     side_panel: {
       default_path: 'src/sidepanel/index.html',
     },
@@ -118,9 +83,9 @@ export function buildChromeManifest(flavor: MillFlavor = resolveMillFlavor()) {
   };
 }
 
-export function buildFirefoxManifest(flavor: MillFlavor = resolveMillFlavor()) {
+export function buildFirefoxManifest() {
   return {
-    ...buildSharedManifest(flavor),
+    ...buildSharedManifest(),
     permissions: ['storage', 'alarms'],
     sidebar_action: {
       default_title: MILL_SHORT_NAME,

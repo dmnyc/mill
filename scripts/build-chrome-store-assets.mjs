@@ -40,7 +40,7 @@ const FEATURE_SLIDES = [
     index: '01 / WALLET',
     title: 'Post-quantum Scruple wallet',
     subtitle:
-      'Self-custodial XSL balances, receive addresses, and transaction activity right inside Chrome’s side panel.',
+      'Self-custodial XSL balances, receive addresses, and transaction activity right inside your browser’s side panel.',
     specs: [
       ['Signatures', 'SQIsign L1 compiled to WebAssembly'],
       ['Derivation', '24-word BIP-39 (scruple-hd-v1)'],
@@ -53,7 +53,7 @@ const FEATURE_SLIDES = [
     index: '02 / COINS',
     title: 'Coin control, down to the grain',
     subtitle:
-      'Inspect every receive, change, and coinbase UTXO before constructing and signing a transaction.',
+      'Inspect every receive and change UTXO before constructing and signing a transaction.',
     specs: [
       ['Accounting', 'Exact BigInt grains (1 ℈ = 100M grains)'],
       ['Control', 'Freeze coins or select specific UTXOs'],
@@ -83,7 +83,7 @@ const FEATURE_SLIDES = [
     specs: [
       ['Keystore', 'AES-GCM vault, PBKDF2-SHA256 (600k)'],
       ['Backups', 'Encrypted JSON and printable PDF sheets'],
-      ['Telemetry', 'None. Open-source MIT, no browser miner'],
+      ['Telemetry', 'None. Open-source MIT, no mining code'],
     ],
     shot: path.join(screenshotsDir, 'mill-screenshot-5.png'),
   },

@@ -1,6 +1,6 @@
 {
   "name": "mill",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "private": true,
   "license": "MIT",
   "description": "Mill — Independent browser extension wallet for Scruple (XSL / ℈)",
@@ -10,19 +10,14 @@
   },
   "type": "module",
   "scripts": {
-    "dev": "VITE_MILL_FLAVOR=store vite",
-    "dev:full": "VITE_MILL_FLAVOR=full vite",
+    "dev": "vite",
     "design:board": "vite --config vite.design.config.ts --port 5179",
     "prebuild": "node scripts/check-prebuild.mjs",
-    "build": "VITE_MILL_FLAVOR=store vite build && node scripts/check-store-bundle.mjs dist",
-    "build:store": "node scripts/check-prebuild.mjs && VITE_MILL_FLAVOR=store vite build && node scripts/check-store-bundle.mjs dist",
-    "build:full": "node scripts/check-prebuild.mjs && VITE_MILL_FLAVOR=full vite build",
-    "build:firefox": "node scripts/check-prebuild.mjs && VITE_MILL_FLAVOR=store tsx scripts/build-firefox.ts && node scripts/check-store-bundle.mjs dist-firefox",
-    "build:firefox:store": "node scripts/check-prebuild.mjs && VITE_MILL_FLAVOR=store tsx scripts/build-firefox.ts && node scripts/check-store-bundle.mjs dist-firefox",
-    "build:firefox:full": "node scripts/check-prebuild.mjs && VITE_MILL_FLAVOR=full tsx scripts/build-firefox.ts",
-    "build:all": "pnpm build:store && pnpm build:firefox:store",
-    "package:chrome": "pnpm build:store && node scripts/package-chrome-store.mjs",
-    "package:firefox": "pnpm build:firefox:store && node scripts/package-firefox.mjs",
+    "build": "vite build && node scripts/check-store-bundle.mjs dist",
+    "build:firefox": "node scripts/check-prebuild.mjs && tsx scripts/build-firefox.ts && node scripts/check-store-bundle.mjs dist-firefox",
+    "build:all": "pnpm build && pnpm build:firefox",
+    "package:chrome": "pnpm build && node scripts/package-chrome-store.mjs",
+    "package:firefox": "pnpm build:firefox && node scripts/package-firefox.mjs",
     "package:source": "node scripts/package-source.mjs",
     "typecheck": "tsc --noEmit",
     "test": "node scripts/check-prebuild.mjs && vitest run",
@@ -31,7 +26,8 @@
     "wasm:test": "cargo test --release --manifest-path crates/scruple-wasm/Cargo.toml",
     "icons:generate": "node scripts/generate-icons.mjs",
     "screenshots": "node scripts/capture-screenshots.mjs",
-    "store:assets": "node scripts/build-chrome-store-assets.mjs"
+    "store:assets": "node scripts/build-chrome-store-assets.mjs",
+    "tokens": "node scripts/export-design-tokens.mjs"
   },
   "dependencies": {
     "@fontsource-variable/jetbrains-mono": "^5.3.1",

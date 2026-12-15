@@ -90,8 +90,8 @@ export function buildDevGalleryState(
       hdIndex: 0,
       addressKind: 'receive',
       amountGrains: customImmature ?? '125000000',
-      isCoinbase: true,
-      mature: false,
+      isCoinbase: false,
+      mature: true,
       confirmations: 18,
     },
     {
@@ -120,7 +120,7 @@ export function buildDevGalleryState(
       hdIndex: 2,
       addressKind: 'receive',
       amountGrains: customSpendable ? '0' : '125000000',
-      isCoinbase: true,
+      isCoinbase: false,
       mature: true,
       confirmations: 140,
     },
@@ -169,13 +169,13 @@ export function buildDevGalleryState(
   const history: WalletHistoryRecord[] = [
     {
       txid: 'a4f91e0c7d3b28e541c9a06f3b8e2d7491c5a8f0e3d6b2947c1e5a8d3f6b0912',
-      direction: 'mined',
+      direction: 'received',
       amountGrains: '125000000',
       feeGrains: '0',
       blockHeight: 18_412,
       timestamp: Math.floor((now - 18 * min) / 1000),
       confirmations: 18,
-      coinbase: true,
+      coinbase: false,
     },
     {
       txid: '7c3e9a1f5b8d204e6a9c1f3d7b5e8204c6a9d1f3e5b7a902c4e6f8a1b3d5e709',
@@ -199,13 +199,13 @@ export function buildDevGalleryState(
     },
     {
       txid: 'e8b24d6f9a1c305e7b9d2f4a6c8e0135a7c9e1f3b5d7a9c0e2f4b6d8a0c2e418',
-      direction: 'mined',
+      direction: 'received',
       amountGrains: '125000000',
       feeGrains: '0',
       blockHeight: 18_290,
       timestamp: Math.floor((now - 1 * day) / 1000),
       confirmations: 140,
-      coinbase: true,
+      coinbase: false,
     },
     {
       txid: '3d7a1c5e9b2f406a8c0e2d4f6a8b1357c9e1f3a5b7d9c0e2f4a6b8d0c2e4f621',
@@ -293,7 +293,7 @@ export function buildDevGalleryState(
   };
 
   // ?wallets=N (2-8) adds extra wallets to preview the wallet menu and Remove wallet.
-  const extraWalletNames = ['Savings', 'Mining Payouts', 'Spending', 'Cold Reserve', 'Gifts', 'Test Wallet', 'Old Stash'];
+  const extraWalletNames = ['Savings', 'Business', 'Spending', 'Cold Reserve', 'Gifts', 'Test Wallet', 'Old Stash'];
   const walletCount = Math.min(8, Math.max(1, Number(params.get('wallets') ?? '1') || 1));
   const extraWallets: WalletSummary[] = extraWalletNames.slice(0, walletCount - 1).map((name, i) => ({
     ...primaryWallet,

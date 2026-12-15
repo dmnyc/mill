@@ -86,8 +86,8 @@ function normalizeDirection(
   coinbase: boolean,
   signedAmount: bigint,
 ): ScrupleRpcHistoryEntry['direction'] {
-  if (coinbase) return 'mined';
-  if (signedAmount > 0n) return 'received';
+  // Coinbase outputs are shown as ordinary receipts.
+  if (coinbase || signedAmount > 0n) return 'received';
   if (signedAmount < 0n) return 'sent';
   return 'self';
 }

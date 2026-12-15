@@ -233,7 +233,7 @@ describe('scruple-electrum client', () => {
       },
       {
         txid: '20'.repeat(32),
-        direction: 'mined',
+        direction: 'received',
         amountGrains: '100000000',
         feeGrains: '0',
         blockHeight: 1900,

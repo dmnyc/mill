@@ -7,7 +7,6 @@ import type {
   NostrProfileMetadata,
   NostrRelayMap,
   NostrRelayPolicy,
-  PoolProfile,
   PublicMetadata,
   ScrupleNetwork,
   ThemeMode,
@@ -52,7 +51,6 @@ export type {
   NostrTrustLevel,
   PolicyDecision,
   PolicyDenyCode,
-  PoolProfile,
   PublicMetadata,
   ScrupleNetwork,
   SignedNostrEvent,
@@ -70,8 +68,6 @@ export const NOSTR_RELAX_ALARM_NAME = 'mill-nostr-relax' as const;
 export const WALLET_NAME_MAX_LENGTH = 40;
 
 export type VaultState = 'uninitialized' | 'locked' | 'unlocked';
-export type MinerMode = 'pool' | 'solo';
-export type MinerRunState = 'idle' | 'starting' | 'mining' | 'stopping';
 export type NodeConnectionState = 'disconnected' | 'connecting' | 'connected' | 'error';
 
 export type NodeErrorCode =
@@ -119,7 +115,7 @@ export interface WalletUtxoRecord {
 
 export interface WalletHistoryRecord {
   txid: string;
-  direction: 'received' | 'sent' | 'mined' | 'self';
+  direction: 'received' | 'sent' | 'self';
   amountGrains: string;
   feeGrains: string;
   blockHeight: number | null;
@@ -154,19 +150,6 @@ export interface WalletSyncSnapshot {
   error: string | null;
 }
 
-export interface MinerStatusSnapshot {
-  state: MinerRunState;
-  mode: MinerMode;
-  threads: number;
-  maxThreads: number;
-  hashrateHps: number;
-  acceptedShares: number;
-  rejectedShares: number;
-  sharedArrayBufferAvailable: boolean;
-  userAgent: string;
-  wasmReady: boolean;
-}
-
 export interface SettingsPatch {
   theme?: ThemeMode;
   unit?: DisplayUnit;
@@ -175,9 +158,7 @@ export interface SettingsPatch {
   autoLockMinutes?: number;
   network?: ScrupleNetwork;
   activeNodeId?: string;
-  activePoolId?: string;
   nodeProfiles?: NodeProfile[];
-  poolProfiles?: PoolProfile[];
 }
 
 export interface AddressValidationResult {
@@ -288,7 +269,6 @@ export interface NostrProviderEvaluateResult {
 }
 
 export interface EngineStatusSnapshot {
-  flavor: 'store' | 'full';
   vaultState: VaultState;
   activeWallet: WalletSummary | null;
   activeWalletSync: WalletSyncSnapshot | null;
@@ -297,7 +277,6 @@ export interface EngineStatusSnapshot {
   nostrIdentities: NostrIdentitySummary[];
   metadata: PublicMetadata;
   node: NodeStatusSnapshot;
-  miner?: MinerStatusSnapshot;
   version: string;
   target: 'chrome' | 'firefox';
   unlockedAt: number | null;
@@ -554,8 +533,6 @@ export type EngineRequest =
       };
     }
   | { type: 'SETTINGS_UPDATE'; payload: SettingsPatch }
-  | { type: 'MINER_STATUS' }
-  | { type: 'MINER_CONFIGURE'; payload: { mode?: MinerMode; threads?: number } }
   | { type: 'NODE_PING'; payload?: { nodeId?: string } }
   | { type: 'VAULT_RESET' };
 
@@ -700,8 +677,6 @@ export interface EngineResponseMap {
     securityAlerts?: NostrSecurityAlert[];
   };
   SETTINGS_UPDATE: EngineStatusSnapshot;
-  MINER_STATUS: MinerStatusSnapshot;
-  MINER_CONFIGURE: MinerStatusSnapshot;
   NODE_PING: NodeStatusSnapshot;
   VAULT_RESET: EngineStatusSnapshot;
 }

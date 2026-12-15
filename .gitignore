@@ -5,8 +5,6 @@ node_modules/
 # Build outputs
 dist/
 dist-firefox/
-dist-full/
-dist-firefox-full/
 releases/
 *.crx
 *.xpi
