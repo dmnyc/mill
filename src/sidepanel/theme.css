@@ -1356,6 +1356,8 @@
   align-items: center;
   justify-content: center;
   gap: 6px;
+  /* Lift the emblem and word a little to leave room above the mint mark. */
+  padding-bottom: 10px;
   color: var(--coin-ink);
   font-size: 10px;
   font-weight: 700;
