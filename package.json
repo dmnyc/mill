@@ -26,7 +26,8 @@
     "wasm:test": "cargo test --release --manifest-path crates/scruple-wasm/Cargo.toml",
     "icons:generate": "node scripts/generate-icons.mjs",
     "screenshots": "node scripts/capture-screenshots.mjs",
-    "store:assets": "node scripts/build-chrome-store-assets.mjs"
+    "store:assets": "node scripts/build-chrome-store-assets.mjs",
+    "tokens": "node scripts/export-design-tokens.mjs"
   },
   "dependencies": {
     "@fontsource-variable/jetbrains-mono": "^5.3.1",

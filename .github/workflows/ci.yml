@@ -35,6 +35,9 @@ jobs:
       - name: Typecheck
         run: pnpm typecheck
 
+      - name: Design tokens match theme.css
+        run: pnpm tokens --check
+
       - name: Test
         run: pnpm test
 

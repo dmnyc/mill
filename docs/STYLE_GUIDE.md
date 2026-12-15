@@ -3,6 +3,8 @@
 Mill runs in a browser side panel that is often 320–400 px wide. Design for the narrow
 case first; wider panels should simply get more breathing room.
 
+Tokens, the Figma library and the component map are in [`DESIGN_SYSTEM.md`](./DESIGN_SYSTEM.md).
+
 ## Layout: prefer full-width rows over side-by-side columns
 
 Side-by-side layouts squeeze text in a narrow panel. Headings wrap mid-phrase, descriptions
