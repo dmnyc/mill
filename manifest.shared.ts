@@ -53,7 +53,7 @@ export function buildSharedManifest() {
     },
     web_accessible_resources: [
       {
-        resources: ['nostr-page.js'],
+        resources: ['nostr-page.js', 'scruple-page.js'],
         matches: ['http://*/*', 'https://*/*'],
       },
     ],
@@ -75,7 +75,7 @@ export function buildChromeManifest() {
     content_scripts: [
       {
         matches: ['http://*/*', 'https://*/*'],
-        js: ['src/provider/nostr-content.ts'],
+        js: ['src/provider/nostr-content.ts', 'src/provider/scruple-content.ts'],
         run_at: 'document_start' as const,
         all_frames: false,
       },
@@ -102,7 +102,7 @@ export function buildFirefoxManifest() {
     content_scripts: [
       {
         matches: ['http://*/*', 'https://*/*'],
-        js: ['nostr-content.js'],
+        js: ['nostr-content.js', 'scruple-content.js'],
         run_at: 'document_start' as const,
         all_frames: false,
       },

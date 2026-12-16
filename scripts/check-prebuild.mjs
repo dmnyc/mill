@@ -50,6 +50,7 @@ const requiredIcons = [
   'public/icons/icon-48.png',
   'public/icons/icon-128.png',
   'public/nostr-page.js',
+  'public/scruple-page.js',
 ];
 for (const rel of requiredIcons) {
   if (!fs.existsSync(path.join(rootDir, rel))) {

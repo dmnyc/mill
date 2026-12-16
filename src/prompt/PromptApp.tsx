@@ -8,8 +8,16 @@ import type {
   PortPromptsEnvelope,
   PromptBgRequest,
 } from '../provider/prompt-protocol';
+import type {
+  PendingScruplePromptView,
+  PortScruplePromptActionEnvelope,
+  PortScruplePromptActionResponseEnvelope,
+  PortScruplePromptsEnvelope,
+  ScruplePromptBgRequest,
+} from '../provider/scruple-protocol';
 import { MillLogo } from '../sidepanel/components/MillLogo';
 import { NostrApprovalQueue } from '../sidepanel/components/NostrApprovalQueue';
+import { ScrupleApprovalQueue } from '../sidepanel/components/ScrupleApprovalQueue';
 import { Button, Spinner } from '../sidepanel/components/ui';
 
 interface PendingAction {
@@ -19,9 +27,13 @@ interface PendingAction {
 }
 
 const ACTION_TIMEOUT_MS = 60_000;
+const SEND_APPROVE_TIMEOUT_MS = 180_000;
 
 export const PromptApp: React.FC = () => {
+  const isScrupleMode = new URLSearchParams(window.location.search).get('mode') === 'scruple';
+
   const [prompts, setPrompts] = useState<PendingNostrPromptView[]>([]);
+  const [scruplePrompts, setScruplePrompts] = useState<PendingScruplePromptView[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [connectionError, setConnectionError] = useState<string | null>(null);
 
@@ -51,9 +63,14 @@ export const PromptApp: React.FC = () => {
 
     port.onMessage.addListener((raw: unknown) => {
       if (!raw || typeof raw !== 'object') return;
-      const msg = raw as PortPromptsEnvelope | PortPromptActionResponseEnvelope;
+      const msg = raw as
+        | PortPromptsEnvelope
+        | PortPromptActionResponseEnvelope
+        | PortScruplePromptsEnvelope
+        | PortScruplePromptActionResponseEnvelope;
 
       if (msg.kind === 'prompts') {
+        if (isScrupleMode) return;
         const next = Array.isArray(msg.prompts) ? msg.prompts : [];
         if (next.length > 0) {
           hadPromptsRef.current = true;
@@ -68,7 +85,26 @@ export const PromptApp: React.FC = () => {
         return;
       }
 
-      if (msg.kind === 'prompt-action-response') {
+      if (msg.kind === 'scruple-prompts') {
+        if (!isScrupleMode) return;
+        const next = Array.isArray(msg.prompts) ? msg.prompts : [];
+        if (next.length > 0) {
+          hadPromptsRef.current = true;
+          document.documentElement.dataset.theme = next[0]!.theme || 'dark';
+        }
+        setScruplePrompts(next);
+        setLoaded(true);
+        setConnectionError(null);
+        if (next.length === 0 && hadPromptsRef.current) {
+          window.close();
+        }
+        return;
+      }
+
+      if (
+        msg.kind === 'prompt-action-response' ||
+        msg.kind === 'scruple-prompt-action-response'
+      ) {
         const entry = pendingActionsRef.current.get(msg.id);
         if (!entry) return;
         pendingActionsRef.current.delete(msg.id);
@@ -89,7 +125,7 @@ export const PromptApp: React.FC = () => {
     });
 
     return port;
-  }, [rejectAllPending]);
+  }, [isScrupleMode, rejectAllPending]);
 
   useEffect(() => {
     const port = connectPort();
@@ -106,8 +142,8 @@ export const PromptApp: React.FC = () => {
     };
   }, [connectPort, rejectAllPending]);
 
-  const sendAction = useCallback(
-    <T,>(request: PromptBgRequest): Promise<T> => {
+  const sendEnvelope = useCallback(
+    <T,>(envelope: Omit<PortPromptActionEnvelope | PortScruplePromptActionEnvelope, 'id'>): Promise<T> => {
       let port = portRef.current;
       if (!port) {
         port = connectPort();
@@ -117,17 +153,18 @@ export const PromptApp: React.FC = () => {
       }
 
       const id = `pa-${Date.now()}-${++nextIdRef.current}`;
-      const envelope: PortPromptActionEnvelope = {
-        kind: 'prompt-action',
-        id,
-        request,
-      };
+      const fullEnvelope = { ...envelope, id };
+      // Approving a send waits on broadcast, which can outlast the default action timeout.
+      const request = (envelope as Partial<PortScruplePromptActionEnvelope>).request;
+      const isScrupleApprove =
+        request?.action === 'SCRUPLE_PROMPT_DECIDE' && request.decision === 'approve';
+      const timeoutMs = isScrupleApprove ? SEND_APPROVE_TIMEOUT_MS : ACTION_TIMEOUT_MS;
 
       return new Promise<T>((resolve, reject) => {
         const timer = setTimeout(() => {
           pendingActionsRef.current.delete(id);
           reject(new Error('Approval action timed out'));
-        }, ACTION_TIMEOUT_MS);
+        }, timeoutMs);
 
         pendingActionsRef.current.set(id, {
           resolve: resolve as (value: unknown) => void,
@@ -136,7 +173,7 @@ export const PromptApp: React.FC = () => {
         });
 
         try {
-          port!.postMessage(envelope);
+          port!.postMessage(fullEnvelope);
         } catch (err) {
           pendingActionsRef.current.delete(id);
           clearTimeout(timer);
@@ -147,12 +184,35 @@ export const PromptApp: React.FC = () => {
     [connectPort],
   );
 
+  const sendAction = useCallback(
+    <T,>(request: PromptBgRequest): Promise<T> =>
+      sendEnvelope<T>({ kind: 'prompt-action', request }),
+    [sendEnvelope],
+  );
+
+  const sendScrupleAction = useCallback(
+    <T,>(request: ScruplePromptBgRequest): Promise<T> =>
+      sendEnvelope<T>({ kind: 'scruple-prompt-action', request }),
+    [sendEnvelope],
+  );
+
   const applyQueueUpdate = useCallback((next: PendingNostrPromptView[]) => {
     if (next.length > 0) {
       hadPromptsRef.current = true;
       document.documentElement.dataset.theme = next[0]!.theme || 'dark';
     }
     setPrompts(next);
+    if (next.length === 0) {
+      window.close();
+    }
+  }, []);
+
+  const applyScrupleQueueUpdate = useCallback((next: PendingScruplePromptView[]) => {
+    if (next.length > 0) {
+      hadPromptsRef.current = true;
+      document.documentElement.dataset.theme = next[0]!.theme || 'dark';
+    }
+    setScruplePrompts(next);
     if (next.length === 0) {
       window.close();
     }
@@ -218,6 +278,66 @@ export const PromptApp: React.FC = () => {
     [sendAction, applyQueueUpdate],
   );
 
+  const handleScrupleUnlock = useCallback(
+    async (password: string) => {
+      const remaining = await sendScrupleAction<PendingScruplePromptView[]>({
+        channel: 'mill-scruple-prompt-bg',
+        action: 'SCRUPLE_PROMPT_UNLOCK',
+        password,
+      });
+      applyScrupleQueueUpdate(remaining);
+    },
+    [sendScrupleAction, applyScrupleQueueUpdate],
+  );
+
+  const handleScrupleSelectWallet = useCallback(
+    async (promptId: string, walletId: string) => {
+      const updated = await sendScrupleAction<PendingScruplePromptView[]>({
+        channel: 'mill-scruple-prompt-bg',
+        action: 'SCRUPLE_PROMPT_SET_WALLET',
+        promptId,
+        walletId,
+      });
+      applyScrupleQueueUpdate(updated);
+    },
+    [sendScrupleAction, applyScrupleQueueUpdate],
+  );
+
+  const handleScrupleDecide = useCallback(
+    async (
+      promptId: string,
+      decision: 'approve' | 'deny' | 'block',
+      feeRateGrainsPerByte?: number,
+    ) => {
+      const remaining = await sendScrupleAction<PendingScruplePromptView[]>({
+        channel: 'mill-scruple-prompt-bg',
+        action: 'SCRUPLE_PROMPT_DECIDE',
+        promptId,
+        decision,
+        feeRateGrainsPerByte,
+      });
+      applyScrupleQueueUpdate(remaining);
+    },
+    [sendScrupleAction, applyScrupleQueueUpdate],
+  );
+
+  const handleScrupleDecideBulk = useCallback(
+    async (params: {
+      scope: 'all' | 'host';
+      host?: string;
+      decision: 'deny' | 'block';
+      walletId?: string;
+    }) => {
+      const remaining = await sendScrupleAction<PendingScruplePromptView[]>({
+        channel: 'mill-scruple-prompt-bg',
+        action: 'SCRUPLE_PROMPT_DECIDE_BULK',
+        ...params,
+      });
+      applyScrupleQueueUpdate(remaining);
+    },
+    [sendScrupleAction, applyScrupleQueueUpdate],
+  );
+
   if (!loaded) {
     return (
       <div
@@ -227,8 +347,43 @@ export const PromptApp: React.FC = () => {
         <MillLogo className="h-7 w-auto" accentStalk />
         <div className="inline-flex items-center gap-2 text-xs" style={{ color: 'var(--text-subtle)' }}>
           <Spinner size="sm" />
-          <span>Loading signing request…</span>
+          <span>{isScrupleMode ? 'Loading Scruple request…' : 'Loading signing request…'}</span>
         </div>
+      </div>
+    );
+  }
+
+  if (isScrupleMode) {
+    if (scruplePrompts.length === 0) {
+      return (
+        <div
+          className="min-h-screen flex flex-col items-center justify-center gap-3.5 p-6 text-center"
+          style={{ backgroundColor: 'var(--page-bg)', color: 'var(--text-strong)' }}
+        >
+          <MillLogo className="h-7 w-auto" accentStalk />
+          <p
+            className="text-xs leading-relaxed max-w-[240px]"
+            style={{ color: connectionError ? 'var(--danger-text)' : 'var(--text-secondary)' }}
+          >
+            {connectionError ?? 'No pending Scruple approval requests.'}
+          </p>
+          <Button variant="secondary" size="sm" onClick={() => window.close()}>
+            Close window
+          </Button>
+        </div>
+      );
+    }
+
+    return (
+      <div className="min-h-screen flex flex-col">
+        <ScrupleApprovalQueue
+          mode="popup"
+          prompts={scruplePrompts}
+          onUnlock={handleScrupleUnlock}
+          onSelectWallet={handleScrupleSelectWallet}
+          onDecide={handleScrupleDecide}
+          onDecideBulk={handleScrupleDecideBulk}
+        />
       </div>
     );
   }

@@ -22,10 +22,11 @@ import {
   Trash2,
   Upload,
 } from 'lucide-react';
-import { type ChangeEvent, type FormEvent, useEffect, useRef, useState } from 'react';
+import { type ChangeEvent, type FormEvent, useCallback, useEffect, useRef, useState } from 'react';
 import type {
   DisplayUnit,
   EngineStatusSnapshot,
+  ScrupleAuthorizedAppEntry,
   ScrupleNetwork,
   SettingsPatch,
   ThemeMode,
@@ -166,6 +167,61 @@ export function SettingsTab({
   const [removeWalletOpen, setRemoveWalletOpen] = useState(false);
   const [exportedWords, setExportedWords] = useState<string[]>([]);
   const [resetModalOpen, setResetModalOpen] = useState(false);
+  const [scrupleApps, setScrupleApps] = useState<ScrupleAuthorizedAppEntry[]>([]);
+  const [confirmDisconnectAll, setConfirmDisconnectAll] = useState(false);
+
+  const refreshScrupleApps = useCallback(async () => {
+    try {
+      const res = await walletClient.getScruplePermissions();
+      setScrupleApps(res.apps);
+    } catch {
+      // Ignore transient load errors.
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshScrupleApps();
+    const unsub = walletClient.subscribe((event) => {
+      if (event.type === 'SCRUPLE_PERMISSIONS_CHANGED' || event.type === 'STATE_CHANGED') {
+        void refreshScrupleApps();
+      }
+    });
+    return unsub;
+  }, [refreshScrupleApps]);
+
+  useEffect(() => {
+    setConfirmDisconnectAll(false);
+  }, [scrupleApps.length]);
+
+  const disconnectScrupleSite = async (walletId: string, host: string, isBlocked = false) => {
+    try {
+      const res = await walletClient.removeScrupleHostPermission(walletId, host);
+      setScrupleApps(res.apps);
+      pushToast(`${isBlocked ? 'Unblocked' : 'Disconnected'} ${host}`, 'info');
+    } catch (err) {
+      pushToast(
+        err instanceof Error
+          ? err.message
+          : `Failed to ${isBlocked ? 'unblock' : 'disconnect'} site`,
+        'danger',
+      );
+    }
+  };
+
+  const disconnectAllScruple = async () => {
+    if (!confirmDisconnectAll) {
+      setConfirmDisconnectAll(true);
+      return;
+    }
+    try {
+      const res = await walletClient.disconnectAllScrupleSites();
+      setScrupleApps(res.apps);
+      setConfirmDisconnectAll(false);
+      pushToast('Disconnected all Scruple sites', 'info');
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : 'Failed to disconnect sites', 'danger');
+    }
+  };
   const [resetBusy, setResetBusy] = useState(false);
   const cookieFileRef = useRef<HTMLInputElement | null>(null);
   const archiveFileRef = useRef<HTMLInputElement | null>(null);
@@ -285,6 +341,7 @@ export function SettingsTab({
     setResetBusy(true);
     try {
       const next = await walletClient.resetVault();
+      setScrupleApps([]);
       setResetModalOpen(false);
       pushToast('Vault reset', 'warning');
       onStatusChange(next);
@@ -1038,6 +1095,104 @@ export function SettingsTab({
           </Button>
         </div>
 
+      </section>
+
+      {/* Connected Scruple sites */}
+      <section className="space-y-2.5">
+        <div className="flex items-center justify-between gap-2 px-0.5">
+          <div className="flex items-baseline gap-1.5 min-w-0">
+            <h2 className="mill-section-title truncate">Connected sites</h2>
+            {scrupleApps.length > 0 && (
+              <span className="font-mono text-[11px]" style={{ color: 'var(--text-subtle)' }}>
+                {scrupleApps.length}
+              </span>
+            )}
+          </div>
+          {scrupleApps.length > 1 && (
+            <button
+              type="button"
+              onClick={() => void disconnectAllScruple()}
+              className="text-[11px] font-medium cursor-pointer hover:underline shrink-0"
+              style={{ color: 'var(--danger-text)' }}
+            >
+              {confirmDisconnectAll ? 'Confirm disconnect all?' : 'Disconnect all'}
+            </button>
+          )}
+        </div>
+
+        <div className="mill-list">
+          {scrupleApps.length === 0 ? (
+            <p className="py-3 text-xs leading-relaxed" style={{ color: 'var(--text-subtle)' }}>
+              No connected sites yet. Approved <span className="font-mono">window.scruple</span>{' '}
+              apps appear here.
+            </p>
+          ) : (
+            scrupleApps.map((app) => {
+              const walletLabel =
+                status.wallets.find((w) => w.id === app.walletId)?.name ?? 'Wallet';
+              const monogram =
+                app.host
+                  .replace(/^www\./i, '')
+                  .replace(/[^a-zA-Z0-9]/g, '')
+                  .slice(0, 1)
+                  .toUpperCase() || 'S';
+              return (
+                <div
+                  key={`${app.walletId}:${app.host}`}
+                  className="py-2.5 px-1 flex items-center justify-between gap-2.5"
+                >
+                  <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                    <span
+                      aria-hidden="true"
+                      className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[var(--radius-control)] font-mono text-xs font-semibold"
+                      style={{
+                        backgroundColor:
+                          app.level === 'blocked' ? 'var(--danger-soft)' : 'var(--accent-soft)',
+                        color:
+                          app.level === 'blocked' ? 'var(--danger-text)' : 'var(--accent-strong)',
+                      }}
+                    >
+                      {monogram}
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <p
+                        className="truncate font-mono text-xs font-semibold"
+                        style={{ color: 'var(--text-strong)' }}
+                        title={app.host}
+                      >
+                        {app.host}
+                      </p>
+                      <p className="truncate text-[11px]" style={{ color: 'var(--text-subtle)' }}>
+                        <span
+                          className="font-medium"
+                          style={{
+                            color:
+                              app.level === 'blocked'
+                                ? 'var(--danger-text)'
+                                : 'var(--accent-strong)',
+                          }}
+                        >
+                          {app.level === 'blocked' ? 'Blocked' : 'Connected'}
+                        </span>
+                        {status.wallets.length > 1 ? ` · ${walletLabel}` : ''}
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void disconnectScrupleSite(app.walletId, app.host, app.level === 'blocked')
+                    }
+                    className="text-[11px] font-medium cursor-pointer hover:underline shrink-0"
+                    style={{ color: 'var(--danger-text)' }}
+                  >
+                    {app.level === 'blocked' ? 'Unblock' : 'Disconnect'}
+                  </button>
+                </div>
+              );
+            })
+          )}
+        </div>
       </section>
 
       {/* Help & feedback */}

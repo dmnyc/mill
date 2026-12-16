@@ -179,13 +179,17 @@ export function mnemonic_to_seed_hex(phrase) {
 }
 
 /**
- * Sign an arbitrary hex-encoded message with the SQIsign key at `scruple-hd-v1` index.
+ * Sign an arbitrary hex-encoded message using domain-separated BLAKE3 (`scruple-signed-message-v1`).
+ *
+ * The SQIsign signature is computed over `blake3("scruple-signed-message-v1" || msg)` so a
+ * user-approved message signature can never be replayed as a 32-byte transaction `sighash`.
+ * Page-supplied bytes are never signed directly; there is no raw-message signing export.
  * @param {string} master_seed_hex
  * @param {number} index
  * @param {string} msg_hex
  * @returns {string}
  */
-export function sign_message_for_index(master_seed_hex, index, msg_hex) {
+export function sign_signed_message(master_seed_hex, index, msg_hex) {
     let deferred5_0;
     let deferred5_1;
     try {
@@ -201,7 +205,7 @@ export function sign_message_for_index(master_seed_hex, index, msg_hex) {
             if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
             throw e;
         }
-        const ret = wasm.sign_message_for_index(ptr0, len0, val3, ptr1, len1);
+        const ret = wasm.sign_signed_message(ptr0, len0, val3, ptr1, len1);
         var ptr4 = ret[0];
         var len4 = ret[1];
         if (ret[3]) {
@@ -265,13 +269,14 @@ export function validate_mnemonic(phrase) {
 }
 
 /**
- * Verify a 176-byte compressed SQIsign Level 1 signature against an 83-byte pubkey and message.
+ * Verify a domain-separated `scruple-signed-message-v1` signature against an 83-byte pubkey
+ * and the raw hex-encoded message bytes.
  * @param {string} pubkey_hex
  * @param {string} msg_hex
  * @param {string} sig_hex
  * @returns {boolean}
  */
-export function verify_message_signature(pubkey_hex, msg_hex, sig_hex) {
+export function verify_signed_message(pubkey_hex, msg_hex, sig_hex) {
     let ptr0, len0, ptr1, len1, ptr2, len2;
     try {
         ptr0 = passStringToWasm0(pubkey_hex, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
@@ -286,7 +291,7 @@ export function verify_message_signature(pubkey_hex, msg_hex, sig_hex) {
         if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 1, 1); }
         throw e;
     }
-    const ret = wasm.verify_message_signature(ptr0, len0, ptr1, len1, ptr2, len2);
+    const ret = wasm.verify_signed_message(ptr0, len0, ptr1, len1, ptr2, len2);
     if (ret[2]) {
         throw takeFromExternrefTable0(ret[1]);
     }

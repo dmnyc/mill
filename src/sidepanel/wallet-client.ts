@@ -26,8 +26,17 @@ import type {
   PromptBgRequest,
 } from '../provider/prompt-protocol';
 
+import type {
+  PendingScruplePromptView,
+  PortScruplePromptActionEnvelope,
+  PortScruplePromptActionResponseEnvelope,
+  PortScruplePromptsEnvelope,
+  ScruplePromptBgRequest,
+} from '../provider/scruple-protocol';
+
 type EventHandler = (event: EngineEvent) => void;
 type PromptsHandler = (prompts: PendingNostrPromptView[]) => void;
+type ScruplePromptsHandler = (prompts: PendingScruplePromptView[]) => void;
 
 interface PendingRequest {
   resolve: (data: unknown) => void;
@@ -58,6 +67,8 @@ class ExtensionWalletClient {
   private readonly pendingPromptActions = new Map<string, PendingRequest>();
   private readonly listeners = new Set<EventHandler>();
   private readonly promptListeners = new Set<PromptsHandler>();
+  private readonly scruplePromptListeners = new Set<ScruplePromptsHandler>();
+  private lastScruplePrompts: PendingScruplePromptView[] = [];
   private lastPrompts: PendingNostrPromptView[] = [];
   private reqCounter = 0;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
@@ -159,7 +170,9 @@ class ExtensionWalletClient {
       const envelope = raw as
         | PortEnvelope
         | PortPromptsEnvelope
-        | PortPromptActionResponseEnvelope;
+        | PortPromptActionResponseEnvelope
+        | PortScruplePromptsEnvelope
+        | PortScruplePromptActionResponseEnvelope;
 
       if (envelope.kind === 'prompts') {
         this.lastPrompts = envelope.prompts;
@@ -169,7 +182,15 @@ class ExtensionWalletClient {
         return;
       }
 
-      if (envelope.kind === 'prompt-action-response') {
+      if (envelope.kind === 'scruple-prompts') {
+        this.lastScruplePrompts = envelope.prompts;
+        for (const listener of this.scruplePromptListeners) {
+          listener(envelope.prompts);
+        }
+        return;
+      }
+
+      if (envelope.kind === 'prompt-action-response' || envelope.kind === 'scruple-prompt-action-response') {
         const entry = this.pendingPromptActions.get(envelope.id);
         if (!entry) return;
         this.pendingPromptActions.delete(envelope.id);
@@ -257,6 +278,134 @@ class ExtensionWalletClient {
     return () => {
       this.promptListeners.delete(handler);
     };
+  }
+
+  subscribeScruplePrompts(handler: ScruplePromptsHandler): () => void {
+    this.scruplePromptListeners.add(handler);
+    handler(this.lastScruplePrompts);
+    if (hasExtensionRuntime()) {
+      try {
+        this.ensurePort();
+      } catch {
+        // Port will be established lazily on next call.
+      }
+    }
+    return () => {
+      this.scruplePromptListeners.delete(handler);
+    };
+  }
+
+  async sendScruplePromptAction<T = PendingScruplePromptView[]>(
+    request: ScruplePromptBgRequest,
+  ): Promise<T> {
+    if (!hasExtensionRuntime()) {
+      return [] as unknown as T;
+    }
+
+    let port = this.ensurePort();
+    this.reqCounter += 1;
+    const id = `scruple-prompt-${Date.now()}-${this.reqCounter}`;
+
+    const timeoutMs =
+      request.action === 'SCRUPLE_PROMPT_DECIDE' && request.decision === 'approve'
+        ? 180_000
+        : 25_000;
+
+    return new Promise<T>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.pendingPromptActions.delete(id);
+        reject(new Error(`Scruple prompt request timed out: ${request.action}`));
+      }, timeoutMs);
+
+      this.pendingPromptActions.set(id, {
+        resolve: resolve as (data: unknown) => void,
+        reject,
+        timer,
+      });
+
+      const envelope: PortScruplePromptActionEnvelope = {
+        kind: 'scruple-prompt-action',
+        id,
+        request,
+      };
+
+      try {
+        port.postMessage(envelope);
+      } catch {
+        this.port = null;
+        try {
+          port = this.ensurePort();
+          port.postMessage(envelope);
+        } catch (retryErr) {
+          this.pendingPromptActions.delete(id);
+          clearTimeout(timer);
+          reject(
+            retryErr instanceof Error
+              ? retryErr
+              : new Error('Unable to reach Mill background engine'),
+          );
+        }
+      }
+    });
+  }
+
+  unlockScruplePrompts(password: string): Promise<PendingScruplePromptView[]> {
+    return this.sendScruplePromptAction<PendingScruplePromptView[]>({
+      channel: 'mill-scruple-prompt-bg',
+      action: 'SCRUPLE_PROMPT_UNLOCK',
+      password,
+    });
+  }
+
+  setScruplePromptWallet(promptId: string, walletId: string): Promise<PendingScruplePromptView[]> {
+    return this.sendScruplePromptAction<PendingScruplePromptView[]>({
+      channel: 'mill-scruple-prompt-bg',
+      action: 'SCRUPLE_PROMPT_SET_WALLET',
+      promptId,
+      walletId,
+    });
+  }
+
+  decideScruplePrompt(
+    promptId: string,
+    decision: 'approve' | 'deny' | 'block',
+    feeRateGrainsPerByte?: number,
+  ): Promise<PendingScruplePromptView[]> {
+    return this.sendScruplePromptAction<PendingScruplePromptView[]>({
+      channel: 'mill-scruple-prompt-bg',
+      action: 'SCRUPLE_PROMPT_DECIDE',
+      promptId,
+      decision,
+      feeRateGrainsPerByte,
+    });
+  }
+
+  decideScruplePromptsBulk(params: {
+    scope: 'all' | 'host';
+    host?: string;
+    decision: 'deny' | 'block';
+    walletId?: string;
+  }): Promise<PendingScruplePromptView[]> {
+    return this.sendScruplePromptAction<PendingScruplePromptView[]>({
+      channel: 'mill-scruple-prompt-bg',
+      action: 'SCRUPLE_PROMPT_DECIDE_BULK',
+      ...params,
+    });
+  }
+
+  getScruplePermissions() {
+    return this.request({ type: 'SCRUPLE_PERMISSIONS_GET_ALL' });
+  }
+
+  removeScrupleHostPermission(walletId: string, host: string) {
+    return this.request({
+      type: 'SCRUPLE_PERMISSION_REMOVE_HOST',
+      payload: { walletId, host },
+    });
+  }
+
+  disconnectAllScrupleSites() {
+    return this.request({ type: 'SCRUPLE_PERMISSIONS_DISCONNECT_ALL' });
   }
 
   async sendPromptAction<T = PendingNostrPromptView[]>(request: PromptBgRequest): Promise<T> {
