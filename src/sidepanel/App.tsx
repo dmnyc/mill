@@ -318,8 +318,16 @@ function MillSidePanelShell() {
   }, []);
 
   const handleScruplePromptDecide = useCallback(
-    async (promptId: string, decision: 'approve' | 'deny' | 'block') => {
-      const remaining = await walletClient.decideScruplePrompt(promptId, decision);
+    async (
+      promptId: string,
+      decision: 'approve' | 'deny' | 'block',
+      feeRateGrainsPerByte?: number,
+    ) => {
+      const remaining = await walletClient.decideScruplePrompt(
+        promptId,
+        decision,
+        feeRateGrainsPerByte,
+      );
       setPendingScruplePrompts(remaining);
     },
     [],

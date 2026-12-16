@@ -12,6 +12,7 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { formatScruple } from '../../lib/amount';
 import type {
   PendingScruplePromptView,
   ScrupleProviderMethod,
@@ -25,7 +26,11 @@ export interface ScrupleApprovalQueueProps {
   prompts: PendingScruplePromptView[];
   onUnlock: (password: string) => Promise<void>;
   onSelectWallet: (promptId: string, walletId: string) => Promise<void>;
-  onDecide: (promptId: string, decision: 'approve' | 'deny' | 'block') => Promise<void>;
+  onDecide: (
+    promptId: string,
+    decision: 'approve' | 'deny' | 'block',
+    feeRateGrainsPerByte?: number,
+  ) => Promise<void>;
   onDecideBulk: (params: {
     scope: 'all' | 'host';
     host?: string;
@@ -86,6 +91,13 @@ function approveLabel(method: ScrupleProviderMethod): string {
   }
 }
 
+function escapeUnsafeChars(value: string): string {
+  return value.replace(
+    /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/g,
+    (ch) => `\\u${ch.charCodeAt(0).toString(16).padStart(4, '0')}`,
+  );
+}
+
 function shortenMiddle(value: string, head = 14, tail = 10): string {
   if (value.length <= head + tail + 3) return value;
   return `${value.slice(0, head)}…${value.slice(-tail)}`;
@@ -105,6 +117,8 @@ export const ScrupleApprovalQueue: React.FC<ScrupleApprovalQueueProps> = ({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [password, setPassword] = useState('');
+  const [expandedMessages, setExpandedMessages] = useState<Record<string, boolean>>({});
+  const [customFeeRates, setCustomFeeRates] = useState<Record<string, number>>({});
   const [unlockShaking, setUnlockShaking] = useState(false);
   const unlockShakeRef = useRef<HTMLDivElement | null>(null);
   const unlockRafRef = useRef<number | null>(null);
@@ -207,12 +221,47 @@ export const ScrupleApprovalQueue: React.FC<ScrupleApprovalQueueProps> = ({
     }
   };
 
+  const effectiveFeeRate =
+    prompt.tx !== undefined
+      ? Math.min(
+          prompt.tx.feeRateGrainsPerByte,
+          customFeeRates[prompt.promptId] ?? prompt.tx.feeRateGrainsPerByte,
+        )
+      : undefined;
+  // Fee, total and funds check track the rate the user has chosen, not the page's rate.
+  const liveEstimate = (() => {
+    const tx = prompt.tx;
+    if (!tx || effectiveFeeRate === undefined) return null;
+    if (tx.estimatedBytes === undefined || tx.spendableGrains === undefined) return null;
+    const fee = BigInt(tx.estimatedBytes) * BigInt(effectiveFeeRate);
+    const total = BigInt(tx.amountGrains) + fee;
+    const spendable = BigInt(tx.spendableGrains);
+    const fmt = (g: bigint) => formatScruple(g, { unit: 'xsl', minDecimals: 2, maxDecimals: 8 });
+    return {
+      feeText: fmt(fee),
+      totalText: fmt(total),
+      sufficient: spendable >= total,
+    };
+  })();
+  const fundsInsufficient = liveEstimate
+    ? !liveEstimate.sufficient
+    : prompt.tx?.sufficientFunds === false;
+  const isMessageExpanded = Boolean(expandedMessages[prompt.promptId]);
+  const requiresMessageExpand =
+    prompt.method === 'scruple_signMessage' && Boolean(prompt.messageTruncated) && !isMessageExpanded;
+
   const handleAction = async (decision: 'approve' | 'deny' | 'block') => {
     if (busy) return;
     setBusy(true);
     setError(null);
     try {
-      await onDecide(prompt.promptId, decision);
+      await onDecide(
+        prompt.promptId,
+        decision,
+        decision === 'approve' && prompt.method === 'scruple_sendTransaction'
+          ? effectiveFeeRate
+          : undefined,
+      );
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to complete request');
     } finally {
@@ -414,8 +463,17 @@ export const ScrupleApprovalQueue: React.FC<ScrupleApprovalQueueProps> = ({
         <section className="mill-hero p-3.5 space-y-3">
           <div className="space-y-0.5">
             <p className="font-mono text-xs font-semibold truncate" title={prompt.origin}>
-              {prompt.host}
+              {prompt.origin || prompt.host}
             </p>
+            {prompt.insecureOrigin && (
+              <p
+                className="inline-flex items-center gap-1 text-[10.5px] font-semibold"
+                style={{ color: 'var(--warning-text)' }}
+              >
+                <ShieldAlert className="h-3 w-3 shrink-0" />
+                <span>Insecure HTTP connection</span>
+              </p>
+            )}
             <div className="flex items-center gap-1.5">
               <MethodIcon className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--accent-strong)' }} />
               <p
@@ -575,12 +633,28 @@ export const ScrupleApprovalQueue: React.FC<ScrupleApprovalQueueProps> = ({
               >
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-xs font-semibold">SQIsign message signature</span>
-                  {prompt.messageTruncated ? (
-                    <span className="font-mono text-[10px]" style={{ color: 'var(--warning-text)' }}>
-                      First 2,000 chars
-                    </span>
+                  {prompt.messageTruncated && !isMessageExpanded ? (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setExpandedMessages((prev) => ({ ...prev, [prompt.promptId]: true }))
+                      }
+                      className="font-mono text-[10.5px] underline cursor-pointer"
+                      style={{ color: 'var(--accent-strong)' }}
+                    >
+                      Show full message
+                    </button>
                   ) : null}
                 </div>
+                {prompt.messageHasUnsafeChars && (
+                  <p
+                    className="flex items-center gap-1.5 text-[11px] font-medium"
+                    style={{ color: 'var(--warning-text)' }}
+                  >
+                    <ShieldAlert className="h-3.5 w-3.5 shrink-0" />
+                    <span>Contains hidden bidirectional or control characters (escaped).</span>
+                  </p>
+                )}
                 <pre
                   className="text-xs font-mono rounded-[var(--radius-control)] px-2.5 py-2 whitespace-pre-wrap break-words max-h-44 overflow-y-auto select-text cursor-text"
                   style={{
@@ -588,8 +662,18 @@ export const ScrupleApprovalQueue: React.FC<ScrupleApprovalQueueProps> = ({
                     color: 'var(--text-strong)',
                   }}
                 >
-                  {prompt.messagePreview}
+                  {(() => {
+                    const rawText = isMessageExpanded
+                      ? (prompt.messageFull ?? prompt.messagePreview ?? '')
+                      : (prompt.messagePreview ?? '');
+                    return prompt.messageHasUnsafeChars ? escapeUnsafeChars(rawText) : rawText;
+                  })()}
                 </pre>
+                {requiresMessageExpand && (
+                  <p className="text-[11px]" style={{ color: 'var(--warning-text)' }}>
+                    Expand and review the full message before signing.
+                  </p>
+                )}
               </section>
             )}
 
@@ -651,9 +735,18 @@ export const ScrupleApprovalQueue: React.FC<ScrupleApprovalQueueProps> = ({
                   </div>
 
                   {(prompt.tx.label || prompt.tx.message) && (
-                    <div className="space-y-0.5 text-xs">
+                    <div
+                      className="rounded-[var(--radius-control)] px-2.5 py-2 space-y-0.5 text-xs"
+                      style={{ backgroundColor: 'var(--surface-soft)' }}
+                    >
+                      <p
+                        className="text-[10px] font-medium"
+                        style={{ color: 'var(--text-subtle)' }}
+                      >
+                        Note from {prompt.host} (not saved or sent on-chain)
+                      </p>
                       {prompt.tx.label ? (
-                        <p className="font-medium" style={{ color: 'var(--text-strong)' }}>
+                        <p className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>
                           {prompt.tx.label}
                         </p>
                       ) : null}
@@ -666,21 +759,103 @@ export const ScrupleApprovalQueue: React.FC<ScrupleApprovalQueueProps> = ({
                   )}
 
                   <div
-                    className="space-y-1 text-[11px]"
+                    className="space-y-1.5 text-[11px]"
                     style={{ color: 'var(--text-secondary)' }}
                   >
                     <div className="flex items-center justify-between gap-2">
                       <span>Fee rate</span>
-                      <span className="font-mono" style={{ color: 'var(--text-strong)' }}>
-                        {prompt.tx.feeRateGrainsPerByte} gr/B
-                      </span>
+                      <div className="flex items-center gap-1.5">
+                        <input
+                          type="number"
+                          aria-label="Fee rate in grains per byte"
+                          min={1}
+                          max={prompt.tx.feeRateGrainsPerByte}
+                          value={effectiveFeeRate ?? prompt.tx.feeRateGrainsPerByte}
+                          disabled={busy}
+                          onChange={(e) => {
+                            const val = Math.max(
+                              1,
+                              Math.min(
+                                prompt.tx!.feeRateGrainsPerByte,
+                                Math.round(Number(e.target.value) || 1),
+                              ),
+                            );
+                            setCustomFeeRates((prev) => ({ ...prev, [prompt.promptId]: val }));
+                          }}
+                          className="w-16 rounded px-1.5 py-0.5 text-right font-mono text-[11px] border"
+                          style={{
+                            backgroundColor: 'var(--surface-soft)',
+                            borderColor: 'var(--divider)',
+                            color: 'var(--text-strong)',
+                          }}
+                        />
+                        <span className="font-mono">gr/B</span>
+                      </div>
                     </div>
+
+                    {(effectiveFeeRate ?? prompt.tx.feeRateGrainsPerByte) > 10 && (
+                      <div
+                        className="flex items-center justify-between gap-2 text-[10.5px]"
+                        style={{ color: 'var(--warning-text)' }}
+                      >
+                        <span>High fee rate ({effectiveFeeRate} gr/B)</span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setCustomFeeRates((prev) => ({ ...prev, [prompt.promptId]: 1 }))
+                          }
+                          className="underline cursor-pointer font-medium"
+                        >
+                          Lower to 1 gr/B
+                        </button>
+                      </div>
+                    )}
+
+                    {(liveEstimate?.feeText ?? prompt.tx.estimatedFeeXslFormatted) && (
+                      <div className="flex items-center justify-between gap-2">
+                        <span>Estimated fee</span>
+                        <span className="font-mono" style={{ color: 'var(--text-strong)' }}>
+                          {liveEstimate?.feeText ?? prompt.tx.estimatedFeeXslFormatted}
+                        </span>
+                      </div>
+                    )}
+
+                    {(liveEstimate?.totalText ?? prompt.tx.estimatedTotalXslFormatted) && (
+                      <div className="flex items-center justify-between gap-2">
+                        <span>Total spend</span>
+                        <span className="font-mono font-semibold" style={{ color: 'var(--text-strong)' }}>
+                          {liveEstimate?.totalText ?? prompt.tx.estimatedTotalXslFormatted}
+                        </span>
+                      </div>
+                    )}
+
+                    {prompt.tx.spendableXslFormatted && (
+                      <div className="flex items-center justify-between gap-2">
+                        <span>Spendable balance</span>
+                        <span className="font-mono" style={{ color: 'var(--text-strong)' }}>
+                          <HiddenValue hidden={prompt.hideBalances} grains={4} size="sm" label="Hidden balance">
+                            {prompt.tx.spendableXslFormatted}
+                          </HiddenValue>
+                        </span>
+                      </div>
+                    )}
+
                     <div className="flex items-center justify-between gap-2">
                       <span>Broadcast</span>
                       <span className="font-mono" style={{ color: 'var(--text-strong)' }}>
                         {prompt.tx.fastFluff ? 'Fast-fluff' : 'Dandelion++'}
                       </span>
                     </div>
+
+                    {liveEstimate && !liveEstimate.sufficient ? (
+                      <p className="text-[11px] font-medium" style={{ color: 'var(--danger-text)' }}>
+                        Insufficient spendable balance for amount + estimated fee.
+                      </p>
+                    ) : !liveEstimate && prompt.tx.estimateError ? (
+                      <p className="text-[11px] font-medium" style={{ color: 'var(--danger-text)' }}>
+                        {prompt.tx.estimateError}
+                      </p>
+                    ) : null}
                   </div>
                 </section>
               </>
@@ -699,6 +874,10 @@ export const ScrupleApprovalQueue: React.FC<ScrupleApprovalQueueProps> = ({
                   size="lg"
                   fullWidth
                   loading={busy}
+                  disabled={
+                    requiresMessageExpand ||
+                    (prompt.method === 'scruple_sendTransaction' && fundsInsufficient)
+                  }
                   onClick={() => void handleAction('approve')}
                 >
                   {approveLabel(prompt.method)}
@@ -748,7 +927,7 @@ export const ScrupleApprovalQueue: React.FC<ScrupleApprovalQueueProps> = ({
                   style={{ color: 'var(--danger-text)' }}
                 >
                   <Ban className="h-3 w-3" />
-                  <span>Block {prompt.host}</span>
+                  <span>Block {prompt.host} for this wallet</span>
                 </button>
               )}
             </div>

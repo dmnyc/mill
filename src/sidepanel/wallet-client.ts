@@ -306,11 +306,16 @@ class ExtensionWalletClient {
     this.reqCounter += 1;
     const id = `scruple-prompt-${Date.now()}-${this.reqCounter}`;
 
+    const timeoutMs =
+      request.action === 'SCRUPLE_PROMPT_DECIDE' && request.decision === 'approve'
+        ? 180_000
+        : 25_000;
+
     return new Promise<T>((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pendingPromptActions.delete(id);
         reject(new Error(`Scruple prompt request timed out: ${request.action}`));
-      }, 25_000);
+      }, timeoutMs);
 
       this.pendingPromptActions.set(id, {
         resolve: resolve as (data: unknown) => void,
@@ -364,12 +369,14 @@ class ExtensionWalletClient {
   decideScruplePrompt(
     promptId: string,
     decision: 'approve' | 'deny' | 'block',
+    feeRateGrainsPerByte?: number,
   ): Promise<PendingScruplePromptView[]> {
     return this.sendScruplePromptAction<PendingScruplePromptView[]>({
       channel: 'mill-scruple-prompt-bg',
       action: 'SCRUPLE_PROMPT_DECIDE',
       promptId,
       decision,
+      feeRateGrainsPerByte,
     });
   }
 

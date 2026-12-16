@@ -193,13 +193,18 @@ export function SettingsTab({
     setConfirmDisconnectAll(false);
   }, [scrupleApps.length]);
 
-  const disconnectScrupleSite = async (walletId: string, host: string) => {
+  const disconnectScrupleSite = async (walletId: string, host: string, isBlocked = false) => {
     try {
       const res = await walletClient.removeScrupleHostPermission(walletId, host);
       setScrupleApps(res.apps);
-      pushToast(`Disconnected ${host}`, 'info');
+      pushToast(`${isBlocked ? 'Unblocked' : 'Disconnected'} ${host}`, 'info');
     } catch (err) {
-      pushToast(err instanceof Error ? err.message : 'Failed to disconnect site', 'danger');
+      pushToast(
+        err instanceof Error
+          ? err.message
+          : `Failed to ${isBlocked ? 'unblock' : 'disconnect'} site`,
+        'danger',
+      );
     }
   };
 
@@ -1175,7 +1180,9 @@ export function SettingsTab({
                   </div>
                   <button
                     type="button"
-                    onClick={() => void disconnectScrupleSite(app.walletId, app.host)}
+                    onClick={() =>
+                      void disconnectScrupleSite(app.walletId, app.host, app.level === 'blocked')
+                    }
                     className="text-[11px] font-medium cursor-pointer hover:underline shrink-0"
                     style={{ color: 'var(--danger-text)' }}
                   >

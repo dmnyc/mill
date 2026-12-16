@@ -27,6 +27,7 @@ interface PendingAction {
 }
 
 const ACTION_TIMEOUT_MS = 60_000;
+const SEND_APPROVE_TIMEOUT_MS = 180_000;
 
 export const PromptApp: React.FC = () => {
   const isScrupleMode = new URLSearchParams(window.location.search).get('mode') === 'scruple';
@@ -153,12 +154,17 @@ export const PromptApp: React.FC = () => {
 
       const id = `pa-${Date.now()}-${++nextIdRef.current}`;
       const fullEnvelope = { ...envelope, id };
+      // Approving a send waits on broadcast, which can outlast the default action timeout.
+      const request = (envelope as Partial<PortScruplePromptActionEnvelope>).request;
+      const isScrupleApprove =
+        request?.action === 'SCRUPLE_PROMPT_DECIDE' && request.decision === 'approve';
+      const timeoutMs = isScrupleApprove ? SEND_APPROVE_TIMEOUT_MS : ACTION_TIMEOUT_MS;
 
       return new Promise<T>((resolve, reject) => {
         const timer = setTimeout(() => {
           pendingActionsRef.current.delete(id);
           reject(new Error('Approval action timed out'));
-        }, ACTION_TIMEOUT_MS);
+        }, timeoutMs);
 
         pendingActionsRef.current.set(id, {
           resolve: resolve as (value: unknown) => void,
@@ -298,12 +304,17 @@ export const PromptApp: React.FC = () => {
   );
 
   const handleScrupleDecide = useCallback(
-    async (promptId: string, decision: 'approve' | 'deny' | 'block') => {
+    async (
+      promptId: string,
+      decision: 'approve' | 'deny' | 'block',
+      feeRateGrainsPerByte?: number,
+    ) => {
       const remaining = await sendScrupleAction<PendingScruplePromptView[]>({
         channel: 'mill-scruple-prompt-bg',
         action: 'SCRUPLE_PROMPT_DECIDE',
         promptId,
         decision,
+        feeRateGrainsPerByte,
       });
       applyScrupleQueueUpdate(remaining);
     },
