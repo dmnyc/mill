@@ -7,10 +7,10 @@ import initWasm, {
   format_bech32m_address,
   generate_mnemonic,
   mnemonic_to_seed_hex,
-  sign_message_for_index,
+  sign_signed_message,
   validate_address,
   validate_mnemonic,
-  verify_message_signature,
+  verify_signed_message,
   wasm_version,
 } from '../wasm/scruple-wasm/scruple_wasm';
 import wasmUrl from '../wasm/scruple-wasm/scruple_wasm_bg.wasm?url';
@@ -184,23 +184,28 @@ export async function validateScrupleAddress(
   return JSON.parse(json) as WasmAddressValidation;
 }
 
-export async function signScrupleMessage(
+/**
+ * Sign a page-supplied message. The signature is over
+ * `BLAKE3("scruple-signed-message-v1" || msg)`, never over the raw bytes, so it can never
+ * double as a transaction authorization. There is intentionally no raw-bytes signing helper.
+ */
+export async function signScrupleSignedMessage(
   masterSeedHex: string,
   index: number,
   msgHex: string,
 ): Promise<WasmSignedMessage> {
   await ensureScrupleWasm();
-  const json = sign_message_for_index(masterSeedHex, index, msgHex);
+  const json = sign_signed_message(masterSeedHex, index, msgHex);
   return JSON.parse(json) as WasmSignedMessage;
 }
 
-export async function verifyScrupleMessageSignature(
+export async function verifyScrupleSignedMessage(
   pubkeyHex: string,
   msgHex: string,
   sigHex: string,
 ): Promise<boolean> {
   await ensureScrupleWasm();
-  return verify_message_signature(pubkeyHex, msgHex, sigHex);
+  return verify_signed_message(pubkeyHex, msgHex, sigHex);
 }
 
 export async function buildAndSignScrupleTx(

@@ -8,9 +8,9 @@ import {
   getScrupleWasmVersion,
   isValidBip39Mnemonic,
   mnemonicToMasterSeedHex,
-  signScrupleMessage,
+  signScrupleSignedMessage,
   validateScrupleAddress,
-  verifyScrupleMessageSignature,
+  verifyScrupleSignedMessage,
 } from './scruple-wasm';
 
 describe('scruple-wasm WebAssembly bridge (SQIsign L1, BIP-39, Bech32m, UTXO tx)', () => {
@@ -93,14 +93,14 @@ describe('scruple-wasm WebAssembly bridge (SQIsign L1, BIP-39, Bech32m, UTXO tx)
     const masterSeedHex = '22'.repeat(64);
     const msgHex = '68656c6c6f2073637275706c65'; // "hello scruple"
 
-    const signedMsg = await signScrupleMessage(masterSeedHex, 0, msgHex);
+    const signedMsg = await signScrupleSignedMessage(masterSeedHex, 0, msgHex);
     expect(signedMsg.pubkeyHex).toHaveLength(83 * 2);
     expect(signedMsg.sigHex).toHaveLength(176 * 2);
-    expect(await verifyScrupleMessageSignature(signedMsg.pubkeyHex, msgHex, signedMsg.sigHex)).toBe(
+    expect(await verifyScrupleSignedMessage(signedMsg.pubkeyHex, msgHex, signedMsg.sigHex)).toBe(
       true,
     );
     expect(
-      await verifyScrupleMessageSignature(signedMsg.pubkeyHex, `${msgHex}00`, signedMsg.sigHex),
+      await verifyScrupleSignedMessage(signedMsg.pubkeyHex, `${msgHex}00`, signedMsg.sigHex),
     ).toBe(false);
 
     const addr0 = await deriveScrupleAddress(masterSeedHex, 0, 'mainnet');

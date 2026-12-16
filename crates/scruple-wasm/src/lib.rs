@@ -7,7 +7,7 @@ use serde::Serialize;
 use wasm_bindgen::prelude::*;
 
 use crate::address::{
-    address_hash_from_pubkey, format_address_bech32m, format_legacy_address,
+    address_hash_from_pubkey, blake3_domain, format_address_bech32m, format_legacy_address,
     parse_address_for_network, parse_address_with_network, Hash32, Network,
     ADDR_VERSION_SQISIGN_L1, PK_LEN, SIG_LEN,
 };
@@ -196,42 +196,71 @@ pub fn validate_address(address: &str, expected_network: Option<String>) -> Resu
     serde_json::to_string(&result).map_err(to_js_err)
 }
 
-/// Sign an arbitrary hex-encoded message with the SQIsign key at `scruple-hd-v1` index.
+const SIGNED_MESSAGE_DOMAIN: &[u8] = b"scruple-signed-message-v1";
+
+/// `BLAKE3(SIGNED_MESSAGE_DOMAIN || msg)` — the only 32-byte value ever signed for page messages.
+fn signed_message_digest(msg: &[u8]) -> Hash32 {
+    blake3_domain(SIGNED_MESSAGE_DOMAIN, msg)
+}
+
+fn sign_signed_message_inner(
+    master_seed_hex: &str,
+    index: u32,
+    msg_hex: &str,
+) -> Result<SignedMessageOutput, String> {
+    let seed = parse_master_seed_hex(master_seed_hex).map_err(|e| e.to_string())?;
+    let msg = hex::decode(msg_hex.trim()).map_err(|e| e.to_string())?;
+    let digest = signed_message_digest(&msg);
+    let (pubkey, sk) = derive_hd_keypair(&seed, index);
+    let sig = sign_message(&sk, &digest).map_err(|e| e.to_string())?;
+    Ok(SignedMessageOutput {
+        pubkey_hex: hex::encode(pubkey),
+        sig_hex: hex::encode(sig),
+    })
+}
+
+fn verify_signed_message_inner(
+    pubkey_hex: &str,
+    msg_hex: &str,
+    sig_hex: &str,
+) -> Result<bool, String> {
+    let pk_vec = hex::decode(pubkey_hex.trim()).map_err(|e| e.to_string())?;
+    let pk: [u8; PK_LEN] = pk_vec
+        .try_into()
+        .map_err(|_| "pubkey_hex must be 83 bytes".to_string())?;
+    let sig_vec = hex::decode(sig_hex.trim()).map_err(|e| e.to_string())?;
+    let sig: [u8; SIG_LEN] = sig_vec
+        .try_into()
+        .map_err(|_| "sig_hex must be 176 bytes".to_string())?;
+    let msg = hex::decode(msg_hex.trim()).map_err(|e| e.to_string())?;
+    let digest = signed_message_digest(&msg);
+    Ok(verify_signature(&pk, &digest, &sig).is_ok())
+}
+
+/// Sign an arbitrary hex-encoded message using domain-separated BLAKE3 (`scruple-signed-message-v1`).
+///
+/// The SQIsign signature is computed over `blake3("scruple-signed-message-v1" || msg)` so a
+/// user-approved message signature can never be replayed as a 32-byte transaction `sighash`.
+/// Page-supplied bytes are never signed directly; there is no raw-message signing export.
 #[wasm_bindgen]
-pub fn sign_message_for_index(
+pub fn sign_signed_message(
     master_seed_hex: &str,
     index: u32,
     msg_hex: &str,
 ) -> Result<String, JsValue> {
-    let seed = parse_master_seed_hex(master_seed_hex).map_err(to_js_err)?;
-    let msg = hex::decode(msg_hex.trim()).map_err(to_js_err)?;
-    let (pubkey, sk) = derive_hd_keypair(&seed, index);
-    let sig = sign_message(&sk, &msg).map_err(to_js_err)?;
-
-    let out = SignedMessageOutput {
-        pubkey_hex: hex::encode(pubkey),
-        sig_hex: hex::encode(sig),
-    };
+    let out = sign_signed_message_inner(master_seed_hex, index, msg_hex).map_err(to_js_err)?;
     serde_json::to_string(&out).map_err(to_js_err)
 }
 
-/// Verify a 176-byte compressed SQIsign Level 1 signature against an 83-byte pubkey and message.
+/// Verify a domain-separated `scruple-signed-message-v1` signature against an 83-byte pubkey
+/// and the raw hex-encoded message bytes.
 #[wasm_bindgen]
-pub fn verify_message_signature(
+pub fn verify_signed_message(
     pubkey_hex: &str,
     msg_hex: &str,
     sig_hex: &str,
 ) -> Result<bool, JsValue> {
-    let pk_vec = hex::decode(pubkey_hex.trim()).map_err(to_js_err)?;
-    let pk: [u8; PK_LEN] = pk_vec
-        .try_into()
-        .map_err(|_| to_js_err("pubkey_hex must be 83 bytes"))?;
-    let sig_vec = hex::decode(sig_hex.trim()).map_err(to_js_err)?;
-    let sig: [u8; SIG_LEN] = sig_vec
-        .try_into()
-        .map_err(|_| to_js_err("sig_hex must be 176 bytes"))?;
-    let msg = hex::decode(msg_hex.trim()).map_err(to_js_err)?;
-    Ok(verify_signature(&pk, &msg, &sig).is_ok())
+    verify_signed_message_inner(pubkey_hex, msg_hex, sig_hex).map_err(to_js_err)
 }
 
 /// Build, canonically sort, and SQIsign-sign a Scruple v1 UTXO transaction.
@@ -360,5 +389,69 @@ mod tests {
         assert_eq!(hex::encode(decoded.txid()), built.txid);
         assert_eq!(hex::encode(decoded.wtxid()), built.wtxid);
         assert_eq!(decoded.auth.len(), 1);
+    }
+
+    #[test]
+    fn signed_message_is_domain_separated_from_tx_sighash() {
+        let master = [0x22u8; 64];
+        let (pk0, _) = derive_hd_keypair(&master, 0);
+        let addr_hash0 = address_hash_from_pubkey(&pk0);
+        let recipient_addr =
+            format_address_bech32m(Network::Mainnet, ADDR_VERSION_SQISIGN_L1, &[0x55; 32]).unwrap();
+        let change_addr =
+            format_address_bech32m(Network::Mainnet, ADDR_VERSION_SQISIGN_L1, &addr_hash0)
+                .unwrap();
+
+        let built = build_and_sign_single_sig_tx(BuildAndSignTxRequest {
+            network: "mainnet".into(),
+            master_seed_hex: hex::encode(master),
+            inputs: vec![SpendInputSpec {
+                height: 100,
+                tx_index: 0,
+                out_index: 0,
+                txid_hex: hex::encode([0x33; 32]),
+                amount_grains: "100000000".into(),
+                addr_hash_hex: hex::encode(addr_hash0),
+                hd_index: 0,
+                is_coinbase: false,
+            }],
+            outputs: vec![SpendOutputSpec {
+                address: recipient_addr,
+                amount_grains: "25000000".into(),
+            }],
+            change_address: change_addr,
+            fee_rate_grains_per_byte: Some(2),
+            explicit_fee_grains: None,
+        })
+        .unwrap();
+
+        let sighash_bytes = hex::decode(&built.sighash).unwrap();
+        let sighash_arr: [u8; 32] = sighash_bytes.as_slice().try_into().unwrap();
+
+        // An attacker-chosen "message" equal to the transaction sighash, signed through the
+        // real signed-message path.
+        let signed = sign_signed_message_inner(&hex::encode(master), 0, &built.sighash).unwrap();
+        assert_eq!(signed.pubkey_hex, hex::encode(pk0));
+        let sig_vec = hex::decode(&signed.sig_hex).unwrap();
+        let sig: [u8; SIG_LEN] = sig_vec.as_slice().try_into().unwrap();
+
+        // Verifies as a signed message...
+        assert!(verify_signed_message_inner(&signed.pubkey_hex, &built.sighash, &signed.sig_hex)
+            .unwrap());
+        // ...but is NOT a valid authorization of the transaction sighash itself.
+        assert!(verify_signature(&pk0, &sighash_arr, &sig).is_err());
+        // The digest that gets signed is never the sighash itself.
+        assert_ne!(signed_message_digest(&sighash_bytes), sighash_arr);
+    }
+
+    #[test]
+    fn signed_message_roundtrip_and_tamper_detection() {
+        let seed_hex = hex::encode([0x22u8; 64]);
+        let msg_hex = hex::encode(b"login challenge 42");
+        let signed = sign_signed_message_inner(&seed_hex, 0, &msg_hex).unwrap();
+        assert!(verify_signed_message_inner(&signed.pubkey_hex, &msg_hex, &signed.sig_hex).unwrap());
+        let other_hex = hex::encode(b"login challenge 43");
+        assert!(!verify_signed_message_inner(&signed.pubkey_hex, &other_hex, &signed.sig_hex)
+            .unwrap());
     }
 }

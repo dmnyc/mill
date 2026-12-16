@@ -33,9 +33,13 @@ export function generate_mnemonic(): string;
 export function mnemonic_to_seed_hex(phrase: string): string;
 
 /**
- * Sign an arbitrary hex-encoded message with the SQIsign key at `scruple-hd-v1` index.
+ * Sign an arbitrary hex-encoded message using domain-separated BLAKE3 (`scruple-signed-message-v1`).
+ *
+ * The SQIsign signature is computed over `blake3("scruple-signed-message-v1" || msg)` so a
+ * user-approved message signature can never be replayed as a 32-byte transaction `sighash`.
+ * Page-supplied bytes are never signed directly; there is no raw-message signing export.
  */
-export function sign_message_for_index(master_seed_hex: string, index: number, msg_hex: string): string;
+export function sign_signed_message(master_seed_hex: string, index: number, msg_hex: string): string;
 
 /**
  * Validate a Scruple Bech32m (`xsl1...`, `txsl1...`, `dxsl1...`) or legacy hex address.
@@ -48,9 +52,10 @@ export function validate_address(address: string, expected_network?: string | nu
 export function validate_mnemonic(phrase: string): boolean;
 
 /**
- * Verify a 176-byte compressed SQIsign Level 1 signature against an 83-byte pubkey and message.
+ * Verify a domain-separated `scruple-signed-message-v1` signature against an 83-byte pubkey
+ * and the raw hex-encoded message bytes.
  */
-export function verify_message_signature(pubkey_hex: string, msg_hex: string, sig_hex: string): boolean;
+export function verify_signed_message(pubkey_hex: string, msg_hex: string, sig_hex: string): boolean;
 
 export function wasm_version(): string;
 
@@ -64,10 +69,10 @@ export interface InitOutput {
     readonly format_bech32m_address: (a: number, b: number, c: number, d: number, e: number) => [number, number, number, number];
     readonly generate_mnemonic: () => [number, number, number, number];
     readonly mnemonic_to_seed_hex: (a: number, b: number) => [number, number, number, number];
-    readonly sign_message_for_index: (a: number, b: number, c: number, d: number, e: number) => [number, number, number, number];
+    readonly sign_signed_message: (a: number, b: number, c: number, d: number, e: number) => [number, number, number, number];
     readonly validate_address: (a: number, b: number, c: number, d: number) => [number, number, number, number];
     readonly validate_mnemonic: (a: number, b: number) => number;
-    readonly verify_message_signature: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number];
+    readonly verify_signed_message: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number];
     readonly wasm_version: () => [number, number];
     readonly __wbindgen_exn_store: (a: number) => void;
     readonly __externref_table_alloc: () => number;
