@@ -39,6 +39,7 @@ Mill injects minimal provider bridge scripts (`scruple-content` / `scruple-page.
 
 - Both scripts remain idle unless a page explicitly calls a `window.scruple` or `window.nostr` method.
 - Mill never scrapes, inspects, modifies, or transmits web page content, form inputs, cookies, or browsing history.
+- Wallet addresses and network changes are announced (`accountsChanged` / `networkChanged`) only to sites you have connected, scoped to the exact origin (scheme, host and port) and the wallet you connected with. Sites you have not connected, or have blocked, never receive them.
 - Every site connection, SQIsign message signature, XSL payment, and Nostr signing request requires Mill to be unlocked and is gated by your explicit approval and per-origin permission rules.
 
 ## Third-Party Sharing

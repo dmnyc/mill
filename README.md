@@ -75,6 +75,8 @@ window.scruple.on('accountsChanged', (addrs) => { ... });
 window.scruple.on('networkChanged', (net) => { ... });
 ```
 
+`signMessage(msg)` signs the domain-separated 32-byte digest `BLAKE3("scruple-signed-message-v1" || UTF8(msg))` with the wallet's index-0 SQIsign Level 1 key (exposed in `scruple-wasm` as `verify_signed_message(pubkey_hex, msg_hex, sig_hex)`), so message signatures are cryptographically isolated from transaction sighashes.
+
 Connected sites can be reviewed and disconnected at any time under **Settings → Connected sites**.
 
 ## Development

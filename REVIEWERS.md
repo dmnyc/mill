@@ -81,6 +81,12 @@ two zips with the same contents can have different hashes.
 | `nostr-page.js`, `scruple-page.js`, `icons/` | `public/` | copied as-is |
 | `manifest.json` | `manifest.shared.ts` | `scripts/build-firefox.ts` |
 
+### Why `scruple-content.js` and `scruple-page.js` run on `http://*/*` and `https://*/*`
+
+`scruple-content.js` (isolated-world content script) and `scruple-page.js` (page-world script) expose `window.scruple` on top-level `http`/`https` frames so Scruple web apps can detect Mill and request an address, a message signature, or a payment. Both scripts are inert until the page itself calls `window.scruple`: they never read the DOM, cookies, form fields, or browsing history, and the page receives no wallet data until the user approves a connection in Mill. Signing and payment requests additionally require an existing connection and an explicit per-request approval.
+
+Provider events (`accountsChanged`, `networkChanged`) are sent by the background only to the exact origins that are connected, each tagged with an explicit `allowedOrigins` list; the content script discards any event without a matching list, so unconnected and blocked sites never receive them. Message signatures are made over a domain-separated digest (`BLAKE3("scruple-signed-message-v1" || message)`), and the WebAssembly module exposes no raw-message signing entry point.
+
 ### Rebuilding the WebAssembly binary
 
 The WebAssembly module (`src/wasm/scruple-wasm/scruple_wasm_bg.wasm` and its
