@@ -4,10 +4,38 @@ import {
   storageLocalSet,
   type StorageAreaLike,
 } from '../lib/ext';
-import { normalizeOriginHost } from '../nostr/policy';
 
 export const STORAGE_KEY_SCRUPLE_PERMS = 'mill:scruple_perms';
 export const STORAGE_KEY_SCRUPLE_SITE_WALLET = 'mill:scruple_site_wallet';
+
+/**
+ * Normalize a Scruple web origin to canonical `scheme://host[:port]` (lowercase).
+ * Only `http:` and `https:` origins are accepted so HTTP and HTTPS never share permissions.
+ */
+export function normalizeScrupleOrigin(originOrUrl: string): string {
+  const trimmed = originOrUrl.trim();
+  if (!trimmed) return '';
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return '';
+    }
+    return parsed.origin.toLowerCase();
+  } catch {
+    return '';
+  }
+}
+
+export function isInsecureHttpOrigin(originOrUrl: string): boolean {
+  const origin = normalizeScrupleOrigin(originOrUrl);
+  if (!origin.startsWith('http://')) return false;
+  try {
+    const { hostname } = new URL(origin);
+    return hostname !== 'localhost' && hostname !== '127.0.0.1' && hostname !== '[::1]';
+  } catch {
+    return true;
+  }
+}
 
 export type ScrupleTrustLevel = 'blocked' | 'ask' | 'connected';
 
@@ -47,7 +75,7 @@ function sanitizePermissionsMap(raw: unknown): ScruplePermissionsMap {
     const cleanedHosts: Record<string, ScrupleHostPermissionEntry> = {};
     for (const [host, entry] of Object.entries(hostMap)) {
       if (!isRecord(entry)) continue;
-      const normHost = normalizeOriginHost(host);
+      const normHost = normalizeScrupleOrigin(host);
       if (!normHost) continue;
       cleanedHosts[normHost] = {
         level: normalizeTrustLevel(entry.level),
@@ -65,7 +93,7 @@ function sanitizeSiteWalletMap(raw: unknown): ScrupleSiteWalletMap {
   if (!isRecord(raw)) return {};
   const out: ScrupleSiteWalletMap = {};
   for (const [host, walletId] of Object.entries(raw)) {
-    const normHost = normalizeOriginHost(host);
+    const normHost = normalizeScrupleOrigin(host);
     if (!normHost || typeof walletId !== 'string' || !walletId.trim()) continue;
     out[normHost] = walletId.trim();
   }
@@ -98,14 +126,14 @@ export class ScruplePermissionsStore {
   }
 
   async getSiteWallet(host: string): Promise<string | null> {
-    const normHost = normalizeOriginHost(host);
+    const normHost = normalizeScrupleOrigin(host);
     if (!normHost) return null;
     const map = await this.loadSiteWallets();
     return map[normHost] ?? null;
   }
 
   async setSiteWallet(host: string, walletId: string): Promise<void> {
-    const normHost = normalizeOriginHost(host);
+    const normHost = normalizeScrupleOrigin(host);
     const trimmed = walletId.trim();
     if (!normHost || !trimmed) return;
     const map = await this.loadSiteWallets();
@@ -115,7 +143,7 @@ export class ScruplePermissionsStore {
   }
 
   async clearSiteWallet(host: string, expectedWalletId?: string): Promise<void> {
-    const normHost = normalizeOriginHost(host);
+    const normHost = normalizeScrupleOrigin(host);
     if (!normHost) return;
     const map = await this.loadSiteWallets();
     if (!(normHost in map)) return;
@@ -125,7 +153,7 @@ export class ScruplePermissionsStore {
   }
 
   async getHostPermission(walletId: string, host: string): Promise<ScrupleHostPermissionEntry | null> {
-    const normHost = normalizeOriginHost(host);
+    const normHost = normalizeScrupleOrigin(host);
     if (!walletId || !normHost) return null;
     const all = await this.loadAll();
     return all[walletId]?.[normHost] ?? null;
@@ -137,7 +165,7 @@ export class ScruplePermissionsStore {
     level: ScrupleTrustLevel,
     nowMs = Date.now(),
   ): Promise<void> {
-    const normHost = normalizeOriginHost(host);
+    const normHost = normalizeScrupleOrigin(host);
     if (!walletId || !normHost) return;
     const all = await this.loadAll();
     const walletMap = { ...(all[walletId] ?? {}) };
@@ -155,7 +183,7 @@ export class ScruplePermissionsStore {
   }
 
   async removeHostPermission(walletId: string, host: string): Promise<void> {
-    const normHost = normalizeOriginHost(host);
+    const normHost = normalizeScrupleOrigin(host);
     if (!walletId || !normHost) return;
     const all = await this.loadAll();
     if (all[walletId]) {
@@ -203,6 +231,41 @@ export class ScruplePermissionsStore {
     if (siteChanged) {
       await this.saveSiteWallets(siteWallets);
     }
+  }
+
+  async disconnectAllConnected(): Promise<string[]> {
+    const [all, siteWallets] = await Promise.all([this.loadAll(), this.loadSiteWallets()]);
+    const disconnectedOrigins = new Set<string>();
+    let permsChanged = false;
+
+    for (const [walletId, hostMap] of Object.entries(all)) {
+      for (const [origin, entry] of Object.entries(hostMap)) {
+        if (entry.level === 'connected') {
+          delete hostMap[origin];
+          disconnectedOrigins.add(origin);
+          permsChanged = true;
+        }
+      }
+      if (Object.keys(hostMap).length === 0) {
+        delete all[walletId];
+      }
+    }
+
+    let siteChanged = false;
+    for (const [origin, boundWalletId] of Object.entries(siteWallets)) {
+      if (all[boundWalletId]?.[origin]?.level !== 'connected') {
+        delete siteWallets[origin];
+        siteChanged = true;
+      }
+    }
+
+    if (permsChanged) {
+      await this.saveAll(all);
+    }
+    if (siteChanged) {
+      await this.saveSiteWallets(siteWallets);
+    }
+    return Array.from(disconnectedOrigins);
   }
 
   async purgeAll(): Promise<void> {

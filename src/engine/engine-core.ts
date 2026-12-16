@@ -13,7 +13,7 @@ import {
   generateBip39Words,
   isValidBip39Mnemonic,
   mnemonicToMasterSeedHex,
-  signScrupleMessage,
+  signScrupleSignedMessage,
   validateScrupleAddress,
 } from '../crypto/scruple-wasm';
 import {
@@ -40,7 +40,10 @@ import {
 } from '../keystore/migrations';
 import { KeystoreStore, type PendingSendRecord } from '../keystore/store';
 import { getExtensionTarget, type StorageAreaLike } from '../lib/ext';
-import { ScruplePermissionsStore } from '../scruple/permissions';
+import {
+  normalizeScrupleOrigin,
+  ScruplePermissionsStore,
+} from '../scruple/permissions';
 import {
   clearNostrCryptoCaches,
   decodeNostrSecret,
@@ -1747,6 +1750,7 @@ export class MillEngine {
           version: res.version ?? undefined,
           kind: res.version === 2 ? 'multisig' : res.valid ? 'single_sig' : undefined,
           addressHashHex: res.addrHashHex ?? undefined,
+          isLegacy: res.isLegacy,
           error: res.error ?? undefined,
         };
         return mapped as EngineResponseMap[R['type']];
@@ -2008,40 +2012,51 @@ export class MillEngine {
               Boolean(request.payload.fastFluff),
             );
 
-        await this.setPendingSends([
-          ...(await this.getPendingSends()),
-          {
-            walletId: wallet.id,
-            network,
-            txid: (submitted.txid || built.txid).toLowerCase(),
-            changeGrains: built.changeGrains,
-            spentOutpoints: chosen.map((u) => u.outpointKey),
-            createdAt: ts,
-          },
-        ]);
-
+        // The transaction has been accepted by the node. Everything below is bookkeeping and must
+        // never turn a successful broadcast into a reported failure (which a caller could retry).
         const hasChange = BigInt(built.changeGrains) > 0n;
-        if (hasChange && changeDerived) {
-          wallet.addresses.push({
-            index: changeIndex,
-            kind: 'change',
-            addressHashHex: changeDerived.addrHashHex.toLowerCase(),
-            pubkeyHex: changeDerived.pubkeyHex,
-            address: changeDerived.address,
-            createdAt: ts,
-          });
-          if (changeIndex >= wallet.nextChangeIndex) {
-            wallet.nextChangeIndex = changeIndex + 2;
+        try {
+          await this.setPendingSends([
+            ...(await this.getPendingSends()),
+            {
+              walletId: wallet.id,
+              network,
+              txid: (submitted.txid || built.txid).toLowerCase(),
+              changeGrains: built.changeGrains,
+              spentOutpoints: chosen.map((u) => u.outpointKey),
+              createdAt: ts,
+            },
+          ]);
+
+          if (hasChange && changeDerived) {
+            wallet.addresses.push({
+              index: changeIndex,
+              kind: 'change',
+              addressHashHex: changeDerived.addrHashHex.toLowerCase(),
+              pubkeyHex: changeDerived.pubkeyHex,
+              address: changeDerived.address,
+              createdAt: ts,
+            });
+            if (changeIndex >= wallet.nextChangeIndex) {
+              wallet.nextChangeIndex = changeIndex + 2;
+            }
+            this.metadata = await this.store.persistUnlockedPayload(
+              this.unlockedPayload,
+              this.sessionKey,
+              ts,
+            );
           }
-          this.metadata = await this.store.persistUnlockedPayload(
-            this.unlockedPayload,
-            this.sessionKey,
-            ts,
-          );
+        } catch {
+          // Best effort: a later wallet sync re-discovers the change output from the node.
         }
 
-        // Refresh UTXOs and activity immediately after broadcast.
-        const updatedStatus = await this.syncWalletInternal(wallet.id, false);
+        // Refresh UTXOs and activity immediately after broadcast (also best effort).
+        let updatedStatus: EngineStatusSnapshot;
+        try {
+          updatedStatus = await this.syncWalletInternal(wallet.id, false);
+        } catch {
+          updatedStatus = this.getStatusSnapshot();
+        }
         const sendResult: SendTxResult = {
           txid: submitted.txid || built.txid,
           wtxid: built.wtxid,
@@ -3182,42 +3197,59 @@ export class MillEngine {
 
       case 'SCRUPLE_PERMISSION_SET_TRUST': {
         const ts = this.now();
-        const host = normalizeOriginHost(request.payload.host);
+        const host = normalizeScrupleOrigin(request.payload.host);
+        const prev = await this.scruplePermissions.getHostPermission(
+          request.payload.walletId,
+          host,
+        );
         await this.scruplePermissions.setHostLevel(
           request.payload.walletId,
           host,
           request.payload.level,
           ts,
         );
+        const disconnectedOrigins =
+          prev?.level === 'connected' && request.payload.level !== 'connected' ? [host] : undefined;
         this.emit({
           type: 'SCRUPLE_PERMISSIONS_CHANGED',
           walletId: request.payload.walletId,
           host,
+          disconnectedOrigins,
         });
         const apps = await this.scruplePermissions.listAuthorizedApps();
         return { apps } as EngineResponseMap[R['type']];
       }
 
       case 'SCRUPLE_PERMISSION_REMOVE_HOST': {
-        const host = normalizeOriginHost(request.payload.host);
+        const host = normalizeScrupleOrigin(request.payload.host);
+        const prev = await this.scruplePermissions.getHostPermission(
+          request.payload.walletId,
+          host,
+        );
         await this.scruplePermissions.removeHostPermission(request.payload.walletId, host);
+        const disconnectedOrigins = prev?.level === 'connected' ? [host] : undefined;
         this.emit({
           type: 'SCRUPLE_PERMISSIONS_CHANGED',
           walletId: request.payload.walletId,
           host,
+          disconnectedOrigins,
         });
         const apps = await this.scruplePermissions.listAuthorizedApps();
         return { apps } as EngineResponseMap[R['type']];
       }
 
       case 'SCRUPLE_PERMISSIONS_DISCONNECT_ALL': {
-        await this.scruplePermissions.purgeAll();
-        this.emit({ type: 'SCRUPLE_PERMISSIONS_CHANGED' });
-        return { apps: [] } as unknown as EngineResponseMap[R['type']];
+        const disconnectedOrigins = await this.scruplePermissions.disconnectAllConnected();
+        this.emit({
+          type: 'SCRUPLE_PERMISSIONS_CHANGED',
+          disconnectedOrigins,
+        });
+        const apps = await this.scruplePermissions.listAuthorizedApps();
+        return { apps } as EngineResponseMap[R['type']];
       }
 
       case 'SCRUPLE_SITE_WALLET_SET': {
-        const host = normalizeOriginHost(request.payload.host);
+        const host = normalizeScrupleOrigin(request.payload.host);
         await this.scruplePermissions.setSiteWallet(host, request.payload.walletId);
         this.emit({
           type: 'SCRUPLE_PERMISSIONS_CHANGED',
@@ -3231,11 +3263,30 @@ export class MillEngine {
       case 'SCRUPLE_PROVIDER_EVALUATE': {
         const ts = this.now();
         await this.checkAutoLock(ts);
-        const host = normalizeOriginHost(request.payload.origin);
+        const host = normalizeScrupleOrigin(request.payload.origin);
         const status = this.getStatusSnapshot();
         const availableWallets = status.wallets;
         const activeWallet = status.activeWallet;
         const activeWalletId = activeWallet?.id ?? null;
+
+        if (!host) {
+          return {
+            decision: 'deny',
+            denyCode: 'invalid_origin',
+            denyReason: 'Invalid or unsupported site origin.',
+            host: '',
+            wallet: activeWallet,
+            walletSource: 'active_default',
+            activeWalletId,
+            availableWallets,
+            hostTrustByWalletId: {},
+            vaultState: status.vaultState,
+            network: status.metadata.network,
+            theme: status.metadata.theme,
+            hideBalances: status.metadata.hideBalances,
+            node: status.node,
+          } as unknown as EngineResponseMap[R['type']];
+        }
 
         if (availableWallets.length === 0 || !activeWallet) {
           return {
@@ -3271,10 +3322,26 @@ export class MillEngine {
 
         if (request.payload.walletId) {
           const matched = availableWallets.find((w) => w.id === request.payload.walletId);
-          if (matched) {
-            targetWallet = matched;
-            walletSource = 'user_selected';
+          if (!matched) {
+            return {
+              decision: 'deny',
+              denyCode: 'wallet_not_found',
+              denyReason: 'Selected Scruple wallet is no longer available in Mill.',
+              host,
+              wallet: null,
+              walletSource: 'user_selected',
+              activeWalletId,
+              availableWallets,
+              hostTrustByWalletId,
+              vaultState: status.vaultState,
+              network: status.metadata.network,
+              theme: status.metadata.theme,
+              hideBalances: status.metadata.hideBalances,
+              node: status.node,
+            } as unknown as EngineResponseMap[R['type']];
           }
+          targetWallet = matched;
+          walletSource = 'user_selected';
         } else if (siteBoundWalletId) {
           const matched = availableWallets.find((w) => w.id === siteBoundWalletId);
           if (matched) {
@@ -3305,6 +3372,7 @@ export class MillEngine {
 
         const method = request.payload.method;
         let decision: 'allow' | 'deny' | 'prompt' = 'prompt';
+        let denyCode: 'no_wallet' | 'blocked' | 'not_connected' | 'wallet_not_found' | 'invalid_origin' | undefined;
         let denyReason: string | undefined;
 
         if (method === 'scruple_getNetwork' || method === 'scruple_getNodeInfo') {
@@ -3316,15 +3384,23 @@ export class MillEngine {
             decision = 'allow';
           } else {
             decision = 'deny';
+            denyCode = 'not_connected';
             denyReason = 'Origin not connected. Call window.scruple.connect() first.';
           }
         } else {
-          // scruple_signMessage & scruple_sendTransaction always prompt
-          decision = 'prompt';
+          // scruple_signMessage & scruple_sendTransaction require an active connection and always prompt.
+          if (permission?.level === 'connected') {
+            decision = 'prompt';
+          } else {
+            decision = 'deny';
+            denyCode = 'not_connected';
+            denyReason = 'Origin not connected. Call window.scruple.connect() first.';
+          }
         }
 
         return {
           decision,
+          denyCode,
           denyReason,
           host,
           wallet: targetWallet,
@@ -3345,14 +3421,23 @@ export class MillEngine {
         if (this.getVaultState() !== 'unlocked' || !this.unlockedPayload) {
           throw new Error('Mill vault is locked. Unlock Mill to approve this Scruple request.');
         }
-        await this.touchActivity();
-        const host = normalizeOriginHost(request.payload.origin);
+        if (request.payload.userApproved) {
+          await this.touchActivity();
+        }
+        const host = normalizeScrupleOrigin(request.payload.origin);
+        if (!host) {
+          throw new Error('Invalid or unsupported site origin.');
+        }
         const targetId = request.payload.walletId ?? this.metadata!.activeWalletId;
-        const wallet =
-          this.unlockedPayload.scrupleWallets.find((w) => w.id === targetId) ??
-          this.unlockedPayload.scrupleWallets[0];
+        const wallet = targetId
+          ? this.unlockedPayload.scrupleWallets.find((w) => w.id === targetId)
+          : undefined;
         if (!wallet) {
-          throw new Error('No active Scruple wallet in Mill');
+          throw new Error(
+            request.payload.walletId
+              ? 'Selected Scruple wallet is no longer available in Mill.'
+              : 'No active Scruple wallet in Mill',
+          );
         }
 
         const network = this.metadata!.network;
@@ -3362,6 +3447,18 @@ export class MillEngine {
         )
           ? 'multisig'
           : 'single-sig';
+
+        if (
+          method === 'scruple_getAddress' ||
+          method === 'scruple_getPublicKey' ||
+          method === 'scruple_signMessage' ||
+          method === 'scruple_sendTransaction'
+        ) {
+          const perm = await this.scruplePermissions.getHostPermission(wallet.id, host);
+          if (perm?.level !== 'connected') {
+            throw new Error('Origin not connected. Call window.scruple.connect() first.');
+          }
+        }
 
         if (request.payload.rememberConnection) {
           await this.scruplePermissions.setHostLevel(wallet.id, host, 'connected', ts);
@@ -3425,7 +3522,7 @@ export class MillEngine {
             const msgHex = Array.from(new TextEncoder().encode(msg), (b) =>
               b.toString(16).padStart(2, '0'),
             ).join('');
-            const signed = await signScrupleMessage(masterSeedHex, 0, msgHex);
+            const signed = await signScrupleSignedMessage(masterSeedHex, 0, msgHex);
             return {
               result: {
                 address: wallet.primaryAddress,
@@ -3439,11 +3536,20 @@ export class MillEngine {
             if (!request.payload.toAddress || !request.payload.amountGrains) {
               throw new Error('Missing recipient address or amount.');
             }
+            const addrCheck = await validateScrupleAddress(request.payload.toAddress, network);
+            if (!addrCheck.valid || !addrCheck.canonicalAddress) {
+              throw new Error(addrCheck.error ?? `Invalid ${network} Scruple address`);
+            }
+            if (addrCheck.isLegacy) {
+              throw new Error(
+                `Legacy hex addresses are not supported in sendTransaction. Provide a ${network} Bech32m address.`,
+              );
+            }
             const sent = await this.handleRequest({
               type: 'TX_SEND',
               payload: {
                 walletId: wallet.id,
-                toAddress: request.payload.toAddress,
+                toAddress: addrCheck.canonicalAddress,
                 amountGrains: request.payload.amountGrains,
                 feeRateGrainsPerByte: request.payload.feeRateGrainsPerByte ?? 1,
                 fastFluff: Boolean(request.payload.fastFluff),
@@ -3463,6 +3569,84 @@ export class MillEngine {
             } as unknown as EngineResponseMap[R['type']];
           }
         }
+      }
+
+      case 'SCRUPLE_PROVIDER_ESTIMATE_TX': {
+        if (this.getVaultState() !== 'unlocked' || !this.unlockedPayload) {
+          throw new Error('Mill vault is locked.');
+        }
+        const network = this.metadata!.network;
+        const targetId = request.payload.walletId ?? this.metadata!.activeWalletId;
+        const wallet = targetId
+          ? this.unlockedPayload.scrupleWallets.find((w) => w.id === targetId)
+          : undefined;
+        if (!wallet) {
+          throw new Error('Selected Scruple wallet is no longer available in Mill.');
+        }
+
+        const addrCheck = await validateScrupleAddress(request.payload.toAddress, network);
+        if (!addrCheck.valid || addrCheck.isLegacy) {
+          return {
+            spendableGrains: '0',
+            estimatedFeeGrains: '0',
+            estimatedTotalGrains: request.payload.amountGrains,
+            estimatedBytes: 0,
+            sufficientFunds: false,
+            error: addrCheck.isLegacy
+              ? `Legacy hex addresses are not supported; use a ${network} Bech32m address.`
+              : (addrCheck.error ?? `Invalid ${network} Scruple address`),
+          } as EngineResponseMap[R['type']];
+        }
+
+        let sync = this.walletSyncById.get(wallet.id);
+        if ((!sync || sync.syncedAt === null) && this.nodeState?.state === 'connected') {
+          try {
+            await this.syncWalletInternal(wallet.id, false);
+            sync = this.walletSyncById.get(wallet.id);
+          } catch {
+            // Fall through to cached sync state if available
+          }
+        }
+
+        const matureUtxos = (sync?.utxos ?? [])
+          .filter((u) => u.mature)
+          .sort((a, b) => {
+            const diff = BigInt(b.amountGrains) - BigInt(a.amountGrains);
+            return diff > 0n ? 1 : diff < 0n ? -1 : 0;
+          });
+        const spendable = matureUtxos.reduce((acc, u) => acc + BigInt(u.amountGrains), 0n);
+        const amountGrains = BigInt(request.payload.amountGrains);
+        const feeRate = Math.max(1, Math.round(request.payload.feeRateGrainsPerByte ?? 1));
+
+        let chosenCount = 0;
+        let chosenSum = 0n;
+        let estimatedBytes = 160 + 290 + 80;
+        let estimatedFee = BigInt(estimatedBytes) * BigInt(feeRate);
+        let sufficientFunds = false;
+
+        for (const utxo of matureUtxos) {
+          chosenCount += 1;
+          chosenSum += BigInt(utxo.amountGrains);
+          estimatedBytes = 160 + chosenCount * 290 + 80;
+          estimatedFee = BigInt(estimatedBytes) * BigInt(feeRate);
+          if (chosenSum >= amountGrains + estimatedFee) {
+            sufficientFunds = true;
+            break;
+          }
+        }
+
+        return {
+          spendableGrains: spendable.toString(),
+          estimatedFeeGrains: estimatedFee.toString(),
+          estimatedTotalGrains: (amountGrains + estimatedFee).toString(),
+          estimatedBytes,
+          sufficientFunds,
+          error: !sync
+            ? 'Wallet UTXOs not yet synced.'
+            : !sufficientFunds
+              ? 'Insufficient spendable balance for amount + estimated fee.'
+              : undefined,
+        } as EngineResponseMap[R['type']];
       }
 
       case 'SETTINGS_UPDATE': {

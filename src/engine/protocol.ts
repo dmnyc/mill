@@ -180,6 +180,7 @@ export interface AddressValidationResult {
   version?: number;
   kind?: 'single_sig' | 'multisig';
   addressHashHex?: string;
+  isLegacy?: boolean;
   error?: string;
 }
 
@@ -282,7 +283,7 @@ export interface NostrProviderEvaluateResult {
 
 export interface ScrupleProviderEvaluateResult {
   decision: 'allow' | 'deny' | 'prompt';
-  denyCode?: 'no_wallet' | 'blocked';
+  denyCode?: 'no_wallet' | 'blocked' | 'not_connected' | 'wallet_not_found' | 'invalid_origin';
   denyReason?: string;
   host: string;
   wallet: WalletSummary | null;
@@ -295,6 +296,15 @@ export interface ScrupleProviderEvaluateResult {
   theme: ThemeMode;
   hideBalances: boolean;
   node: NodeStatusSnapshot;
+}
+
+export interface ScrupleProviderEstimateTxResult {
+  spendableGrains: string;
+  estimatedFeeGrains: string;
+  estimatedTotalGrains: string;
+  estimatedBytes: number;
+  sufficientFunds: boolean;
+  error?: string;
 }
 
 export interface EngineStatusSnapshot {
@@ -605,6 +615,16 @@ export type EngineRequest =
         feeRateGrainsPerByte?: number;
         fastFluff?: boolean;
         rememberConnection?: boolean;
+        userApproved?: boolean;
+      };
+    }
+  | {
+      type: 'SCRUPLE_PROVIDER_ESTIMATE_TX';
+      payload: {
+        walletId?: string;
+        toAddress: string;
+        amountGrains: string;
+        feeRateGrainsPerByte?: number;
       };
     }
   | { type: 'SETTINGS_UPDATE'; payload: SettingsPatch }
@@ -758,6 +778,7 @@ export interface EngineResponseMap {
   SCRUPLE_SITE_WALLET_SET: { apps: ScrupleAuthorizedAppEntry[] };
   SCRUPLE_PROVIDER_EVALUATE: ScrupleProviderEvaluateResult;
   SCRUPLE_PROVIDER_EXECUTE: { result: unknown };
+  SCRUPLE_PROVIDER_ESTIMATE_TX: ScrupleProviderEstimateTxResult;
   SETTINGS_UPDATE: EngineStatusSnapshot;
   NODE_PING: NodeStatusSnapshot;
   VAULT_RESET: EngineStatusSnapshot;
@@ -812,6 +833,7 @@ export type EngineEvent =
       type: 'SCRUPLE_PERMISSIONS_CHANGED';
       walletId?: string;
       host?: string;
+      disconnectedOrigins?: string[];
     };
 
 export interface PortEventEnvelope {

@@ -8,7 +8,9 @@ import type { ScrupleProviderMethod } from '../provider/scruple-protocol';
  * inputs and bounded sizes. Never throws.
  */
 
-export const MAX_SCRUPLE_MESSAGE_BYTES = 64 * 1024;
+export const MAX_SCRUPLE_MESSAGE_BYTES = 8 * 1024;
+export const MAX_SCRUPLE_TX_PARAMS_BYTES = 8 * 1024;
+export const MAX_SCRUPLE_TX_PARAMS_KEYS = 16;
 
 const SCRUPLE_METHODS: ReadonlySet<string> = new Set<ScrupleProviderMethod>([
   'scruple_connect',
@@ -83,6 +85,15 @@ export function validateScruplePageRequest(
     }
 
     // scruple_sendTransaction
+    if (Object.keys(params).length > MAX_SCRUPLE_TX_PARAMS_KEYS) {
+      return fail('Too many transaction parameters');
+    }
+    const serialized = JSON.stringify(params);
+    if (typeof serialized !== 'string' || utf8Length(serialized) > MAX_SCRUPLE_TX_PARAMS_BYTES) {
+      return fail(
+        `Transaction parameters exceed maximum size (${MAX_SCRUPLE_TX_PARAMS_BYTES / 1024} KB)`,
+      );
+    }
     return {
       ok: true,
       request: { method: 'scruple_sendTransaction', txParams: params },
