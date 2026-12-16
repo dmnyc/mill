@@ -19,6 +19,15 @@ export interface ScruplePromptTxPreview {
   amountXslFormatted: string;
   amountGrainsFormatted: string;
   feeRateGrainsPerByte: number;
+  estimatedFeeGrains?: string;
+  estimatedBytes?: number;
+  estimatedFeeXslFormatted?: string;
+  estimatedTotalGrains?: string;
+  estimatedTotalXslFormatted?: string;
+  spendableGrains?: string;
+  spendableXslFormatted?: string;
+  sufficientFunds?: boolean;
+  estimateError?: string;
   fastFluff: boolean;
   label?: string;
   message?: string;
@@ -28,6 +37,7 @@ export interface PendingScruplePromptView {
   promptId: string;
   origin: string;
   host: string;
+  insecureOrigin: boolean;
   method: ScrupleProviderMethod;
   vaultState: VaultState;
   theme: ThemeMode;
@@ -40,7 +50,9 @@ export interface PendingScruplePromptView {
   hostTrustByWalletId: Record<string, ScrupleTrustLevel>;
   blocked: boolean;
   messagePreview?: string;
+  messageFull?: string;
   messageTruncated?: boolean;
+  messageHasUnsafeChars?: boolean;
   tx?: ScruplePromptTxPreview;
   createdAt: number;
 }
@@ -59,6 +71,7 @@ export type ScruplePromptBgRequest =
       action: 'SCRUPLE_PROMPT_DECIDE';
       promptId: string;
       decision: 'approve' | 'deny' | 'block';
+      feeRateGrainsPerByte?: number;
     }
   | {
       channel: 'mill-scruple-prompt-bg';

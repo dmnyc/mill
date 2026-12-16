@@ -6,6 +6,7 @@ import {
   NOSTR_RELAX_ALARM_NAME,
   type EngineEvent,
   type EngineRequest,
+  type EngineResponseMap,
   type EngineStatusSnapshot,
   type PortEnvelope,
   type PortErrorEnvelope,
@@ -39,6 +40,7 @@ import type {
   PortScruplePromptActionResponseEnvelope,
 } from '../provider/scruple-protocol';
 import { NostrPromptManager } from './nostr-prompt-manager';
+import { planScrupleProviderEvents } from './scruple-account-events';
 import { validateNostrMessageSender } from './sender-guard';
 import {
   broadcastScrupleProviderEvent,
@@ -51,29 +53,61 @@ const uiPorts = new Set<chrome.runtime.Port>();
 let engineInstance: MillEngine | null = null;
 let engineInitPromise: Promise<MillEngine> | null = null;
 let lastStatusSnapshot: EngineStatusSnapshot | null = null;
-let lastBroadcastAddress: string | null = null;
+const lastConnectedAddressByOrigin = new Map<string, string>();
 let lastBroadcastNetwork: string | null = null;
+let scrupleEventSyncChain: Promise<void> = Promise.resolve();
+
+function queueScrupleProviderEventSync(snapshot: EngineStatusSnapshot): void {
+  scrupleEventSyncChain = scrupleEventSyncChain
+    .then(async () => {
+      const nextNet = snapshot.metadata.network;
+      const uninitialized = snapshot.vaultState === 'uninitialized';
+      const apps = uninitialized
+        ? []
+        : (
+            (await dispatchToEngine({
+              type: 'SCRUPLE_PERMISSIONS_GET_ALL',
+            })) as EngineResponseMap['SCRUPLE_PERMISSIONS_GET_ALL']
+          ).apps;
+
+      const plan = planScrupleProviderEvents({
+        previous: lastConnectedAddressByOrigin,
+        apps,
+        wallets: snapshot.wallets,
+        previousNetwork: lastBroadcastNetwork,
+        nextNetwork: nextNet,
+        uninitialized,
+      });
+
+      if (plan.disconnected.length > 0) {
+        await broadcastScrupleProviderEvent('accountsChanged', [], plan.disconnected);
+      }
+      for (const change of plan.accountChanges) {
+        await broadcastScrupleProviderEvent('accountsChanged', [change.address], change.origins);
+      }
+      if (plan.networkOrigins.length > 0) {
+        await broadcastScrupleProviderEvent('networkChanged', nextNet, plan.networkOrigins);
+      }
+
+      lastConnectedAddressByOrigin.clear();
+      for (const [origin, addr] of plan.next) {
+        lastConnectedAddressByOrigin.set(origin, addr);
+      }
+      lastBroadcastNetwork = nextNet;
+    })
+    .catch(() => {
+      // Ignore event sync errors during background transitions.
+    });
+}
 
 function broadcastEventToUi(event: EngineEvent): void {
   if (event.type === 'STATE_CHANGED') {
     lastStatusSnapshot = event.snapshot;
     void updateBadge(event.snapshot);
     void syncAutoLockAlarm(event.snapshot);
-
-    if (event.snapshot.vaultState === 'uninitialized') {
-      void broadcastScrupleProviderEvent('accountsChanged', []);
-    }
-
-    const nextAddr = event.snapshot.activeWallet?.primaryAddress ?? '';
-    const nextNet = event.snapshot.metadata.network;
-    if (lastBroadcastNetwork !== null && lastBroadcastNetwork !== nextNet) {
-      void broadcastScrupleProviderEvent('networkChanged', nextNet);
-    }
-    if (lastBroadcastAddress !== null && lastBroadcastAddress !== nextAddr) {
-      void broadcastScrupleProviderEvent('accountsChanged', nextAddr ? [nextAddr] : []);
-    }
-    lastBroadcastAddress = nextAddr;
-    lastBroadcastNetwork = nextNet;
+    queueScrupleProviderEventSync(event.snapshot);
+  } else if (event.type === 'SCRUPLE_PERMISSIONS_CHANGED' && lastStatusSnapshot) {
+    queueScrupleProviderEventSync(lastStatusSnapshot);
   }
   promptManager.handleEngineEvent(event);
   scruplePromptManager.handleEngineEvent(event);
@@ -272,6 +306,10 @@ function attachUiPort(port: chrome.runtime.Port): void {
 
     if (envelope.kind === 'ui-hello') {
       promptManager.updatePanelMeta(port, {
+        windowId: envelope.windowId,
+        visible: envelope.visible,
+      });
+      scruplePromptManager.updatePanelMeta(port, {
         windowId: envelope.windowId,
         visible: envelope.visible,
       });

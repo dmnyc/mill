@@ -1,6 +1,7 @@
 import type {
   EngineEvent,
   EngineRequest,
+  ScrupleProviderEstimateTxResult,
   ScrupleProviderEvaluateResult,
 } from '../engine/protocol';
 import { formatScruple, parseScrupleToGrains } from '../lib/amount';
@@ -13,6 +14,7 @@ import type {
   ScruplePromptTxPreview,
   ScrupleProviderMethod,
 } from '../provider/scruple-protocol';
+import { isInsecureHttpOrigin, normalizeScrupleOrigin } from '../scruple/permissions';
 import type { PromptPortLike, PromptWindowsApiLike } from './nostr-prompt-manager';
 
 export interface ScruplePageRequestInput {
@@ -52,13 +54,23 @@ export interface ScruplePromptManagerOptions {
   onQueueCountChange?: (count: number) => void;
   now?: () => number;
   maxQueueSize?: number;
+  maxPerOriginQueueSize?: number;
   promptTtlMs?: number;
 }
 
 export const DEFAULT_MAX_PENDING_SCRUPLE_PROMPTS = 25;
+export const DEFAULT_MAX_PENDING_SCRUPLE_PROMPTS_PER_ORIGIN = 4;
 export const DEFAULT_SCRUPLE_PROMPT_TTL_MS = 5 * 60 * 1000;
 const DEFAULT_DUST_FLOOR_GRAINS = 5_000n;
-const MAX_MESSAGE_PREVIEW_CHARS = 2_000;
+const MAX_AMOUNT_GRAINS = 21_000_000n * 100_000_000n;
+const MAX_MESSAGE_PREVIEW_CHARS = 500;
+
+export function hasBidiOrControlChars(value: string): boolean {
+  // Bidi overrides/isolates/marks + ASCII/C1 control chars excluding \n, \r, \t.
+  return /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/.test(
+    value,
+  );
+}
 
 function makePromptId(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -98,12 +110,23 @@ export function parseSendTransactionParams(
     }
   }
 
-  const rawTo =
-    (typeof params.to === 'string' && params.to.trim()) ||
-    (typeof params.toAddress === 'string' && params.toAddress.trim()) ||
-    (typeof params.address === 'string' && params.address.trim()) ||
-    uriAddress ||
-    '';
+  const explicitToCandidates = [
+    typeof params.to === 'string' ? params.to.trim() : '',
+    typeof params.toAddress === 'string' ? params.toAddress.trim() : '',
+    typeof params.address === 'string' ? params.address.trim() : '',
+  ].filter(Boolean);
+
+  if (uriAddress && explicitToCandidates.some((c) => c.toLowerCase() !== uriAddress!.toLowerCase())) {
+    return { ok: false, error: 'Conflicting recipient addresses in sendTransaction request.' };
+  }
+  if (
+    explicitToCandidates.length > 1 &&
+    explicitToCandidates.some((c) => c.toLowerCase() !== explicitToCandidates[0]!.toLowerCase())
+  ) {
+    return { ok: false, error: 'Conflicting recipient addresses in sendTransaction request.' };
+  }
+
+  const rawTo = explicitToCandidates[0] || uriAddress || '';
 
   if (!rawTo) {
     return { ok: false, error: 'Missing recipient Scruple address (`to`).' };
@@ -114,15 +137,13 @@ export function parseSendTransactionParams(
     let rawGrainsStr: string;
     if (typeof params.amountGrains === 'string') {
       rawGrainsStr = params.amountGrains.trim();
-    } else if (typeof params.amountGrains === 'number') {
-      if (!Number.isSafeInteger(params.amountGrains) || params.amountGrains <= 0) {
-        return { ok: false, error: '`amountGrains` number must be a positive safe integer.' };
-      }
-      rawGrainsStr = String(params.amountGrains);
     } else if (typeof params.amountGrains === 'bigint') {
       rawGrainsStr = params.amountGrains.toString();
     } else {
-      return { ok: false, error: 'Invalid `amountGrains` value.' };
+      return {
+        ok: false,
+        error: '`amountGrains` must be an integer string or bigint.',
+      };
     }
     try {
       grainsFromGrainsField = parseScrupleToGrains(rawGrainsStr, 'grains');
@@ -135,19 +156,38 @@ export function parseSendTransactionParams(
   }
 
   let grainsFromXslField: bigint | null = null;
+  if (
+    params.amountXsl !== undefined &&
+    params.amountXsl !== null &&
+    params.amountXsl !== '' &&
+    uriAmountXsl !== undefined &&
+    uriAmountXsl !== ''
+  ) {
+    if (typeof params.amountXsl !== 'string') {
+      return { ok: false, error: '`amountXsl` must be a decimal string.' };
+    }
+    try {
+      const a = parseScrupleToGrains(params.amountXsl.trim(), 'xsl');
+      const b = parseScrupleToGrains(uriAmountXsl.trim(), 'xsl');
+      if (a !== b) {
+        return { ok: false, error: 'Conflicting `amountXsl` and URI `amount` values.' };
+      }
+    } catch (err) {
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : 'Invalid `amountXsl` value.',
+      };
+    }
+  }
   const rawXsl = params.amountXsl ?? uriAmountXsl;
   if (rawXsl !== undefined && rawXsl !== null && rawXsl !== '') {
-    let rawXslStr: string;
-    if (typeof rawXsl === 'string') {
-      rawXslStr = rawXsl.trim();
-    } else if (typeof rawXsl === 'number') {
-      if (!Number.isFinite(rawXsl) || rawXsl <= 0) {
-        return { ok: false, error: '`amountXsl` must be a positive decimal amount.' };
-      }
-      rawXslStr = String(rawXsl);
-    } else {
-      return { ok: false, error: 'Invalid `amountXsl` value.' };
+    if (typeof rawXsl !== 'string') {
+      return {
+        ok: false,
+        error: '`amountXsl` must be a decimal string (e.g. "1.5") to avoid precision loss.',
+      };
     }
+    const rawXslStr = rawXsl.trim();
     try {
       grainsFromXslField = parseScrupleToGrains(rawXslStr, 'xsl');
     } catch (err) {
@@ -176,6 +216,9 @@ export function parseSendTransactionParams(
   }
   if (amountGrains <= 0n) {
     return { ok: false, error: 'Transaction amount must be greater than zero.' };
+  }
+  if (amountGrains > MAX_AMOUNT_GRAINS) {
+    return { ok: false, error: 'Transaction amount exceeds maximum Scruple supply.' };
   }
   if (amountGrains < dustFloorGrains) {
     return {
@@ -219,10 +262,14 @@ export function parseSendTransactionParams(
 export async function broadcastScrupleProviderEvent(
   event: 'accountsChanged' | 'networkChanged',
   payload: unknown,
-  options?: { allowedOrigins?: string[] },
+  allowedOrigins: string[],
 ): Promise<void> {
+  if (!Array.isArray(allowedOrigins) || allowedOrigins.length === 0) return;
   const tabsApi = getTabs();
   if (!tabsApi?.query || !tabsApi?.sendMessage) return;
+
+  const normalizedOrigins = allowedOrigins.map((o) => normalizeScrupleOrigin(o)).filter(Boolean);
+  if (normalizedOrigins.length === 0) return;
 
   try {
     const tabs = await tabsApi.query({});
@@ -233,7 +280,7 @@ export async function broadcastScrupleProviderEvent(
             channel: 'mill-scruple-event',
             event,
             payload,
-            allowedOrigins: options?.allowedOrigins,
+            allowedOrigins: normalizedOrigins,
           })
           .catch(() => {});
       }
@@ -250,6 +297,7 @@ export class ScruplePromptManager {
   private readonly onQueueCountChange?: (count: number) => void;
   private readonly now: () => number;
   private readonly maxQueueSize: number;
+  private readonly maxPerOriginQueueSize: number;
   private readonly promptTtlMs: number;
 
   private readonly queue: PendingScruplePrompt[] = [];
@@ -271,6 +319,8 @@ export class ScruplePromptManager {
     this.onQueueCountChange = options.onQueueCountChange;
     this.now = options.now ?? (() => Date.now());
     this.maxQueueSize = options.maxQueueSize ?? DEFAULT_MAX_PENDING_SCRUPLE_PROMPTS;
+    this.maxPerOriginQueueSize =
+      options.maxPerOriginQueueSize ?? DEFAULT_MAX_PENDING_SCRUPLE_PROMPTS_PER_ORIGIN;
     this.promptTtlMs = options.promptTtlMs ?? DEFAULT_SCRUPLE_PROMPT_TTL_MS;
   }
 
@@ -285,6 +335,13 @@ export class ScruplePromptManager {
     if (this.promptWindowId !== null) {
       void this.closeFallbackPopup();
     }
+  }
+
+  updatePanelMeta(
+    _port: PromptPortLike,
+    _meta: { windowId?: number | null; visible?: boolean },
+  ): void {
+    // Panel metadata is tracked for parity with NostrPromptManager.
   }
 
   unregisterPanelPort(port: PromptPortLike): void {
@@ -382,10 +439,15 @@ export class ScruplePromptManager {
   }
 
   async handlePageRequest(input: ScruplePageRequestInput): Promise<ScruplePageRequestResult> {
+    const normalizedOrigin = normalizeScrupleOrigin(input.origin);
+    if (!normalizedOrigin) {
+      return { ok: false, error: 'Invalid or unsupported site origin.' };
+    }
+
     const evaluated = (await this.dispatch({
       type: 'SCRUPLE_PROVIDER_EVALUATE',
       payload: {
-        origin: input.origin,
+        origin: normalizedOrigin,
         method: input.method,
       },
     })) as ScrupleProviderEvaluateResult;
@@ -395,6 +457,16 @@ export class ScruplePromptManager {
         ok: false,
         error: evaluated.denyReason || 'Request denied by Mill Scruple policy.',
       };
+    }
+
+    // Passive network read does not require unlocking or touching activity.
+    if (input.method === 'scruple_getNetwork') {
+      return { ok: true, result: { network: evaluated.network } };
+    }
+
+    // Passive node-info read must never open an unlock prompt.
+    if (input.method === 'scruple_getNodeInfo' && evaluated.vaultState !== 'unlocked') {
+      return { ok: false, error: 'Mill is locked' };
     }
 
     let txPreview: ScruplePromptTxPreview | undefined;
@@ -417,12 +489,19 @@ export class ScruplePromptManager {
         valid: boolean;
         canonical?: string;
         kind?: 'single_sig' | 'multisig';
+        isLegacy?: boolean;
         error?: string;
       };
       if (!addrCheck.valid || !addrCheck.canonical) {
         return {
           ok: false,
           error: addrCheck.error ?? `Invalid ${evaluated.network} Scruple address.`,
+        };
+      }
+      if (addrCheck.isLegacy) {
+        return {
+          ok: false,
+          error: `Legacy hex addresses are not supported in sendTransaction. Provide a ${evaluated.network} Bech32m address.`,
         };
       }
 
@@ -443,16 +522,19 @@ export class ScruplePromptManager {
         label: parsed.value.label,
         message: parsed.value.message,
       };
+
+      if (evaluated.vaultState === 'unlocked') {
+        await this.populateTxEstimate(txPreview, evaluated.wallet?.id);
+      }
     }
 
     // Auto-allow ONLY when vault is unlocked and policy explicitly allows.
-    // When locked, even allowed read methods queue an unlock prompt first.
     if (evaluated.decision === 'allow' && evaluated.vaultState === 'unlocked') {
       try {
         const executed = (await this.dispatch({
           type: 'SCRUPLE_PROVIDER_EXECUTE',
           payload: {
-            origin: input.origin,
+            origin: normalizedOrigin,
             method: input.method,
             walletId: evaluated.wallet?.id,
           },
@@ -471,12 +553,11 @@ export class ScruplePromptManager {
       input.method === 'scruple_connect' ||
       input.method === 'scruple_getAddress' ||
       input.method === 'scruple_getPublicKey' ||
-      input.method === 'scruple_getNetwork' ||
       input.method === 'scruple_getNodeInfo'
     ) {
       const existing = this.queue.find(
         (item) =>
-          item.origin === input.origin &&
+          item.origin === normalizedOrigin &&
           item.tabId === input.tabId &&
           item.method === input.method,
       );
@@ -487,6 +568,11 @@ export class ScruplePromptManager {
       }
     }
 
+    const originPendingCount = this.queue.filter((item) => item.origin === normalizedOrigin).length;
+    if (originPendingCount >= this.maxPerOriginQueueSize) {
+      return { ok: false, error: 'Too many pending Mill Scruple requests for this site' };
+    }
+
     if (this.queue.length >= this.maxQueueSize) {
       return { ok: false, error: 'Too many pending Mill Scruple requests' };
     }
@@ -495,7 +581,7 @@ export class ScruplePromptManager {
     return new Promise<ScruplePageRequestResult>((resolve) => {
       const pending: PendingScruplePrompt = {
         promptId,
-        origin: input.origin,
+        origin: normalizedOrigin,
         tabId: input.tabId,
         windowId: input.windowId,
         method: input.method,
@@ -515,13 +601,13 @@ export class ScruplePromptManager {
             this.queue.splice(idx, 1);
             this.clearTimer(pending);
             this.resolveWaiters(pending, { ok: false, error: 'Mill Scruple approval timed out' });
-            void this.syncSurfaceAndBroadcast();
+            void this.syncSurfaceAndBroadcast(false);
           }
         }, this.promptTtlMs);
       }
 
       this.queue.push(pending);
-      void this.syncSurfaceAndBroadcast();
+      void this.syncSurfaceAndBroadcast(false);
     });
   }
 
@@ -570,6 +656,9 @@ export class ScruplePromptManager {
 
         pending.selectedWalletId = msg.walletId;
         pending.evalResult = nextEval;
+        if (pending.txPreview && nextEval.vaultState === 'unlocked') {
+          await this.populateTxEstimate(pending.txPreview, nextEval.wallet?.id);
+        }
         await this.broadcastQueue();
         return { ok: true, data: this.getPromptViews() };
       }
@@ -620,10 +709,33 @@ export class ScruplePromptManager {
 
         // Approve & execute
         if (pending.evalResult.decision === 'deny') {
+          this.queue.splice(idx, 1);
+          this.clearTimer(pending);
+          const denyReason =
+            pending.evalResult.denyReason || 'Request denied by Mill Scruple policy.';
+          this.resolveWaiters(pending, { ok: false, error: denyReason });
+          await this.syncSurfaceAndBroadcast();
           return {
             ok: false,
-            error: pending.evalResult.denyReason || 'Request denied by Mill Scruple policy.',
+            error: denyReason,
           };
+        }
+
+        // Remove from queue and clear timer BEFORE dispatching execute so concurrent
+        // panels, deny/block, tab close, TTL expiry, or reevaluateQueue cannot act on it.
+        this.queue.splice(idx, 1);
+        this.clearTimer(pending);
+        void this.broadcastQueue();
+
+        let effectiveFeeRate = pending.txPreview?.feeRateGrainsPerByte;
+        if (
+          pending.txPreview &&
+          typeof msg.feeRateGrainsPerByte === 'number' &&
+          Number.isFinite(msg.feeRateGrainsPerByte) &&
+          msg.feeRateGrainsPerByte >= 1 &&
+          msg.feeRateGrainsPerByte <= pending.txPreview.feeRateGrainsPerByte
+        ) {
+          effectiveFeeRate = Math.round(msg.feeRateGrainsPerByte);
         }
 
         this.suppressEngineEvents += 1;
@@ -637,31 +749,28 @@ export class ScruplePromptManager {
               message: pending.message,
               toAddress: pending.txPreview?.toAddress,
               amountGrains: pending.txPreview?.amountGrains,
-              feeRateGrainsPerByte: pending.txPreview?.feeRateGrainsPerByte,
+              feeRateGrainsPerByte: effectiveFeeRate,
               fastFluff: pending.txPreview?.fastFluff,
               rememberConnection: pending.method === 'scruple_connect',
+              userApproved: true,
             },
           })) as { result: unknown };
 
-          const currentIdx = this.queue.indexOf(pending);
-          if (currentIdx !== -1) {
-            this.queue.splice(currentIdx, 1);
-          }
-          this.clearTimer(pending);
           this.resolveWaiters(pending, { ok: true, result: executed.result });
         } catch (err) {
+          const errMsg = err instanceof Error ? err.message : 'Failed to execute Scruple request';
+          this.resolveWaiters(pending, { ok: false, error: errMsg });
           return {
             ok: false,
-            error: err instanceof Error ? err.message : 'Failed to execute Scruple request',
+            error: errMsg,
           };
         } finally {
           this.suppressEngineEvents -= 1;
+          await this.syncSurfaceAndBroadcast();
         }
 
         if (this.queue.length > 0) {
           await this.reevaluateQueue();
-        } else {
-          await this.syncSurfaceAndBroadcast();
         }
         return { ok: true, data: this.getPromptViews() };
       }
@@ -764,6 +873,9 @@ export class ScruplePromptManager {
 
             if (evaluated.decision === 'deny') {
               item.evalResult = evaluated;
+            if (item.txPreview && evaluated.vaultState === 'unlocked' && !item.txPreview.estimatedFeeGrains) {
+              await this.populateTxEstimate(item.txPreview, evaluated.wallet?.id);
+            }
               this.queue.splice(i, 1);
               this.clearTimer(item);
               this.resolveWaiters(item, {
@@ -774,6 +886,9 @@ export class ScruplePromptManager {
             }
 
             item.evalResult = evaluated;
+            if (item.txPreview && evaluated.vaultState === 'unlocked' && !item.txPreview.estimatedFeeGrains) {
+              await this.populateTxEstimate(item.txPreview, evaluated.wallet?.id);
+            }
 
             if (evaluated.decision === 'allow' && evaluated.vaultState === 'unlocked') {
               try {
@@ -817,11 +932,56 @@ export class ScruplePromptManager {
     return run;
   }
 
+  private async populateTxEstimate(
+    txPreview: ScruplePromptTxPreview,
+    walletId?: string,
+  ): Promise<void> {
+    try {
+      const est = (await this.dispatch({
+        type: 'SCRUPLE_PROVIDER_ESTIMATE_TX',
+        payload: {
+          walletId,
+          toAddress: txPreview.toAddress,
+          amountGrains: txPreview.amountGrains,
+          feeRateGrainsPerByte: txPreview.feeRateGrainsPerByte,
+        },
+      })) as ScrupleProviderEstimateTxResult | undefined;
+      if (!est || typeof est.estimatedFeeGrains !== 'string') return;
+      const feeBig = BigInt(est.estimatedFeeGrains);
+      const totalBig = BigInt(est.estimatedTotalGrains);
+      const spendableBig = BigInt(est.spendableGrains);
+      txPreview.estimatedFeeGrains = est.estimatedFeeGrains;
+      txPreview.estimatedBytes = est.estimatedBytes;
+      txPreview.estimatedFeeXslFormatted = formatScruple(feeBig, {
+        unit: 'xsl',
+        minDecimals: 2,
+        maxDecimals: 8,
+      });
+      txPreview.estimatedTotalGrains = est.estimatedTotalGrains;
+      txPreview.estimatedTotalXslFormatted = formatScruple(totalBig, {
+        unit: 'xsl',
+        minDecimals: 2,
+        maxDecimals: 8,
+      });
+      txPreview.spendableGrains = est.spendableGrains;
+      txPreview.spendableXslFormatted = formatScruple(spendableBig, {
+        unit: 'xsl',
+        minDecimals: 2,
+        maxDecimals: 8,
+      });
+      txPreview.sufficientFunds = est.sufficientFunds;
+      txPreview.estimateError = est.error;
+    } catch {
+      // Leave estimate fields unset if engine estimate is unavailable.
+    }
+  }
+
   private toPromptView(pending: PendingScruplePrompt): PendingScruplePromptView {
     return {
       promptId: pending.promptId,
       origin: pending.origin,
       host: pending.evalResult.host,
+      insecureOrigin: isInsecureHttpOrigin(pending.origin),
       method: pending.method,
       vaultState: pending.evalResult.vaultState,
       theme: pending.evalResult.theme,
@@ -838,8 +998,11 @@ export class ScruplePromptManager {
         pending.message !== undefined
           ? pending.message.slice(0, MAX_MESSAGE_PREVIEW_CHARS)
           : undefined,
+      messageFull: pending.message,
       messageTruncated:
         pending.message !== undefined && pending.message.length > MAX_MESSAGE_PREVIEW_CHARS,
+      messageHasUnsafeChars:
+        pending.message !== undefined ? hasBidiOrControlChars(pending.message) : false,
       tx: pending.txPreview,
       createdAt: pending.createdAt,
     };
@@ -879,7 +1042,7 @@ export class ScruplePromptManager {
     }
   }
 
-  private async syncSurfaceAndBroadcast(): Promise<void> {
+  private async syncSurfaceAndBroadcast(focusIfAlreadyOpen = false): Promise<void> {
     this.reportQueueCount();
     await this.broadcastQueue();
 
@@ -891,7 +1054,7 @@ export class ScruplePromptManager {
     }
 
     if (this.panelPorts.size === 0) {
-      await this.ensureFallbackPopup();
+      await this.ensureFallbackPopup(focusIfAlreadyOpen);
     } else if (this.promptWindowId !== null) {
       await this.closeFallbackPopup();
     }
@@ -933,11 +1096,11 @@ export class ScruplePromptManager {
     }
   }
 
-  private async ensureFallbackPopup(): Promise<void> {
+  private async ensureFallbackPopup(focusIfAlreadyOpen = false): Promise<void> {
     if (this.queue.length === 0 || this.panelPorts.size > 0) return;
 
     if (this.promptWindowId !== null) {
-      if (this.windowsApi?.update) {
+      if (focusIfAlreadyOpen && this.windowsApi?.update) {
         try {
           await Promise.resolve(this.windowsApi.update(this.promptWindowId, { focused: true }));
           return;

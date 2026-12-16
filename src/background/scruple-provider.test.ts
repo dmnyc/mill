@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { verifyScrupleMessageSignature } from '../crypto/scruple-wasm';
+import { verifyScrupleSignedMessage } from '../crypto/scruple-wasm';
 import type { EngineRequest, EngineStatusSnapshot, ScrupleProviderEvaluateResult } from '../engine/protocol';
 import { validateScruplePageRequest } from '../scruple/page-request';
 import {
@@ -151,9 +151,9 @@ describe('scruple-provider', () => {
     });
   });
 
-  it('queues an unlock prompt when locked even for read methods, and auto-executes on unlock', async () => {
+  it('answers getNetwork without unlocking, rejects locked getNodeInfo without popup, and queues unlock prompt for connect', async () => {
     let vaultState: 'locked' | 'unlocked' = 'locked';
-    const connectedHosts = new Set<string>();
+    const connectedOrigins = new Set<string>();
     const snap = makeSnapshot();
 
     const dispatch = vi.fn(async (req: EngineRequest) => {
@@ -163,19 +163,21 @@ describe('scruple-provider', () => {
         return makeSnapshot({ vaultState });
       }
       if (req.type === 'SCRUPLE_PROVIDER_EVALUATE') {
-        const host = new URL(req.payload.origin).host;
+        const origin = req.payload.origin;
         const res: ScrupleProviderEvaluateResult = {
           decision:
-            req.payload.method === 'scruple_getNetwork' || connectedHosts.has(host)
+            req.payload.method === 'scruple_getNetwork' ||
+            req.payload.method === 'scruple_getNodeInfo' ||
+            connectedOrigins.has(origin)
               ? 'allow'
               : 'prompt',
-          host,
+          host: origin,
           wallet: snap.activeWallet,
           walletSource: 'active_default',
           activeWalletId: snap.activeWallet!.id,
           availableWallets: snap.wallets,
           hostTrustByWalletId: {
-            [snap.activeWallet!.id]: connectedHosts.has(host) ? 'connected' : 'ask',
+            [snap.activeWallet!.id]: connectedOrigins.has(origin) ? 'connected' : 'ask',
           },
           vaultState,
           network: 'mainnet',
@@ -187,7 +189,13 @@ describe('scruple-provider', () => {
       }
       if (req.type === 'SCRUPLE_PROVIDER_EXECUTE') {
         if (vaultState !== 'unlocked') throw new Error('Vault is locked');
-        return { result: { network: 'mainnet' } };
+        return {
+          result: {
+            address: snap.activeWallet!.primaryAddress,
+            network: 'mainnet',
+            kind: 'single-sig',
+          },
+        };
       }
       return snap;
     });
@@ -200,18 +208,38 @@ describe('scruple-provider', () => {
       >,
     });
 
-    const netPromise = manager.handlePageRequest({
+    // Passive reads while locked never open a popup.
+    const netRes = await manager.handlePageRequest({
       origin: 'https://graindrop.example',
       tabId: 42,
       windowId: 7,
       method: 'scruple_getNetwork',
+    });
+    expect(netRes).toEqual({ ok: true, result: { network: 'mainnet' } });
+    expect(windowsCreateMock).not.toHaveBeenCalled();
+
+    const nodeRes = await manager.handlePageRequest({
+      origin: 'https://graindrop.example',
+      tabId: 42,
+      windowId: 7,
+      method: 'scruple_getNodeInfo',
+    });
+    expect(nodeRes).toEqual({ ok: false, error: 'Mill is locked' });
+    expect(windowsCreateMock).not.toHaveBeenCalled();
+
+    // connect() while locked queues an unlock prompt and auto-executes if already connected.
+    connectedOrigins.add('https://graindrop.example');
+    const connectPromise = manager.handlePageRequest({
+      origin: 'https://graindrop.example',
+      tabId: 42,
+      windowId: 7,
+      method: 'scruple_connect',
     });
 
     await vi.waitFor(() => expect(manager.getPendingCount()).toBe(1));
     expect(windowsCreateMock).toHaveBeenCalledTimes(1);
     expect(manager.getPromptViews()[0]!.vaultState).toBe('locked');
 
-    // Unlocking via prompt auto-executes the allowed read method and closes the popup.
     const unlockRes = await manager.handlePromptRequest({
       channel: 'mill-scruple-prompt-bg',
       action: 'SCRUPLE_PROMPT_UNLOCK',
@@ -220,7 +248,14 @@ describe('scruple-provider', () => {
     expect(unlockRes.ok).toBe(true);
     expect(manager.getPendingCount()).toBe(0);
     expect(windowsRemoveMock).toHaveBeenCalledWith(nextWindowId);
-    expect(await netPromise).toEqual({ ok: true, result: { network: 'mainnet' } });
+    expect(await connectPromise).toEqual({
+      ok: true,
+      result: {
+        address: snap.activeWallet!.primaryAddress,
+        network: 'mainnet',
+        kind: 'single-sig',
+      },
+    });
   });
 
   it('routes to open side panel with zero popups and hands off cleanly when panel opens/closes', async () => {
@@ -322,14 +357,265 @@ describe('scruple-provider', () => {
     ).toBe(false);
   });
 
-  it('broadcasts networkChanged to open tabs and verifies SQIsign test helper', async () => {
-    await broadcastScrupleProviderEvent('networkChanged', 'testnet');
+  it('broadcasts networkChanged only when allowedOrigins is non-empty and verifies SQIsign test helper', async () => {
+    await broadcastScrupleProviderEvent('networkChanged', 'testnet', []);
+    expect(sendMessageMock).not.toHaveBeenCalled();
+
+    await broadcastScrupleProviderEvent('networkChanged', 'testnet', ['https://graindrop.example']);
     expect(sendMessageMock).toHaveBeenCalledWith(42, {
       channel: 'mill-scruple-event',
       event: 'networkChanged',
       payload: 'testnet',
-      allowedOrigins: undefined,
+      allowedOrigins: ['https://graindrop.example'],
     });
-    expect(typeof verifyScrupleMessageSignature).toBe('function');
+    expect(typeof verifyScrupleSignedMessage).toBe('function');
+  });
+
+  it('prevents double broadcast and rejects during an in-flight sendTransaction', async () => {
+    const snap = makeSnapshot();
+    let resolveExecute!: (value: unknown) => void;
+    const executeSpy = vi.fn(
+      () =>
+        new Promise((resolve) => {
+          resolveExecute = resolve;
+        }),
+    );
+
+    const manager = new ScruplePromptManager({
+      dispatch: vi.fn(async (req: EngineRequest) => {
+        if (req.type === 'SCRUPLE_PROVIDER_EVALUATE') {
+          return {
+            decision: 'prompt',
+            host: 'https://shop.example',
+            wallet: snap.activeWallet,
+            walletSource: 'active_default',
+            activeWalletId: snap.activeWallet!.id,
+            availableWallets: snap.wallets,
+            hostTrustByWalletId: { [snap.activeWallet!.id]: 'connected' },
+            vaultState: 'unlocked',
+            network: 'mainnet',
+            theme: 'dark',
+            hideBalances: false,
+            node: snap.node,
+          } satisfies ScrupleProviderEvaluateResult;
+        }
+        if (req.type === 'ADDRESS_VALIDATE') {
+          return {
+            valid: true,
+            canonical: 'xsl1precipient0000000000000000000000000000000000000000000000000000',
+            kind: 'single_sig',
+            isLegacy: false,
+          };
+        }
+        if (req.type === 'SCRUPLE_PROVIDER_ESTIMATE_TX') {
+          return {
+            spendableGrains: '500000000',
+            estimatedFeeGrains: '500',
+            estimatedTotalGrains: '100000500',
+            estimatedBytes: 500,
+            sufficientFunds: true,
+          };
+        }
+        if (req.type === 'SCRUPLE_PROVIDER_EXECUTE') {
+          return executeSpy();
+        }
+        return snap;
+      }),
+      getPromptUrl: () => 'chrome-extension://mill/src/prompt/prompt.html?mode=scruple',
+      windowsApi: { create: windowsCreateMock, remove: windowsRemoveMock } as unknown as NonNullable<
+        ConstructorParameters<typeof ScruplePromptManager>[0]['windowsApi']
+      >,
+      promptTtlMs: 50,
+    });
+
+    const txPromise = manager.handlePageRequest({
+      origin: 'https://shop.example',
+      tabId: 42,
+      windowId: 7,
+      method: 'scruple_sendTransaction',
+      txParams: { to: 'xsl1precipient', amountXsl: '1.0' },
+    });
+
+    await vi.waitFor(() => expect(manager.getPendingCount()).toBe(1));
+    const promptId = manager.getPromptViews()[0]!.promptId;
+
+    // Start approving (in-flight)
+    const approvePromise = manager.handlePromptRequest({
+      channel: 'mill-scruple-prompt-bg',
+      action: 'SCRUPLE_PROMPT_DECIDE',
+      promptId,
+      decision: 'approve',
+    });
+
+    // Item is immediately removed from queue so concurrent actions cannot re-dispatch
+    await vi.waitFor(() => expect(executeSpy).toHaveBeenCalledTimes(1));
+    expect(manager.getPendingCount()).toBe(0);
+
+    const secondApprove = await manager.handlePromptRequest({
+      channel: 'mill-scruple-prompt-bg',
+      action: 'SCRUPLE_PROMPT_DECIDE',
+      promptId,
+      decision: 'approve',
+    });
+    expect(secondApprove.ok).toBe(false);
+
+    const denyAttempt = await manager.handlePromptRequest({
+      channel: 'mill-scruple-prompt-bg',
+      action: 'SCRUPLE_PROMPT_DECIDE',
+      promptId,
+      decision: 'deny',
+    });
+    expect(denyAttempt.ok).toBe(false);
+
+    // Tab close and TTL expiry during in-flight send must not reject the already-dispatched send
+    manager.handleTabClosed(42);
+    await new Promise((r) => setTimeout(r, 80));
+
+    resolveExecute({ result: { txid: 'aa'.repeat(32) } });
+    expect(await approvePromise).toEqual({ ok: true, data: [] });
+    expect(await txPromise).toEqual({ ok: true, result: { txid: 'aa'.repeat(32) } });
+    expect(executeSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('enforces per-origin pending cap and rejects legacy addresses and numeric amountXsl', async () => {
+    const snap = makeSnapshot();
+    const manager = new ScruplePromptManager({
+      dispatch: vi.fn(async (req: EngineRequest) => {
+        if (req.type === 'SCRUPLE_PROVIDER_EVALUATE') {
+          return {
+            decision: 'prompt',
+            host: 'https://spam.example',
+            wallet: snap.activeWallet,
+            walletSource: 'active_default',
+            activeWalletId: snap.activeWallet!.id,
+            availableWallets: snap.wallets,
+            hostTrustByWalletId: { [snap.activeWallet!.id]: 'connected' },
+            vaultState: 'unlocked',
+            network: 'mainnet',
+            theme: 'dark',
+            hideBalances: false,
+            node: snap.node,
+          } satisfies ScrupleProviderEvaluateResult;
+        }
+        return snap;
+      }),
+      getPromptUrl: () => 'chrome-extension://mill/src/prompt/prompt.html?mode=scruple',
+      windowsApi: { create: windowsCreateMock, remove: windowsRemoveMock } as unknown as NonNullable<
+        ConstructorParameters<typeof ScruplePromptManager>[0]['windowsApi']
+      >,
+      maxPerOriginQueueSize: 3,
+    });
+
+    // Numeric amountXsl is rejected
+    expect(
+      parseSendTransactionParams({ to: 'xsl1precipient', amountXsl: 0.3 }, 5_000n).ok,
+    ).toBe(false);
+
+    // Conflicting uri and to is rejected
+    expect(
+      parseSendTransactionParams(
+        { uri: 'scruple:xsl1paaaa?amount=1', to: 'xsl1pbbbb' },
+        5_000n,
+      ).ok,
+    ).toBe(false);
+
+    // Per-origin cap of 3
+    for (let i = 0; i < 3; i += 1) {
+      void manager.handlePageRequest({
+        origin: 'https://spam.example',
+        tabId: 10 + i,
+        windowId: 1,
+        method: 'scruple_signMessage',
+        message: `msg-${i}`,
+      });
+    }
+    await vi.waitFor(() => expect(manager.getPendingCount()).toBe(3));
+
+    const capped = await manager.handlePageRequest({
+      origin: 'https://spam.example',
+      tabId: 99,
+      windowId: 1,
+      method: 'scruple_signMessage',
+      message: 'msg-overflow',
+    });
+    expect(capped.ok).toBe(false);
+    expect(capped.error).toContain('Too many pending');
+  });
+
+  it('cleans up pending entry and timer on scruple-page.js DataCloneError and normalizes bigint in request()', async () => {
+    const fs = await import('node:fs');
+    const path = await import('node:path');
+    const vm = await import('node:vm');
+
+    const pageScript = fs.readFileSync(
+      path.resolve(process.cwd(), 'public/scruple-page.js'),
+      'utf8',
+    );
+
+    const posted: unknown[] = [];
+    let throwCloneError = true;
+    const listeners = new Map<string, Array<(ev: unknown) => void>>();
+
+    const mockWindow: Record<string, unknown> = {
+      location: { origin: 'https://app.example' },
+      addEventListener: (type: string, cb: (ev: unknown) => void) => {
+        const list = listeners.get(type) ?? [];
+        list.push(cb);
+        listeners.set(type, list);
+      },
+      dispatchEvent: () => true,
+      postMessage: (msg: unknown) => {
+        if (throwCloneError) {
+          throw new DOMException('Failed to execute postMessage', 'DataCloneError');
+        }
+        posted.push(msg);
+        // Immediately reply ok
+        const m = msg as { id: string };
+        for (const cb of listeners.get('message') ?? []) {
+          cb({
+            source: mockWindow,
+            origin: 'https://app.example',
+            data: {
+              channel: 'mill-scruple',
+              direction: 'ext-to-page',
+              id: m.id,
+              ok: true,
+              result: { ok: true },
+            },
+          });
+        }
+      },
+    };
+    mockWindow.top = mockWindow;
+    mockWindow.window = mockWindow;
+
+    const clearTimeoutSpy = vi.fn(clearTimeout);
+    vm.runInNewContext(pageScript, {
+      window: mockWindow,
+      CustomEvent: class CustomEvent {},
+      crypto: globalThis.crypto,
+      setTimeout,
+      clearTimeout: clearTimeoutSpy,
+    });
+
+    const provider = mockWindow.scruple as {
+      request: (args: { method: string; params?: Record<string, unknown> }) => Promise<unknown>;
+    };
+
+    await expect(
+      provider.request({ method: 'scruple_getNetwork', params: { bad: () => {} } }),
+    ).rejects.toThrow(/Failed to post window\.scruple request|DataCloneError|postMessage/);
+    expect(clearTimeoutSpy).toHaveBeenCalledTimes(1);
+
+    throwCloneError = false;
+    await expect(
+      provider.request({
+        method: 'scruple_sendTransaction',
+        params: { to: 'xsl1ptest', amountGrains: 123456n },
+      }),
+    ).resolves.toEqual({ ok: true });
+    expect((posted[0] as { params: { amountGrains: string } }).params.amountGrains).toBe(
+      '123456',
+    );
   });
 });

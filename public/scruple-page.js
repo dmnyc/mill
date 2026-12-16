@@ -54,10 +54,33 @@
     }
   });
 
+  function normalizeParams(value, depth = 0) {
+    if (depth > 8) return value;
+    if (typeof value === 'bigint') return value.toString();
+    if (Array.isArray(value)) {
+      return value.map((item) => normalizeParams(item, depth + 1));
+    }
+    if (value && typeof value === 'object') {
+      const out = {};
+      for (const [k, v] of Object.entries(value)) {
+        out[k] = normalizeParams(v, depth + 1);
+      }
+      return out;
+    }
+    return value;
+  }
+
   function request({ method, params = {} } = {}) {
     return new Promise((resolve, reject) => {
       if (typeof method !== 'string' || !method) {
         reject(new Error('Invalid window.scruple request method'));
+        return;
+      }
+      let safeParams;
+      try {
+        safeParams = normalizeParams(params);
+      } catch (err) {
+        reject(err instanceof Error ? err : new Error('Invalid window.scruple request parameters'));
         return;
       }
       const id = makeId();
@@ -68,16 +91,22 @@
 
       pending.set(id, { resolve, reject, timer });
 
-      window.postMessage(
-        {
-          channel: CHANNEL,
-          direction: 'page-to-ext',
-          id,
-          method,
-          params,
-        },
-        window.location.origin,
-      );
+      try {
+        window.postMessage(
+          {
+            channel: CHANNEL,
+            direction: 'page-to-ext',
+            id,
+            method,
+            params: safeParams,
+          },
+          window.location.origin,
+        );
+      } catch (err) {
+        pending.delete(id);
+        clearTimeout(timer);
+        reject(err instanceof Error ? err : new Error('Failed to post window.scruple request'));
+      }
     });
   }
 

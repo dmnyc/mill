@@ -140,10 +140,8 @@
       allowedOrigins?: unknown;
     };
     if (msg.channel === 'mill-scruple-event' && typeof msg.event === 'string') {
-      if (
-        Array.isArray(msg.allowedOrigins) &&
-        !msg.allowedOrigins.includes(window.location.origin)
-      ) {
+      const origin = window.location.origin.toLowerCase();
+      if (!Array.isArray(msg.allowedOrigins) || !msg.allowedOrigins.includes(origin)) {
         return;
       }
       window.postMessage(
