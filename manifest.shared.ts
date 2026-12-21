@@ -11,7 +11,7 @@ export const MILL_ENGINE_PORT = 'mill-engine';
 export const MILL_KEYSTORE_FORMAT = 'mill-keystore-v2';
 export const MILL_VAULT_BACKUP_FORMAT = 'mill-vault-backup-v1';
 export const MILL_USER_AGENT = `mill/${MILL_VERSION}`;
-export const MILL_GECKO_ID = 'mill@scruple.money';
+export const MILL_GECKO_ID = 'mill@mill.cash';
 
 export const MILL_ICONS = {
   '16': 'icons/icon-16.png',

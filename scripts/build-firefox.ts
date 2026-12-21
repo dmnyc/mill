@@ -49,6 +49,7 @@ async function buildFirefox() {
           sidepanel: path.resolve(rootDir, 'src/sidepanel/index.html'),
           scanner: path.resolve(rootDir, 'src/scanner/scanner.html'),
           prompt: path.resolve(rootDir, 'src/prompt/prompt.html'),
+          dice: path.resolve(rootDir, 'src/dice/dice.html'),
           background: path.resolve(rootDir, 'src/background/index.ts'),
           'nostr-content': path.resolve(rootDir, 'src/provider/nostr-content.ts'),
         },
@@ -73,6 +74,7 @@ async function buildFirefox() {
   const requiredFiles = [
     manifest.sidebar_action.default_panel,
     'src/prompt/prompt.html',
+    'src/dice/dice.html',
     'nostr-page.js',
     'nostr-content.js',
     ...manifest.background.scripts,

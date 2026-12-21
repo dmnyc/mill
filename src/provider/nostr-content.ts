@@ -24,8 +24,13 @@
     'nip04.decrypt',
   ]);
 
+  // Firefox exposes the promise-based `browser` namespace, whose
+  // runtime.sendMessage rejects a callback as its second argument. Chrome
+  // exposes only `chrome`, which takes the callback.
+  const promiseRuntime = (globalThis as { browser?: { runtime?: typeof chrome.runtime } }).browser
+    ?.runtime;
   const extRuntime =
-    (globalThis as { browser?: { runtime?: typeof chrome.runtime } }).browser?.runtime ??
+    promiseRuntime ??
     (globalThis as { chrome?: { runtime?: typeof chrome.runtime } }).chrome?.runtime;
 
   if (!extRuntime) return;
@@ -47,34 +52,33 @@
     result?: unknown;
     error?: string;
   }> {
+    type BackgroundResponse = { ok: boolean; result?: unknown; error?: string };
+    const toResponse = (response: unknown): BackgroundResponse =>
+      response && typeof response === 'object' && 'ok' in response
+        ? (response as BackgroundResponse)
+        : { ok: false, error: 'Empty response from Mill background' };
+
     return new Promise((resolve) => {
       try {
-        const maybePromise: unknown = extRuntime!.sendMessage(payload, (response: unknown) => {
+        if (promiseRuntime) {
+          (promiseRuntime.sendMessage(payload) as Promise<unknown>).then(
+            (response) => resolve(toResponse(response)),
+            (err: unknown) =>
+              resolve({
+                ok: false,
+                error: err instanceof Error ? err.message : 'Extension request failed',
+              }),
+          );
+          return;
+        }
+        extRuntime!.sendMessage(payload, (response: unknown) => {
           const lastErr = extRuntime!.lastError;
           if (lastErr) {
             resolve({ ok: false, error: lastErr.message || 'Extension background unavailable' });
             return;
           }
-          if (response && typeof response === 'object' && 'ok' in response) {
-            resolve(response as { ok: boolean; result?: unknown; error?: string });
-          } else {
-            resolve({ ok: false, error: 'Empty response from Mill background' });
-          }
+          resolve(toResponse(response));
         });
-        if (maybePromise && typeof (maybePromise as { then?: unknown }).then === 'function') {
-          (maybePromise as Promise<unknown>)
-            .then((response) => {
-              if (response && typeof response === 'object' && 'ok' in response) {
-                resolve(response as { ok: boolean; result?: unknown; error?: string });
-              }
-            })
-            .catch((err: unknown) => {
-              resolve({
-                ok: false,
-                error: err instanceof Error ? err.message : 'Extension request failed',
-              });
-            });
-        }
       } catch (err) {
         resolve({
           ok: false,
