@@ -14,7 +14,7 @@
      - Keystore Format: `mill-keystore-v2` (DEK + Key Slots; auto-migrates `mill-keystore-v1`)
      - Vault Backup Format: `mill-vault-backup-v1` (`.mill-vault.json`)
      - Card Surface Class: `mill-panel`
-     - Firefox Add-on ID: `mill@scruple.money`
+     - Firefox Add-on ID: `mill@mill.cash`
      - dApp Providers: `window.scruple` (`{ id: "mill", name: "Mill" }`) and `window.nostr` (NIP-07 + NIP-44 + NIP-04)
 
 2. **Strict Cryptographic Independence Between Scruple & Nostr**
@@ -33,7 +33,7 @@
      - Strict CSP: `script-src 'self' 'wasm-unsafe-eval'; object-src 'self'`.
    - **Firefox MV3 (`dist-firefox/`, min Firefox 128):**
      - `sidebar_action` UI, ES-module background event page (`type: "module"`) hosting `engine-core.ts` directly.
-     - `browser_specific_settings.gecko`: `id: "mill@scruple.money"`, `strict_min_version: "128.0"`, `data_collection_permissions: { required: ["none"] }`.
+     - `browser_specific_settings.gecko`: `id: "mill@mill.cash"`, `strict_min_version: "128.0"`, `data_collection_permissions: { required: ["none"] }`.
 
 5. **Hardened Security & Keystore Architecture (`mill-keystore-v2`)**
    - **DEK + Key-Slot Envelope:**
@@ -113,5 +113,5 @@
 ### Phase 4 — Scruple Multisig (`xsl2:`), `window.scruple` dApp Provider & Store Release *(v1 Wallet + Signer)*
 - `xsl2:` M-of-N post-quantum multisig descriptors, partial signature exchange (QR + clipboard/file bundles), and cosigner verification.
 - Injected page provider `window.scruple` (`{ id: "mill", name: "Mill" }`) with per-origin permission prompts, account/network queries, and explicit user-approved transaction/message signing dialogs.
-- End-to-end hardening, store packaging (Chrome Web Store, and Firefox `mill@scruple.money`), and security audit checklist.
+- End-to-end hardening, store packaging (Chrome Web Store, and Firefox `mill@mill.cash`), and security audit checklist.
 

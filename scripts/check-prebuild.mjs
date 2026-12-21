@@ -64,7 +64,7 @@ const chromeManifest = readText('manifest.config.ts');
 const requiredSharedMarkers = [
   "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'",
   "MILL_NAME = 'Mill | Post-Quantum Scruple Wallet'",
-  "MILL_GECKO_ID = 'mill@scruple.money'",
+  "MILL_GECKO_ID = 'mill@mill.cash'",
   "strict_min_version: '128.0'",
   'data_collection_permissions',
   "MILL_ENGINE_PORT = 'mill-engine'",
