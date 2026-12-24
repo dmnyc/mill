@@ -1289,6 +1289,122 @@ describe('MillEngine protocol & lock/unlock/auto-lock transitions', () => {
     expect(queriedHistoryHashes.size).toBeGreaterThanOrEqual(20 + 11 + 20);
   }, 60_000);
 
+  it('hands out receive addresses that are neither used nor shared, even across a sync', async () => {
+    const paid = new Set<string>();
+    let duringHistory: (() => Promise<void>) | null = null;
+    const mockFetch: typeof fetch = async (input, init) => {
+      const json = (body: unknown) =>
+        new Response(JSON.stringify(body), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      if (String(input).endsWith('/health')) {
+        return json({
+          status: 'ok',
+          network: 'mainnet',
+          height: 900,
+          node_height: 900,
+          synced: true,
+          tip_hash: 'ee'.repeat(32),
+          mempool_txs: 0,
+        });
+      }
+      const parsed = JSON.parse(String(init?.body ?? '{}'));
+      if (!Array.isArray(parsed)) {
+        return json({
+          jsonrpc: '2.0',
+          id: parsed.id,
+          result: {
+            network: 'mainnet',
+            genesis_hash: '00'.repeat(32),
+            coinbase_maturity: 24,
+            block_reward: 100_000_000,
+            dust_floor: 5_000,
+            max_batch_size: 100,
+          },
+        });
+      }
+      const batch = parsed as Array<{ id: number; method: string; params: unknown[] }>;
+      if (duringHistory && batch[0]?.method === 'blockchain.address.get_history') {
+        const run = duringHistory;
+        duringHistory = null;
+        await run();
+      }
+      return json(
+        batch.map((req) => {
+          if (req.method !== 'blockchain.address.get_history') {
+            return { jsonrpc: '2.0', id: req.id, result: [] };
+          }
+          const items = paid.has(String(req.params[0]).toLowerCase())
+            ? [
+                {
+                  tx_hash: 'cd'.repeat(32),
+                  height: 850,
+                  tx_index: 1,
+                  timestamp: 1_796_500_000,
+                  fee: 1_000,
+                  net_delta: 42_000,
+                  is_coinbase: false,
+                },
+              ]
+            : [];
+          return {
+            jsonrpc: '2.0',
+            id: req.id,
+            result: { items, total: items.length, offset: 0, limit: 50, has_more: false },
+          };
+        }),
+      );
+    };
+
+    const engine = new MillEngine({
+      localArea: new MemoryStorageArea(),
+      sessionArea: new MemoryStorageArea(),
+      kdfIterations: 100_000,
+      fetchImpl: mockFetch,
+    });
+    await engine.handle({
+      type: 'VAULT_CREATE',
+      payload: { password: 'fresh-address-pass', walletName: 'Fresh' },
+    });
+    const receive = (skipIndex?: number) =>
+      engine.handle({ type: 'WALLET_RECEIVE_ADDRESS', payload: { skipIndex } });
+
+    // Opening Receive twice without sharing doesn't burn through addresses.
+    const first = await receive();
+    expect(first.address.index).toBe(0);
+    expect((await receive()).address.index).toBe(0);
+
+    // Sharing or skipping moves on.
+    await engine.handle({ type: 'WALLET_MARK_ADDRESS_SHARED', payload: { index: 0 } });
+    const second = await receive();
+    expect(second.address.index).toBe(2);
+    expect((await receive(2)).address.index).toBe(4);
+
+    // An address paid without ever being marked shared is retired by sync, while one
+    // shared in the middle of that sync keeps its mark.
+    const third = await receive();
+    paid.add(third.address.addressHashHex.toLowerCase());
+    duringHistory = async () => {
+      expect((await receive(4)).address.index).toBe(6);
+      expect((await receive(6)).address.index).toBe(8);
+    };
+    const synced = await engine.handle({ type: 'WALLET_SYNC', payload: { rescan: true } });
+    expect(duringHistory).toBeNull();
+    const byIndex = new Map(synced.activeWallet!.addresses.map((a) => [a.index, a]));
+    expect(byIndex.get(4)?.usedOn?.mainnet).toBeTypeOf('number');
+    expect(byIndex.get(2)?.usedOn).toBeUndefined();
+    expect(byIndex.get(6)?.sharedOn?.mainnet).toBeTypeOf('number');
+    expect(byIndex.has(8)).toBe(true);
+    expect((await receive()).address.index).toBe(8);
+
+    // The marks survive a lock and unlock.
+    await engine.handle({ type: 'VAULT_LOCK' });
+    await expect(receive()).rejects.toThrow(/unlocked/);
+    await engine.handle({ type: 'VAULT_UNLOCK', payload: { password: 'fresh-address-pass' } });
+    expect((await receive()).address.index).toBe(8);
+  }, 60_000);
+
   it('defaults to electrum.scruple.money for sync, history export, and TX_SEND broadcast', async () => {
     const { deriveScrupleAddress, mnemonicToMasterSeedHex } = await import('../crypto/scruple-wasm');
     const localArea = new MemoryStorageArea();

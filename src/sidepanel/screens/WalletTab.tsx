@@ -15,6 +15,7 @@ import {
   KeyRound,
   Link2,
   Plus,
+  QrCode,
   RefreshCw,
   ScanLine,
   Send,
@@ -47,6 +48,11 @@ import {
   XSL_TICKER,
   type DisplayUnit,
 } from '../../lib/amount';
+import {
+  RECEIVE_GAP_LIMIT,
+  receiveAddressStatus,
+  type ReceiveAddressStatus,
+} from '../../lib/receive-addresses';
 import { buildHistoryCsv, historyCsvFilename } from '../../lib/history-csv';
 import {
   openScannerTab,
@@ -171,6 +177,47 @@ function explorerTxUrl(txid: string): string {
   return `${EXPLORER_BASE_URL}/tx/${encodeURIComponent(txid.toLowerCase())}`;
 }
 
+function explorerAddressUrl(address: string): string {
+  return `${EXPLORER_BASE_URL}/address/${encodeURIComponent(address.toLowerCase())}`;
+}
+
+const ADDRESS_STATUS_META: Record<
+  ReceiveAddressStatus,
+  { label: string; title: string; bg: string; color: string }
+> = {
+  used: {
+    label: 'Used',
+    title: 'This address has been used. Don’t share it again.',
+    bg: 'var(--surface-soft)',
+    color: 'var(--text-subtle)',
+  },
+  shared: {
+    label: 'Shared',
+    title: 'Copied or replaced before, or created before Mill tracked sharing. Not paid yet.',
+    bg: 'var(--warning-soft)',
+    color: 'var(--warning-text)',
+  },
+  unused: {
+    label: 'Unused',
+    title: 'Mill hasn’t shared this address or seen a payment to it.',
+    bg: 'var(--success-soft)',
+    color: 'var(--success-text)',
+  },
+};
+
+function AddressStatusChip({ status }: { status: ReceiveAddressStatus }) {
+  const meta = ADDRESS_STATUS_META[status];
+  return (
+    <span
+      className="shrink-0 rounded-[var(--radius-chip)] px-1.5 py-0.5 text-[10px] leading-none font-medium whitespace-nowrap"
+      style={{ backgroundColor: meta.bg, color: meta.color }}
+      title={meta.title}
+    >
+      {meta.label}
+    </span>
+  );
+}
+
 function TxExplorerActions({
   txid,
   onCopiedLink,
@@ -264,8 +311,15 @@ export function WalletTab({
   const [addressesOpen, setAddressesOpen] = useState(false);
   const [receiveOpen, setReceiveOpen] = useState(false);
   const [revealReceiveInModal, setRevealReceiveInModal] = useState(false);
-  const [selectedReceiveIdx, setSelectedReceiveIdx] = useState<number>(0);
-  const [derivingAddress, setDerivingAddress] = useState(false);
+  // Which address the Receive modal shows. Null while a fresh one is being fetched.
+  const [receiveTarget, setReceiveTarget] = useState<{
+    walletId: string;
+    index: number;
+    gapLimitReached: boolean;
+  } | null>(null);
+  const [receiveError, setReceiveError] = useState<string | null>(null);
+  const [replacedUsedIdx, setReplacedUsedIdx] = useState<number | null>(null);
+  const receiveRequestRef = useRef(0);
   const [manualSyncing, setManualSyncing] = useState(false);
 
   useEffect(() => {
@@ -351,7 +405,6 @@ export function WalletTab({
   const immatureGrains = activeWallet?.immatureBalanceGrains ?? '0';
   const hasImmature = BigInt(immatureGrains) > 0n;
   const unit = metadata.unit;
-  const primaryAddress = activeWallet?.primaryAddress ?? '';
   const isSyncing = manualSyncing || Boolean(activeWalletSync?.syncing);
   const history = activeWalletSync?.history ?? [];
   const [exportingCsv, setExportingCsv] = useState(false);
@@ -385,34 +438,88 @@ export function WalletTab({
     }
   }, [activeWallet, exportingCsv, pushToast]);
 
-  const receiveAddresses = useMemo(() => {
-    const list = (activeWallet?.addresses ?? []).filter((a) => a.kind === 'receive');
-    if (list.length > 0) return list;
-    if (!primaryAddress) return [];
-    return [
-      {
-        index: 0,
-        kind: 'receive' as const,
-        addressHashHex: '',
-        pubkeyHex: '',
-        address: primaryAddress,
-        createdAt: activeWallet?.createdAt ?? 0,
-      },
-    ];
-  }, [activeWallet, primaryAddress]);
+  const network = metadata.network;
+  const receiveAddresses = useMemo(
+    () =>
+      (activeWallet?.addresses ?? [])
+        .filter((a) => a.kind === 'receive')
+        .map((record) => ({ record, status: receiveAddressStatus(record, network) }))
+        .sort((a, b) => b.record.index - a.record.index),
+    [activeWallet, network],
+  );
+  const usedAddressCount = receiveAddresses.filter((a) => a.status === 'used').length;
+  const activeWalletId = activeWallet?.id;
+  const shownReceive =
+    receiveTarget && receiveTarget.walletId === activeWalletId
+      ? (receiveAddresses.find((a) => a.record.index === receiveTarget.index) ?? null)
+      : null;
 
-  const activeReceiveRecord =
-    receiveAddresses.find((a) => a.index === selectedReceiveIdx) ??
-    receiveAddresses[receiveAddresses.length - 1] ??
-    receiveAddresses[0] ??
-    null;
+  const loadFreshAddress = useCallback(
+    async (skipIndex?: number) => {
+      if (!activeWalletId) return;
+      const requestId = ++receiveRequestRef.current;
+      setReceiveTarget(null);
+      setReceiveError(null);
+      setReplacedUsedIdx(null);
+      try {
+        const res = await walletClient.getReceiveAddress({ walletId: activeWalletId, skipIndex });
+        if (requestId !== receiveRequestRef.current) return;
+        onStatusChange(res.status);
+        setReceiveTarget({
+          walletId: activeWalletId,
+          index: res.address.index,
+          gapLimitReached: res.gapLimitReached,
+        });
+      } catch (err) {
+        if (requestId !== receiveRequestRef.current) return;
+        setReceiveError(err instanceof Error ? err.message : 'Could not get an address');
+      }
+    },
+    [activeWalletId, onStatusChange],
+  );
 
-  useEffect(() => {
-    const latest = receiveAddresses[receiveAddresses.length - 1];
-    if (latest && !receiveAddresses.some((a) => a.index === selectedReceiveIdx)) {
-      setSelectedReceiveIdx(latest.index);
+  function openReceive() {
+    setRevealReceiveInModal(false);
+    setReceiveOpen(true);
+    void loadFreshAddress();
+    if (activeWalletId) {
+      // Catch any payment that arrived since the last poll.
+      void walletClient.syncWallet({ walletId: activeWalletId, background: true }).catch(() => {
+        // Errors surface through the STATE_CHANGED snapshot.
+      });
     }
-  }, [receiveAddresses, selectedReceiveIdx]);
+  }
+
+  function openSharedAddress(index: number) {
+    if (!activeWalletId) return;
+    receiveRequestRef.current += 1;
+    setRevealReceiveInModal(false);
+    setReceiveError(null);
+    setReplacedUsedIdx(null);
+    setReceiveTarget({ walletId: activeWalletId, index, gapLimitReached: false });
+    setReceiveOpen(true);
+  }
+
+  function markShownAddressShared() {
+    if (!shownReceive || !activeWalletId) return;
+    void walletClient
+      .markAddressShared({ walletId: activeWalletId, index: shownReceive.record.index })
+      .then(onStatusChange)
+      .catch((err: unknown) => {
+        pushToast(
+          `Couldn't mark the address as shared: ${err instanceof Error ? err.message : String(err)}`,
+          'danger',
+        );
+      });
+  }
+
+  // Replace the address on screen as soon as a payment to it shows up.
+  const shownUsedIdx =
+    receiveOpen && shownReceive?.status === 'used' ? shownReceive.record.index : null;
+  useEffect(() => {
+    if (shownUsedIdx === null) return;
+    void loadFreshAddress().then(() => setReplacedUsedIdx(shownUsedIdx));
+  }, [shownUsedIdx, loadFreshAddress]);
 
   // Pick up scanned QR payload handed off by src/scanner/scanner.ts via storage.session
   const consumeScannedQr = useCallback(async () => {
@@ -612,24 +719,6 @@ export function WalletTab({
       pushToast(err instanceof Error ? err.message : 'Rename failed', 'danger');
     } finally {
       setRenameBusy(false);
-    }
-  }
-
-  async function handleDeriveNextReceive() {
-    if (!activeWallet) return;
-    setDerivingAddress(true);
-    try {
-      const res = await walletClient.deriveNextAddress({
-        walletId: activeWallet.id,
-        kind: 'receive',
-      });
-      onStatusChange(res.status);
-      setSelectedReceiveIdx(res.address.index);
-      pushToast(`Derived receive address #${res.address.index}`, 'success');
-    } catch (err) {
-      pushToast(err instanceof Error ? err.message : 'Failed to derive address', 'danger');
-    } finally {
-      setDerivingAddress(false);
     }
   }
 
@@ -848,8 +937,6 @@ export function WalletTab({
     node.state === 'connected' &&
     !sendingTx;
 
-  const activeAddressValue = activeReceiveRecord?.address || primaryAddress;
-
   return (
     <div ref={rootRef} className="space-y-5">
       {/* Zero-height sticky compact mini bar overlay (never mutates scrollHeight) */}
@@ -916,10 +1003,7 @@ export function WalletTab({
                   tabIndex={heroCollapsed ? 0 : -1}
                   aria-label="Receive"
                   title="Receive"
-                  onClick={() => {
-                    setRevealReceiveInModal(false);
-                    setReceiveOpen(true);
-                  }}
+                  onClick={openReceive}
                   className="mill-btn-primary mill-tactile inline-flex h-7 w-7 items-center justify-center rounded-[var(--radius-control)] border cursor-pointer"
                 >
                   <ArrowDownLeft className="h-3.5 w-3.5 shrink-0" />
@@ -1112,10 +1196,7 @@ export function WalletTab({
               variant="primary"
               size="lg"
               tabIndex={heroCollapsed ? -1 : 0}
-              onClick={() => {
-                setRevealReceiveInModal(false);
-                setReceiveOpen(true);
-              }}
+              onClick={openReceive}
             >
               <ArrowDownLeft className="h-4 w-4 shrink-0" />
               <span>Receive</span>
@@ -1273,6 +1354,14 @@ export function WalletTab({
               >
                 {receiveAddresses.length}
               </span>
+              {usedAddressCount > 0 ? (
+                <span
+                  className="font-mono text-[10px] whitespace-nowrap"
+                  style={{ color: 'var(--text-subtle)' }}
+                >
+                  {usedAddressCount} used
+                </span>
+              ) : null}
             </div>
 
             <div className="flex shrink-0 items-center gap-1.5">
@@ -1296,53 +1385,73 @@ export function WalletTab({
           <div className="mill-collapse" data-open={addressesOpen ? 'true' : 'false'}>
             <div className="mill-collapse-inner">
               <div className="space-y-2 pt-2.5">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="min-w-0 flex-1">
-                    <HiddenValue
-                      hidden={metadata.hideBalances}
-                      size="sm"
-                      grains={5}
-                      label="Hidden address"
-                      className="block max-w-full"
-                    >
-                      <code
-                        className="block truncate font-mono text-xs select-text cursor-text"
-                        style={{ color: 'var(--text-strong)' }}
-                        title={activeAddressValue}
+                <div className="max-h-52 overflow-y-auto">
+                  {receiveAddresses.map(({ record, status: addressStatus }) => (
+                    <div key={record.index} className="flex h-8 items-center gap-2">
+                      <span
+                        className="w-7 shrink-0 font-mono text-[10px]"
+                        style={{ color: 'var(--text-subtle)' }}
                       >
-                        {activeAddressValue || 'No address derived'}
-                      </code>
-                    </HiddenValue>
-                  </div>
-                  {activeAddressValue ? (
-                    <CopyButton
-                      value={activeAddressValue}
-                      label="Copy address"
-                      compact
-                      onCopied={() => pushToast('Bech32m address copied', 'success')}
-                    />
-                  ) : null}
+                        #{record.index}
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <HiddenValue
+                          hidden={metadata.hideBalances}
+                          size="sm"
+                          grains={4}
+                          label="Hidden address"
+                          className="block max-w-full"
+                        >
+                          <code
+                            className="block truncate font-mono text-[11px]"
+                            style={{
+                              color:
+                                addressStatus === 'used'
+                                  ? 'var(--text-subtle)'
+                                  : 'var(--text-strong)',
+                            }}
+                            title={record.address}
+                          >
+                            {shortHash(record.address, 12, 8)}
+                          </code>
+                        </HiddenValue>
+                      </div>
+                      <AddressStatusChip status={addressStatus} />
+                      <span className="flex w-7 shrink-0 justify-end">
+                        {addressStatus === 'used' ? (
+                          <a
+                            href={explorerAddressUrl(record.address)}
+                            target="_blank"
+                            rel="noreferrer"
+                            aria-label={`View address #${record.index} in Scruple Explorer`}
+                            title="View in Scruple Explorer"
+                            className="mill-icon-btn mill-icon-btn-quiet inline-flex h-6 w-6 items-center justify-center rounded-[var(--radius-chip)] border"
+                          >
+                            <ExternalLink className="h-3 w-3" />
+                          </a>
+                        ) : addressStatus === 'shared' ? (
+                          <button
+                            type="button"
+                            onClick={() => openSharedAddress(record.index)}
+                            aria-label={`Show address #${record.index} again`}
+                            title="Show this address again"
+                            className="mill-icon-btn mill-icon-btn-quiet inline-flex h-6 w-6 items-center justify-center rounded-[var(--radius-chip)] border cursor-pointer"
+                          >
+                            <QrCode className="h-3 w-3" />
+                          </button>
+                        ) : null}
+                      </span>
+                    </div>
+                  ))}
                 </div>
-
-                <div
-                  className="flex items-center justify-between text-[11px]"
-                  style={{ color: 'var(--text-subtle)' }}
+                <button
+                  type="button"
+                  onClick={openReceive}
+                  className="text-[11px] font-medium cursor-pointer hover:underline"
+                  style={{ color: 'var(--accent-strong)' }}
                 >
-                  <span className="font-mono text-[10px]">
-                    Active #{activeReceiveRecord?.index ?? 0}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setRevealReceiveInModal(false);
-                      setReceiveOpen(true);
-                    }}
-                    className="font-medium cursor-pointer hover:underline"
-                    style={{ color: 'var(--accent-strong)' }}
-                  >
-                    Manage addresses
-                  </button>
-                </div>
+                  Get a new address
+                </button>
               </div>
             </div>
           </div>
@@ -1480,162 +1589,155 @@ export function WalletTab({
         )}
       </section>
 
-      {/* Receive & HD Address Manager Modal */}
+      {/* Receive modal: always opens on an address that hasn't been used or shared */}
       <Modal
         open={receiveOpen}
         title="Receive Scruple (℈ XSL)"
         onClose={() => {
+          receiveRequestRef.current += 1;
           setReceiveOpen(false);
           setRevealReceiveInModal(false);
         }}
       >
         {(() => {
+          if (receiveError) {
+            return (
+              <div className="space-y-3">
+                <ErrorText>{receiveError}</ErrorText>
+                <Button variant="secondary" size="sm" onClick={() => void loadFreshAddress()}>
+                  Try again
+                </Button>
+              </div>
+            );
+          }
+          if (!shownReceive || shownReceive.status === 'used') {
+            return (
+              <div className="flex h-[280px] items-center justify-center">
+                <LoadingPill label="Getting a new address…" />
+              </div>
+            );
+          }
+
+          const { record, status: addressStatus } = shownReceive;
           const maskReceiveAddress = metadata.hideBalances && !revealReceiveInModal;
+          const unchecked = !activeWalletSync?.syncedAt || Boolean(activeWalletSync.error);
+          let note: string;
+          if (receiveTarget?.gapLimitReached) {
+            note = `You have ${RECEIVE_GAP_LIMIT} shared addresses with no payment yet, so this is the oldest one again. Going past ${RECEIVE_GAP_LIMIT} could hide payments when you restore from your recovery phrase.`;
+          } else if (addressStatus === 'shared') {
+            note = 'You’ve shared this address. It still works, but use a new one for anyone else.';
+          } else if (unchecked) {
+            note = 'Not shared from this wallet. Mill hasn’t checked it for past payments yet.';
+          } else {
+            note = 'Never used. Once you copy it or it’s paid, Receive shows a new one.';
+          }
+
           return (
-            <div className="space-y-3">
-              <div className="flex flex-col items-center gap-2.5">
-                {maskReceiveAddress ? (
-                  <div
-                    className="rounded-[var(--radius-inset)] border p-3"
-                    style={{
-                      backgroundColor: 'var(--surface-card)',
-                      borderColor: 'var(--border-default)',
-                    }}
-                  >
-                    <div className="flex h-[168px] w-[168px] flex-col items-center justify-center gap-2.5 text-center">
-                      <HiddenValue hidden size="lg" grains={4} label="Hidden receive QR code">
-                        <span />
-                      </HiddenValue>
-                      <p className="text-[11px] font-medium" style={{ color: 'var(--text-secondary)' }}>
-                        Address hidden
-                      </p>
-                      <Button
-                        variant="secondary"
-                        size="sm"
-                        onClick={() => setRevealReceiveInModal(true)}
-                      >
-                        <Eye className="h-3.5 w-3.5" />
-                        <span>Reveal</span>
-                      </Button>
-                    </div>
-                  </div>
-                ) : (
-                  <QrDisplay
-                    value={activeReceiveRecord?.address || primaryAddress || 'scruple:'}
-                    logo
-                    label="Receive address QR code"
-                  />
-                )}
+            <div className="flex flex-col items-center gap-2.5">
+              {replacedUsedIdx !== null ? (
+                <p
+                  role="status"
+                  className="w-full rounded-[var(--radius-control)] px-2.5 py-1.5 text-center text-[11px] font-medium"
+                  style={{ backgroundColor: 'var(--success-soft)', color: 'var(--success-text)' }}
+                >
+                  Address #{replacedUsedIdx} has been used. Here’s a new one.
+                </p>
+              ) : null}
 
-                {metadata.hideBalances && revealReceiveInModal ? (
-                  <button
-                    type="button"
-                    onClick={() => setRevealReceiveInModal(false)}
-                    className="inline-flex items-center gap-1 text-[11px] font-medium underline-offset-2 hover:underline cursor-pointer"
-                    style={{ color: 'var(--text-subtle)' }}
-                  >
-                    <EyeOff className="h-3 w-3" />
-                    <span>Hide address again</span>
-                  </button>
-                ) : null}
-
+              {maskReceiveAddress ? (
                 <div
-                  className="flex w-full items-center justify-center rounded-[var(--radius-control)] border p-2.5 text-center"
+                  className="rounded-[var(--radius-inset)] border p-3"
                   style={{
-                    backgroundColor: 'var(--surface-soft)',
+                    backgroundColor: 'var(--surface-card)',
                     borderColor: 'var(--border-default)',
                   }}
                 >
-                  <HiddenValue
-                    hidden={maskReceiveAddress}
-                    size="sm"
-                    grains={6}
-                    label="Hidden address"
-                    className="max-w-full"
-                  >
-                    <code
-                      className="block break-all font-mono text-[11px] select-all cursor-text"
-                      style={{ color: 'var(--text-strong)' }}
+                  <div className="flex h-[168px] w-[168px] flex-col items-center justify-center gap-2.5 text-center">
+                    <HiddenValue hidden size="lg" grains={4} label="Hidden receive QR code">
+                      <span />
+                    </HiddenValue>
+                    <p className="text-[11px] font-medium" style={{ color: 'var(--text-secondary)' }}>
+                      Address hidden
+                    </p>
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => setRevealReceiveInModal(true)}
                     >
-                      {activeReceiveRecord?.address || primaryAddress}
-                    </code>
-                  </HiddenValue>
+                      <Eye className="h-3.5 w-3.5" />
+                      <span>Reveal</span>
+                    </Button>
+                  </div>
                 </div>
+              ) : (
+                <QrDisplay value={record.address} logo label="Receive address QR code" />
+              )}
 
-                <div className="flex w-full items-center justify-between gap-2">
-                  <CopyButton
-                    value={activeReceiveRecord?.address || primaryAddress}
-                    label="Copy Bech32m"
-                    onCopied={() => pushToast('Address copied to clipboard', 'success')}
-                  />
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    loading={derivingAddress}
-                    onClick={() => void handleDeriveNextReceive()}
-                  >
-                    <Plus className="h-3.5 w-3.5" />
-                    <span>New Address</span>
-                  </Button>
-                </div>
-              </div>
-
-              {derivingAddress ? (
-                <div className="flex justify-center">
-                  <LoadingPill label="Deriving SQIsign L1 key…" />
-                </div>
+              {metadata.hideBalances && revealReceiveInModal ? (
+                <button
+                  type="button"
+                  onClick={() => setRevealReceiveInModal(false)}
+                  className="inline-flex items-center gap-1 text-[11px] font-medium underline-offset-2 hover:underline cursor-pointer"
+                  style={{ color: 'var(--text-subtle)' }}
+                >
+                  <EyeOff className="h-3 w-3" />
+                  <span>Hide address again</span>
+                </button>
               ) : null}
 
-              <div className="space-y-1.5">
-                <p className="text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>
-                  Derived receive addresses
-                </p>
-                <div className="max-h-36 space-y-1 overflow-y-auto pr-0.5">
-                  {receiveAddresses.map((rec) => {
-                    const selected = rec.index === activeReceiveRecord?.index;
-                    return (
-                      <button
-                        key={rec.index}
-                        type="button"
-                        onClick={() => setSelectedReceiveIdx(rec.index)}
-                        className="mill-tactile flex w-full items-center justify-between gap-2 rounded-[var(--radius-control)] border px-2.5 py-1.5 text-left transition-colors cursor-pointer"
-                        style={{
-                          backgroundColor: selected ? 'var(--accent-soft)' : 'var(--surface-soft)',
-                          borderColor: selected ? 'var(--accent-border)' : 'var(--border-default)',
-                        }}
-                      >
-                        <span
-                          className="shrink-0 font-mono text-[10px] font-semibold"
-                          style={{ color: selected ? 'var(--accent-strong)' : 'var(--text-subtle)' }}
-                        >
-                          #{rec.index}
-                        </span>
-                        <div className="min-w-0 flex-1">
-                          <HiddenValue
-                            hidden={maskReceiveAddress}
-                            size="sm"
-                            grains={4}
-                            label="Hidden address"
-                            className="block max-w-full"
-                          >
-                            <code
-                              className="block truncate font-mono text-[10px]"
-                              style={{ color: 'var(--text-strong)' }}
-                            >
-                              {rec.address}
-                            </code>
-                          </HiddenValue>
-                        </div>
-                        {selected ? (
-                          <CheckCircle2
-                            className="h-3.5 w-3.5 shrink-0"
-                            style={{ color: 'var(--accent-strong)' }}
-                          />
-                        ) : null}
-                      </button>
-                    );
-                  })}
+              <div
+                className="flex w-full items-center justify-center rounded-[var(--radius-control)] border p-2.5 text-center"
+                style={{
+                  backgroundColor: 'var(--surface-soft)',
+                  borderColor: 'var(--border-default)',
+                }}
+              >
+                <HiddenValue
+                  hidden={maskReceiveAddress}
+                  size="sm"
+                  grains={6}
+                  label="Hidden address"
+                  className="max-w-full"
+                >
+                  <code
+                    className="block break-all font-mono text-[11px] select-all cursor-text"
+                    style={{ color: 'var(--text-strong)' }}
+                    onCopy={markShownAddressShared}
+                  >
+                    {record.address}
+                  </code>
+                </HiddenValue>
+              </div>
+
+              <div className="w-full space-y-1 text-center">
+                <div className="flex items-center justify-center gap-1.5">
+                  <span className="font-mono text-[10px]" style={{ color: 'var(--text-subtle)' }}>
+                    #{record.index}
+                  </span>
+                  <AddressStatusChip status={addressStatus} />
                 </div>
+                <p className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>
+                  {note}
+                </p>
+              </div>
+
+              <div className="flex w-full items-center justify-between gap-2">
+                <CopyButton
+                  value={record.address}
+                  label="Copy address"
+                  onCopied={() => {
+                    markShownAddressShared();
+                    pushToast('Address copied to clipboard', 'success');
+                  }}
+                />
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => void loadFreshAddress(record.index)}
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  <span>New address</span>
+                </Button>
               </div>
             </div>
           );

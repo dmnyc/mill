@@ -350,6 +350,19 @@ export type EngineRequest =
         kind?: 'receive' | 'change';
       };
     }
+  | {
+      /** Address for the Receive screen: never used and never shared, where possible. */
+      type: 'WALLET_RECEIVE_ADDRESS';
+      payload?: {
+        walletId?: string;
+        /** Mark this index as shared first, so a different address comes back. */
+        skipIndex?: number;
+      };
+    }
+  | {
+      type: 'WALLET_MARK_ADDRESS_SHARED';
+      payload: { walletId?: string; index: number };
+    }
   | { type: 'WALLET_EXPORT_WORDS'; payload?: { walletId?: string } }
   | { type: 'WALLET_MARK_BACKED_UP'; payload?: { walletId?: string } }
   | { type: 'WALLET_RENAME'; payload: { walletId: string; name: string } }
@@ -576,6 +589,13 @@ export interface EngineResponseMap {
     status: EngineStatusSnapshot;
     address: DerivedAddressRecord;
   };
+  WALLET_RECEIVE_ADDRESS: {
+    status: EngineStatusSnapshot;
+    address: DerivedAddressRecord;
+    /** Every address inside the gap limit is already shared, so this one is a repeat. */
+    gapLimitReached: boolean;
+  };
+  WALLET_MARK_ADDRESS_SHARED: EngineStatusSnapshot;
   WALLET_EXPORT_WORDS: {
     walletId: string;
     words: string[];

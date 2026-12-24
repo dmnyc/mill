@@ -16,6 +16,7 @@ import {
   type SettingsPatch,
 } from '../engine/protocol';
 import { getRuntime, getWindows, hasExtensionRuntime } from '../lib/ext';
+import { pickReceiveIndex } from '../lib/receive-addresses';
 import { buildDevGalleryState, type DevGalleryState } from './dev-gallery-fixture';
 import type {
   PendingNostrPromptView,
@@ -471,6 +472,14 @@ class ExtensionWalletClient {
     return this.request({ type: 'WALLET_NEXT_ADDRESS', payload });
   }
 
+  getReceiveAddress(payload?: { walletId?: string; skipIndex?: number }) {
+    return this.request({ type: 'WALLET_RECEIVE_ADDRESS', payload });
+  }
+
+  markAddressShared(payload: { walletId?: string; index: number }) {
+    return this.request({ type: 'WALLET_MARK_ADDRESS_SHARED', payload });
+  }
+
   exportRecoveryWords(walletId?: string) {
     return this.request({ type: 'WALLET_EXPORT_WORDS', payload: { walletId } });
   }
@@ -812,6 +821,7 @@ const previewFallbackClient = (() => {
               pubkeyHex: '00'.repeat(83),
               address: addr,
               createdAt: now,
+              sharedOn: {},
             },
           ],
           nextReceiveIndex: 2,
@@ -894,6 +904,7 @@ const previewFallbackClient = (() => {
               pubkeyHex: '00'.repeat(83),
               address: addr,
               createdAt: now,
+              sharedOn: {},
             },
           ],
           nextReceiveIndex: 2,
@@ -945,6 +956,56 @@ const previewFallbackClient = (() => {
         return {
           status: structuredClone(snapshot),
           address: structuredClone(derived),
+        } as EngineResponseMap[R['type']];
+      }
+      case 'WALLET_RECEIVE_ADDRESS':
+      case 'WALLET_MARK_ADDRESS_SHARED': {
+        const walletId = req.payload?.walletId ?? snapshot.activeWallet?.id;
+        const network = snapshot.metadata.network;
+        const markIndex =
+          req.type === 'WALLET_RECEIVE_ADDRESS' ? req.payload?.skipIndex : req.payload.index;
+        const current = snapshot.wallets.find((w) => w.id === walletId);
+        if (!current) throw new Error('No active wallet');
+        const target = {
+          ...current,
+          addresses: current.addresses.map((a) =>
+            a.index === markIndex
+              ? { ...a, sharedOn: { ...a.sharedOn, [network]: Date.now() } }
+              : a,
+          ),
+        };
+        const pick = pickReceiveIndex(target.addresses, network);
+        if (
+          req.type === 'WALLET_RECEIVE_ADDRESS' &&
+          !target.addresses.some((a) => a.index === pick.index)
+        ) {
+          target.addresses.push({
+            index: pick.index,
+            kind: 'receive',
+            addressHashHex: '00'.repeat(32),
+            pubkeyHex: '00'.repeat(83),
+            address: `${previewPrefix(network)}previewidx${pick.index}millscruplehdv1sqisign000000000000000`,
+            createdAt: Date.now(),
+            sharedOn: {},
+          });
+          target.addresses.sort((a, b) => a.index - b.index);
+          target.nextReceiveIndex = Math.max(target.nextReceiveIndex, pick.index + 2);
+        }
+        const wallets = snapshot.wallets.map((w) => (w.id === target.id ? target : w));
+        snapshot = {
+          ...snapshot,
+          activeWallet: snapshot.activeWallet?.id === target.id ? target : snapshot.activeWallet,
+          wallets,
+          metadata: { ...snapshot.metadata, wallets },
+        };
+        const status = structuredClone(snapshot);
+        if (req.type === 'WALLET_MARK_ADDRESS_SHARED') {
+          return status as EngineResponseMap[R['type']];
+        }
+        return {
+          status,
+          address: structuredClone(target.addresses.find((a) => a.index === pick.index)!),
+          gapLimitReached: pick.gapLimitReached,
         } as EngineResponseMap[R['type']];
       }
       case 'WALLET_EXPORT_WORDS': {
