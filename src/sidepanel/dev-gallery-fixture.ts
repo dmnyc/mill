@@ -258,6 +258,8 @@ export function buildDevGalleryState(
         pubkeyHex: '11'.repeat(83),
         address: DEMO_ADDR_0,
         createdAt: now - 14 * day,
+        usedOn: { mainnet: now - 13 * day },
+        sharedOn: { mainnet: now - 14 * day },
       },
       {
         index: 2,
@@ -266,6 +268,8 @@ export function buildDevGalleryState(
         pubkeyHex: '22'.repeat(83),
         address: DEMO_ADDR_2,
         createdAt: now - 9 * day,
+        usedOn: { mainnet: now - 8 * day },
+        sharedOn: { mainnet: now - 9 * day },
       },
       {
         index: 1,
@@ -282,6 +286,7 @@ export function buildDevGalleryState(
         pubkeyHex: '44'.repeat(83),
         address: DEMO_ADDR_4,
         createdAt: now - 1 * day,
+        sharedOn: { mainnet: now - 1 * day },
       },
     ],
     nextReceiveIndex: 6,

@@ -111,12 +111,13 @@ import type {
   WalletUtxoRecord,
 } from './protocol';
 import { WALLET_NAME_MAX_LENGTH } from './protocol';
+import { pickReceiveIndex, RECEIVE_GAP_LIMIT } from '../lib/receive-addresses';
 
 // Unused-address gap per chain (receive / change). A first sync or rescan uses the
 // reference wallet's gap of 20 so a restored phrase finds funds at higher indexes;
 // routine syncs look 10 ahead. Derived lookahead records are cached per session
 // (see derivedAddressCache), so the wider window costs keygen once, not every sync.
-const FULL_RESCAN_GAP_LIMIT = 20;
+const FULL_RESCAN_GAP_LIMIT = RECEIVE_GAP_LIMIT;
 const INCREMENTAL_LOOKAHEAD = 10;
 const MAX_DISCOVERY_PER_CHAIN = 250;
 const DEFAULT_DUST_FLOOR_GRAINS = 5_000n;
@@ -504,6 +505,7 @@ export class MillEngine {
       pubkeyHex: derived0.pubkeyHex,
       address: derived0.address,
       createdAt: ts,
+      sharedOn: {},
     };
 
     // A restored phrase is already written down somewhere; a new one (generated here,
@@ -1004,22 +1006,42 @@ export class MillEngine {
 
         const newSpendableStr = spendableTotal.toString();
         const newImmatureStr = immatureTotal.toString();
+        // The wallet may have changed while this sync waited on the network, so merge into
+        // its current addresses instead of replacing them.
+        const merged = new Map(persistedAddresses.map((a) => [a.index, a] as const));
+        for (const current of wallet.addresses) merged.set(current.index, current);
+        let newlyUsed = false;
+        const mergedAddresses = Array.from(merged.values())
+          .sort((a, b) => a.index - b.index)
+          .map((rec) => {
+            if (
+              rec.usedOn?.[network] !== undefined ||
+              !seenHashes.has(rec.addressHashHex.toLowerCase())
+            ) {
+              return rec;
+            }
+            newlyUsed = true;
+            return { ...rec, usedOn: { ...rec.usedOn, [network]: ts } };
+          });
+        const mergedNextReceive = Math.max(wallet.nextReceiveIndex, nextReceiveIndex);
+        const mergedNextChange = Math.max(wallet.nextChangeIndex, nextChangeIndex);
         const addressesChanged =
-          persistedAddresses.length !== wallet.addresses.length ||
-          nextReceiveIndex !== wallet.nextReceiveIndex ||
-          nextChangeIndex !== wallet.nextChangeIndex;
+          newlyUsed ||
+          mergedAddresses.length !== wallet.addresses.length ||
+          mergedNextReceive !== wallet.nextReceiveIndex ||
+          mergedNextChange !== wallet.nextChangeIndex;
         const balancesChanged =
           wallet.balanceGrains !== newSpendableStr ||
           wallet.immatureBalanceGrains !== newImmatureStr;
 
         if (addressesChanged || balancesChanged) {
-          wallet.addresses = persistedAddresses;
-          wallet.nextReceiveIndex = nextReceiveIndex;
-          wallet.nextChangeIndex = nextChangeIndex;
+          wallet.addresses = mergedAddresses;
+          wallet.nextReceiveIndex = mergedNextReceive;
+          wallet.nextChangeIndex = mergedNextChange;
           wallet.balanceGrains = newSpendableStr;
           wallet.immatureBalanceGrains = newImmatureStr;
-          if (persistedAddresses[0]) {
-            wallet.primaryAddress = persistedAddresses[0].address;
+          if (mergedAddresses[0]) {
+            wallet.primaryAddress = mergedAddresses[0].address;
           }
           if (this.unlockedPayload && this.sessionKey) {
             this.metadata = await this.store.persistUnlockedPayload(
@@ -1040,7 +1062,7 @@ export class MillEngine {
           pendingChangeGrains,
           utxos,
           history,
-          discoveredAddresses: persistedAddresses.length,
+          discoveredAddresses: mergedAddresses.length,
           error: null,
         });
 
@@ -1076,6 +1098,16 @@ export class MillEngine {
         this.activeSyncPromises.delete(wallet.id);
       }
     }
+  }
+
+  private requireUnlockedWallet(walletId?: string): WalletSecretRecord {
+    if (this.getVaultState() !== 'unlocked' || !this.unlockedPayload || !this.sessionKey) {
+      throw new Error('Vault must be unlocked to use receive addresses');
+    }
+    const targetId = walletId ?? this.metadata!.activeWalletId;
+    const wallet = this.unlockedPayload.scrupleWallets.find((w) => w.id === targetId);
+    if (!wallet) throw new Error(`Wallet not found: ${targetId ?? '(none)'}`);
+    return wallet;
   }
 
   private async ensureMasterSeedHex(wallet: WalletSecretRecord): Promise<string> {
@@ -1522,6 +1554,7 @@ export class MillEngine {
           pubkeyHex: derived.pubkeyHex,
           address: derived.address,
           createdAt: ts,
+          sharedOn: {},
         };
 
         wallet.addresses.push(record);
@@ -1543,6 +1576,77 @@ export class MillEngine {
         const status = this.getStatusSnapshot();
         this.emit({ type: 'STATE_CHANGED', snapshot: status });
         return { status, address: record } as EngineResponseMap[R['type']];
+      }
+
+      case 'WALLET_RECEIVE_ADDRESS': {
+        const wallet = this.requireUnlockedWallet(request.payload?.walletId);
+        await this.touchActivity();
+        const ts = this.now();
+        const network = this.metadata!.network;
+
+        const skipIndex = request.payload?.skipIndex;
+        const skipped = wallet.addresses.find(
+          (a) => a.kind === 'receive' && a.index === skipIndex,
+        );
+        if (skipped) skipped.sharedOn = { ...skipped.sharedOn, [network]: ts };
+
+        const { index, gapLimitReached } = pickReceiveIndex(wallet.addresses, network);
+        let derived: DerivedAddressRecord | null = null;
+        if (!wallet.addresses.some((a) => a.index === index)) {
+          const masterSeedHex = await this.ensureMasterSeedHex(wallet);
+          derived = await this.deriveLookaheadRecord(
+            wallet.id,
+            masterSeedHex,
+            index,
+            network,
+            ts,
+          );
+        }
+        if (!this.unlockedPayload || !this.sessionKey) {
+          throw new Error('Vault was locked');
+        }
+        // A sync or a second request may have added the same index while we derived it.
+        let record = wallet.addresses.find((a) => a.index === index);
+        const added = !record;
+        if (!record) {
+          record = { ...derived!, createdAt: ts, sharedOn: {} };
+          wallet.addresses = [...wallet.addresses, record].sort((a, b) => a.index - b.index);
+          wallet.nextReceiveIndex = Math.max(wallet.nextReceiveIndex, index + 2);
+        }
+
+        if (skipped || added) {
+          this.metadata = await this.store.persistUnlockedPayload(
+            this.unlockedPayload,
+            this.sessionKey,
+            ts,
+          );
+        }
+        const status = this.getStatusSnapshot();
+        if (skipped || added) this.emit({ type: 'STATE_CHANGED', snapshot: status });
+        return {
+          status,
+          address: { ...record },
+          gapLimitReached,
+        } as EngineResponseMap[R['type']];
+      }
+
+      case 'WALLET_MARK_ADDRESS_SHARED': {
+        const wallet = this.requireUnlockedWallet(request.payload.walletId);
+        await this.touchActivity();
+        const ts = this.now();
+        const record = wallet.addresses.find(
+          (a) => a.kind === 'receive' && a.index === request.payload.index,
+        );
+        if (!record) throw new Error(`Unknown receive address #${request.payload.index}`);
+        record.sharedOn = { ...record.sharedOn, [this.metadata!.network]: ts };
+        this.metadata = await this.store.persistUnlockedPayload(
+          this.unlockedPayload!,
+          this.sessionKey!,
+          ts,
+        );
+        const status = this.getStatusSnapshot();
+        this.emit({ type: 'STATE_CHANGED', snapshot: status });
+        return status as EngineResponseMap[R['type']];
       }
 
       case 'WALLET_EXPORT_WORDS': {
@@ -3281,6 +3385,7 @@ export class MillEngine {
       pubkeyHex: derived.pubkeyHex,
       address: derived.address,
       createdAt,
+      sharedOn: {},
     };
     this.derivedAddressCache.set(key, rec);
     return { ...rec };

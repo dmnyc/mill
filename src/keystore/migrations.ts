@@ -37,7 +37,13 @@ export interface DerivedAddressRecord {
   pubkeyHex: string;
   address: string;
   createdAt: number;
+  /** When sync first saw activity on this address, per network (epoch ms). */
+  usedOn?: AddressNetworkTimes;
+  /** When this address was last given out, per network (epoch ms). */
+  sharedOn?: AddressNetworkTimes;
 }
+
+export type AddressNetworkTimes = Partial<Record<ScrupleNetwork, number>>;
 
 export interface WalletSecretRecord {
   id: string;
@@ -238,7 +244,21 @@ function normalizeNetwork(raw: unknown): ScrupleNetwork {
   return 'mainnet';
 }
 
-function normalizeDerivedAddresses(raw: unknown, fallbackCreatedAt: number): DerivedAddressRecord[] {
+function normalizeNetworkTimes(raw: unknown): AddressNetworkTimes | null {
+  if (!isRecord(raw)) return null;
+  const out: AddressNetworkTimes = {};
+  for (const network of ['mainnet', 'testnet', 'devnet'] as const) {
+    const at = raw[network];
+    if (typeof at === 'number' && Number.isFinite(at)) out[network] = at;
+  }
+  return out;
+}
+
+function normalizeDerivedAddresses(
+  raw: unknown,
+  fallbackCreatedAt: number,
+  network: ScrupleNetwork,
+): DerivedAddressRecord[] {
   if (!Array.isArray(raw)) return [];
   const out: DerivedAddressRecord[] = [];
   for (const item of raw) {
@@ -252,13 +272,19 @@ function normalizeDerivedAddresses(raw: unknown, fallbackCreatedAt: number): Der
     const addressHashHex = typeof item.addressHashHex === 'string' ? item.addressHashHex : '';
     const pubkeyHex = typeof item.pubkeyHex === 'string' ? item.pubkeyHex : '';
     if (!address) continue;
+    const createdAt = typeof item.createdAt === 'number' ? item.createdAt : fallbackCreatedAt;
+    const usedOn = normalizeNetworkTimes(item.usedOn);
     out.push({
       index,
       kind: item.kind === 'change' || index % 2 === 1 ? 'change' : 'receive',
       addressHashHex,
       pubkeyHex,
       address,
-      createdAt: typeof item.createdAt === 'number' ? item.createdAt : fallbackCreatedAt,
+      createdAt,
+      ...(usedOn ? { usedOn } : {}),
+      // Vaults from before sharing was tracked can't say which addresses were given
+      // out, so assume they all were.
+      sharedOn: normalizeNetworkTimes(item.sharedOn) ?? { [network]: createdAt },
     });
   }
   return out;
@@ -533,7 +559,7 @@ export function migrateWalletSecretRecord(entry: unknown, idx: number): WalletSe
     typeof entry.masterSeedHex === 'string' && /^[0-9a-f]{128}$/i.test(entry.masterSeedHex)
       ? entry.masterSeedHex.toLowerCase()
       : '';
-  const addresses = normalizeDerivedAddresses(entry.addresses, createdAt);
+  const addresses = normalizeDerivedAddresses(entry.addresses, createdAt, network);
   const primaryAddress =
     typeof entry.primaryAddress === 'string' && entry.primaryAddress
       ? entry.primaryAddress
@@ -703,7 +729,11 @@ export function migratePublicMetadata(raw: unknown): PublicMetadata {
         .filter(isRecord)
         .map((w, idx) => {
           const createdAt = typeof w.createdAt === 'number' ? w.createdAt : Date.now();
-          const addresses = normalizeDerivedAddresses(w.addresses, createdAt);
+          const addresses = normalizeDerivedAddresses(
+            w.addresses,
+            createdAt,
+            normalizeNetwork(w.network),
+          );
           const primaryAddress =
             typeof w.primaryAddress === 'string' && w.primaryAddress
               ? w.primaryAddress
