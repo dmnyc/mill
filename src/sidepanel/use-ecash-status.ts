@@ -49,8 +49,8 @@ export function useEcashStatus(walletId: string | null) {
     [walletId, load],
   );
 
-  /** Takes the status a join just returned, which was refreshed as part of joining. */
-  const acceptJoined = useCallback((next: EcashStatus) => {
+  /** Takes the status a join, send or claim just returned. All of them refresh first. */
+  const accept = useCallback((next: EcashStatus) => {
     requestRef.current += 1;
     autoRefreshedRef.current = true;
     setCash(next);
@@ -78,7 +78,7 @@ export function useEcashStatus(walletId: string | null) {
     setError,
     load,
     refresh,
-    acceptJoined,
+    accept,
     refreshing: requesting || Boolean(cash?.federations.some((f) => f.refreshing)),
   };
 }

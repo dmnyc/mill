@@ -13,23 +13,35 @@ First slice of Mill's SIP-0002 eCash support, per [docs/mill-ecash-gap-analysis.
 - **Wallet host** (`host-core.ts`, `host.worker.ts`, `src/offscreen/`, `src/background/ecash-host-launcher.ts`): runs the SDK in a Worker, through an offscreen document on Chrome.
 - **`src/ecash/service.ts`** and the `ECASH_*` engine requests: join, refresh, deposit, send, receive, withdraw and restore, with state encrypted under the vault key.
 - **eCash card and screen** (`src/sidepanel/components/EcashCard.tsx`, `src/sidepanel/screens/EcashScreen.tsx`): the selected wallet's balance on the Wallet screen, which opens a screen to review and join a federation.
+- **Send and Receive** (`src/sidepanel/components/EcashTransfer.tsx`): create a token, claim one by pasting or scanning it, and a list of sent tokens that can be shown again or taken back.
 
 ## Refresh
 
 The same recovery phrase can be open in two apps, and neither sees the other's note counter. Reusing a counter can lose money, so `ECASH_REFRESH` runs three steps per federation, and all of them must succeed:
 
 1. `syncFederation`: current trees and an attested root.
-2. `recoverPending`: marks notes spent elsewhere.
+2. `recoverPending`: finishes sends whose reply was lost and marks notes spent elsewhere.
 3. `restoreFromSeed`: finds notes created elsewhere and moves the counter past them.
 
 It runs on join, on unlock, when the Wallet or eCash screen opens with a balance checked over a minute ago, and from the Refresh button. It also runs before every action that creates notes, and the action stops if it fails. Two apps acting at the same moment can still collide. Closing that gap needs an upstream change.
 
+## Sending without losing the token
+
+A token's secret isn't derived from the recovery phrase, so if it's lost, the money is too. Upstream, the SDK keeps it only in memory until the federation replies. `vendor/patches/scruple-sdk-saved-sends.patch` changes that:
+
+1. The send, with its secret and request ID, is saved before anything is submitted.
+2. If the federation refuses it outright, or it never got that far, the notes go back to the balance.
+3. If the reply is lost, the send stays open and its notes stay reserved. Every refresh, and the background watcher, submits the same request again. The federation answers a repeated request ID with its original reply, for 14 days by default.
+4. If the federation no longer remembers the request, the wallet looks for the send's outputs in the attested note tree.
+5. The send is dropped only when it can't settle: its notes were spent by something else, or the federation refuses it more than 10 minutes after the last attempt with an unknown outcome and a quorum says the notes are unspent.
+6. The SDK keeps the finished token until Mill has stored it in its own encrypted outbox.
+
+Drop the patch once upstream has an equivalent fix.
+
 ## Not exposed in the UI yet
 
-The UI only shows the balance. The engine requests for these exist, but stay out of the UI until:
+The engine requests for these exist, but stay out of the UI until:
 
-- **Receive:** tested on testnet between two apps.
-- **Send:** the SDK saves a sent token before submitting the swap. Today a lost reply can lose the token.
 - **Deposit:** the SDK moves its deposit-key counter forward after a restore. Today it reuses deposit keys.
 - **Withdraw:** ships together with deposit.
 
