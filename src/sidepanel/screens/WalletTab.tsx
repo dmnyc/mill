@@ -54,6 +54,7 @@ import {
   storageSessionRemove,
 } from '../../lib/ext';
 import { BlankSheetPrompt } from '../components/BlankSheetPrompt';
+import { EcashCard } from '../components/EcashCard';
 import { HiddenValue } from '../components/HiddenValue';
 import { WalletSwitcher } from '../components/WalletSwitcher';
 import {
@@ -92,6 +93,7 @@ export interface WalletTabProps {
   onToggleUnit: (unit: DisplayUnit) => void;
   onStatusChange: (next: EngineStatusSnapshot) => void;
   onOpenSettings?: () => void;
+  onOpenEcash: () => void;
   onOpenCoins: () => void;
 }
 
@@ -256,6 +258,7 @@ export function WalletTab({
   onToggleUnit,
   onStatusChange,
   onOpenSettings,
+  onOpenEcash,
   onOpenCoins,
 }: WalletTabProps) {
   const { pushToast } = useToast();
@@ -1259,6 +1262,16 @@ export function WalletTab({
           ) : null}
         </div>
       )}
+
+      {activeWallet ? (
+        <EcashCard
+          key={`${activeWallet.id}|${metadata.network}`}
+          walletId={activeWallet.id}
+          unit={unit}
+          hideBalances={metadata.hideBalances}
+          onOpen={onOpenEcash}
+        />
+      ) : null}
 
       <div>
         {/* Collapsible Receive Addresses — collapsed by default, flat hairline canvas */}

@@ -699,6 +699,7 @@ export function DesignBoard() {
                 onToggleUnit={(unit) => void patchStatus(setWalletStatus, { unit })}
                 onStatusChange={setWalletStatus}
                 onOpenSettings={() => setScreen('settings-explorer')}
+                onOpenEcash={() => {}}
                 onOpenCoins={() => setScreen('coins')}
               />
             </SidePanelFrame>

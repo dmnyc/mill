@@ -34,6 +34,7 @@ import {
   type ScreenId,
 } from './navigation';
 import { CoinsTab } from './screens/CoinsTab';
+import { EcashScreen } from './screens/EcashScreen';
 import { ExplorerTab, getNodeStatusTone } from './screens/ExplorerTab';
 import { NostrTab } from './screens/NostrTab';
 import { OnboardingScreen } from './screens/Onboarding';
@@ -462,8 +463,17 @@ function MillSidePanelShell() {
                   onToggleUnit={(unit) => void handleUpdateSettings({ unit })}
                   onStatusChange={applyStatus}
                   onOpenSettings={() => setActiveTab('settings')}
+                  onOpenEcash={() => setActiveTab('ecash')}
                   onOpenCoins={() => setActiveTab('coins')}
                 />
+              ) : activeTab === 'ecash' ? (
+                <WalletSubscreen
+                  title="eCash"
+                  walletName={status.activeWallet?.name}
+                  onBack={() => setActiveTab('wallet')}
+                >
+                  <EcashScreen key={`${activeWalletId}|${activeNetwork}`} status={status} />
+                </WalletSubscreen>
               ) : activeTab === 'explorer' ? (
                 <ExplorerTab
                   status={status}

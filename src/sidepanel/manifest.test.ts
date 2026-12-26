@@ -34,6 +34,7 @@ describe('Mill manifests and navigation', () => {
   });
 
   it('highlights Wallet on the screens about a wallet', () => {
+    expect(tabForScreen('ecash')).toBe('wallet');
     expect(tabForScreen('coins')).toBe('wallet');
     expect(tabForScreen('explorer')).toBe('explorer');
     expect(tabForScreen('settings')).toBe('settings');
