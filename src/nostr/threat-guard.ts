@@ -23,6 +23,8 @@ const NCRYPTSEC_RE = /\bncryptsec1[02-9ac-hj-np-z]{60,}\b/i;
 // Every variable-length run below is bounded. Unbounded `*` runs after a repeated
 // literal (`javascript:`, `bunker://`) backtrack quadratically on crafted input, and a
 // page can feed arbitrary content here through signEvent before any prompt is shown.
+// SIP-0002 bearer eCash token: whoever reads it can spend it.
+const SCASH_TOKEN_RE = /(?:^|[^A-Za-z0-9_-])scashA[A-Za-z0-9_-]{40,8192}/;
 const BUNKER_SECRET_RE = /bunker:\/\/[0-9a-f]{64}[^\s"'<>]{0,512}?[?&]secret=[^\s"'<>&]+/i;
 
 const JS_URI_EXEC_RE =
@@ -67,6 +69,15 @@ export function detectSensitiveSecrets(text: string): string[] {
     found.push('a NIP-46 remote signer secret (bunker://)');
   }
   return found;
+}
+
+/**
+ * Detect raw `scashA...` bearer eCash tokens. Kept separate from
+ * {@link detectSensitiveSecrets}: sending a token inside an encrypted DM is a normal way
+ * to pay someone, but a token in a signed (public) event can be spent by anyone.
+ */
+export function detectBearerEcashToken(text: string): boolean {
+  return !!text && SCASH_TOKEN_RE.test(text);
 }
 
 /**
@@ -163,6 +174,9 @@ export function inspectUnsignedEvent(event: UnsignedNostrEvent): NostrSecurityAl
     }
     for (const label of detectSensitiveSecrets(field)) {
       secretLabels.add(label);
+    }
+    if (detectBearerEcashToken(field)) {
+      secretLabels.add('a bearer eCash token (scashA…) that anyone who sees it can spend');
     }
   }
 

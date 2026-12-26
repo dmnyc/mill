@@ -1,6 +1,7 @@
 import { MillEngine } from '../engine/engine-core';
 import {
   AUTO_LOCK_ALARM_NAME,
+  ECASH_WATCH_ALARM_NAME,
   MILL_PROMPT_PORT,
   MILL_UI_PORT,
   NOSTR_RELAX_ALARM_NAME,
@@ -30,6 +31,7 @@ import type {
   PortUiHelloEnvelope,
   PromptBgRequest,
 } from '../provider/prompt-protocol';
+import { browserEcashHostConnector, handleEcashHostPort } from './ecash-host-launcher';
 import { NostrPromptManager } from './nostr-prompt-manager';
 import { validateNostrMessageSender } from './sender-guard';
 import { SCANNED_SECRET_ALARM_NAME, discardExpiredScannedSecret } from '../lib/scanned-secret';
@@ -45,6 +47,7 @@ function broadcastEventToUi(event: EngineEvent): void {
     lastStatusSnapshot = event.snapshot;
     void updateBadge(event.snapshot);
     void syncAutoLockAlarm(event.snapshot);
+    void syncEcashWatchAlarm(event.snapshot);
   }
   promptManager.handleEngineEvent(event);
 
@@ -104,6 +107,22 @@ async function syncAutoLockAlarm(snapshot: EngineStatusSnapshot): Promise<void> 
   }
 }
 
+/** Keep the eCash watcher (mint/melt polling, queued receives) running only while unlocked. */
+async function syncEcashWatchAlarm(snapshot: EngineStatusSnapshot): Promise<void> {
+  const alarms = getAlarms();
+  if (!alarms) return;
+  try {
+    if (snapshot.vaultState === 'unlocked') {
+      const existing = await alarms.get(ECASH_WATCH_ALARM_NAME);
+      if (!existing) alarms.create(ECASH_WATCH_ALARM_NAME, { delayInMinutes: 1, periodInMinutes: 1 });
+    } else {
+      await alarms.clear(ECASH_WATCH_ALARM_NAME);
+    }
+  } catch {
+    // Ignore alarm errors during teardown.
+  }
+}
+
 async function ensureRelaxAlarm(): Promise<void> {
   const alarms = getAlarms();
   if (!alarms) return;
@@ -121,7 +140,7 @@ async function ensureEngine(): Promise<MillEngine> {
   if (engineInstance) return engineInstance;
   if (!engineInitPromise) {
     engineInitPromise = (async () => {
-      const engine = new MillEngine();
+      const engine = new MillEngine({ ecashHostConnector: browserEcashHostConnector });
       engine.subscribe((event) => {
         broadcastEventToUi(event);
       });
@@ -223,6 +242,7 @@ function attachUiPort(port: chrome.runtime.Port): void {
           lastStatusSnapshot = snapshot;
           void updateBadge(snapshot);
           void syncAutoLockAlarm(snapshot);
+          void syncEcashWatchAlarm(snapshot);
         }
         const response: PortResponseEnvelope = {
           kind: 'response',
@@ -320,6 +340,7 @@ function setupBackgroundListeners(): void {
   }
 
   runtime?.onConnect.addListener((port) => {
+    if (handleEcashHostPort(port)) return;
     if (port.name === MILL_UI_PORT) {
       attachUiPort(port);
     } else if (port.name === MILL_PROMPT_PORT) {
@@ -373,6 +394,10 @@ function setupBackgroundListeners(): void {
   alarms?.onAlarm.addListener((alarm) => {
     if (alarm.name === AUTO_LOCK_ALARM_NAME) {
       void dispatchToEngine({ type: 'VAULT_AUTO_LOCK_CHECK' }).catch(() => {});
+      return;
+    }
+    if (alarm.name === ECASH_WATCH_ALARM_NAME) {
+      void dispatchToEngine({ type: 'ECASH_WATCH_TICK' }).catch(() => {});
       return;
     }
     if (alarm.name === SCANNED_SECRET_ALARM_NAME) {
