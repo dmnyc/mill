@@ -73,6 +73,16 @@ export async function startMockMint(
   const pendingNullifiers = new Set<string>();
   const hintsStore: Array<{ tag: string; tree_id: number; leaf_index: number; ciphertext: string }> =
     [];
+  /** Swap replies by request ID, as real mints keep them for 14 days. */
+  const swapReplies = new Map<string, { hash: string; reply: unknown }>();
+  const faults = {
+    /** Settle this many swaps but drop the connection instead of replying. */
+    dropSwapReplies: 0,
+    /** Drop this many swaps before they settle. */
+    dropSwaps: 0,
+    /** Refuse this many swaps as invalid. */
+    refuseSwaps: 0,
+  };
   const mintQuotes = new Map<string, MintQuote>();
   const meltQuotes = new Map<string, MeltQuote>();
   let nextQuoteSeq = 1;
@@ -256,6 +266,33 @@ export async function startMockMint(
 
         if (req.method === 'POST' && url === '/v1/swap') {
           const sreq = JSON.parse(body) as SwapRequest;
+          if (faults.dropSwaps > 0) {
+            faults.dropSwaps--;
+            return req.socket.destroy();
+          }
+          if (faults.refuseSwaps > 0) {
+            faults.refuseSwaps--;
+            return sendJson(400, { code: 1000, detail: 'swap refused' });
+          }
+          const hash = JSON.stringify([
+            sreq.in_tree_id,
+            sreq.out_tree_id,
+            sreq.nullifiers,
+            sreq.out_commitments,
+            sreq.in_lock_hashes,
+            sreq.fee,
+            sreq.bind_digest,
+          ]);
+          const earlier = swapReplies.get(sreq.request_id);
+          if (earlier) {
+            if (faults.dropSwapReplies > 0) {
+              faults.dropSwapReplies--;
+              return req.socket.destroy();
+            }
+            return earlier.hash === hash
+              ? sendJson(200, earlier.reply)
+              : sendJson(409, { code: 4001, detail: 'request_id reused' });
+          }
           // Real Winterfell FRI STARK verification!
           const valid = await verifyStarkProof(
             {
@@ -305,7 +342,7 @@ export async function startMockMint(
           epochId++;
           const snap = await computeTreeSnapshot();
           const sigs = await signEpoch(snap.anchorRoot, snap.leafCount);
-          return sendJson(200, {
+          const reply = {
             request_id: sreq.request_id,
             out_tree_id: sreq.out_tree_id,
             leaf_indices: leafIndices,
@@ -313,7 +350,13 @@ export async function startMockMint(
             epoch_id: epochId,
             epoch_timestamp: epochTimestamp,
             guardian_sigs: sigs,
-          });
+          };
+          swapReplies.set(sreq.request_id, { hash, reply });
+          if (faults.dropSwapReplies > 0) {
+            faults.dropSwapReplies--;
+            return req.socket.destroy();
+          }
+          return sendJson(200, reply);
         }
 
         if (req.method === 'POST' && url === '/v1/melt/quote/xsl') {
@@ -493,5 +536,5 @@ export async function startMockMint(
   };
   fedInfo = { ...baseInfo, federation_id: await computeFederationId(baseInfo) };
 
-  return { server, baseUrl, fedInfo, requests };
+  return { server, baseUrl, fedInfo, requests, faults, swapReplies };
 }

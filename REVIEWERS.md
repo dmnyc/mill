@@ -109,7 +109,7 @@ transaction signing. Its dependencies (including `sqisign-rs`) are pinned in
 eCash (SIP-0002) uses `@scruple/sdk` from
 https://github.com/scruple-money/scruple-ts-sdk. The SDK isn't published to npm,
 so its ESM build and WebAssembly engine are committed under `vendor/scruple-sdk/`
-(`VENDORED.md` there records the upstream commit and the wasm SHA-256). The SDK
+(`VENDORED.md` there records the upstream commit, the patches and the wasm SHA-256). The SDK
 runs only inside a dedicated Worker, which on Chrome is started by the offscreen
 document `src/offscreen/ecash-host.html`. To rebuild it from the pinned commit:
 
@@ -120,7 +120,8 @@ node scripts/vendor-scruple-sdk.mjs
 shasum -a 256 vendor/scruple-sdk/lib/wasm/scruple_sdk_wasm_bg.wasm   # same hash
 ```
 
-The script clones the SDK, checks out the pinned commit, builds its Rust crate
+The script clones the SDK, checks out the pinned commit, applies the patches in
+`vendor/patches/` (TypeScript only), builds its Rust crate
 (dependencies pinned in its `wasm/Cargo.lock`) and TypeScript, and rewrites
 `vendor/scruple-sdk/`.
 

@@ -13,6 +13,7 @@ import type {
 } from '../../engine/protocol';
 import { formatScruple, XSL_GLYPH, XSL_TICKER, type DisplayUnit } from '../../lib/amount';
 import { requestHostPermissions } from '../../lib/ext';
+import { EcashActions, EcashTransfers, type EcashDialog } from '../components/EcashTransfer';
 import { HiddenValue } from '../components/HiddenValue';
 import { useToast } from '../components/Toast';
 import {
@@ -97,11 +98,14 @@ function JoinFederation({
   network,
   walletId,
   joinedIds,
+  fromToken,
   onJoined,
 }: {
   network: string;
   walletId: string;
   joinedIds: string[];
+  /** The federation behind a token the user wants to claim. */
+  fromToken?: { url: string; federationId: string } | null;
   onJoined: (status: EcashStatus) => void;
 }) {
   const { pushToast } = useToast();
@@ -110,9 +114,11 @@ function JoinFederation({
   const [error, setError] = useState<string | null>(null);
   const [review, setReview] = useState<Review | null>(null);
 
-  const suggestion = KNOWN_FEDERATIONS.find(
-    (f) => f.network === network && !joinedIds.includes(f.federationId),
-  );
+  const suggestion = fromToken
+    ? undefined
+    : KNOWN_FEDERATIONS.find(
+        (f) => f.network === network && !joinedIds.includes(f.federationId),
+      );
 
   // The permission request has to be the first thing a click does, so these handlers start
   // it before awaiting anything else.
@@ -147,6 +153,23 @@ function JoinFederation({
   function reviewSuggestion(known: KnownFederation) {
     const urls = known.guardians.map((g) => g.url);
     void loadReview(urls, requestHostPermissions(urls.map(originPatternFor)), known.federationId);
+  }
+
+  function reviewTokenFederation(source: { url: string; federationId: string }) {
+    const known = KNOWN_FEDERATIONS.find((f) => f.federationId === source.federationId);
+    if (known) return reviewSuggestion(known);
+    let gateway: string;
+    try {
+      gateway = normalizeGatewayUrl(source.url);
+    } catch (err) {
+      setError(messageOf(err, 'This token has an invalid federation URL'));
+      return;
+    }
+    void loadReview(
+      [gateway],
+      requestHostPermissions([originPatternFor(gateway)]),
+      source.federationId,
+    );
   }
 
   function reviewUrl(e: FormEvent) {
@@ -239,6 +262,28 @@ function JoinFederation({
             {busy === 'join' ? 'Joining…' : 'Join federation'}
           </Button>
         </div>
+      </section>
+    );
+  }
+
+  if (fromToken) {
+    return (
+      <section className="mill-hero space-y-3 p-4">
+        <div>
+          <h2 className="mill-section-title">The token’s federation</h2>
+          <p className="mt-1 text-[11px] leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
+            {hostOf(fromToken.url)} issued this token. Your browser will ask to let Mill contact it.
+            You’ll see its guardians before you join.
+          </p>
+        </div>
+        {error ? <ErrorText>{error}</ErrorText> : null}
+        <Button
+          size="sm"
+          loading={busy === 'review'}
+          onClick={() => reviewTokenFederation(fromToken)}
+        >
+          Review federation
+        </Button>
       </section>
     );
   }
@@ -418,9 +463,11 @@ export interface EcashScreenProps {
 export function EcashScreen({ status }: EcashScreenProps) {
   const { metadata, activeWallet } = status;
   const walletId = activeWallet?.id ?? null;
-  const { cash, error, setError, load, refresh, acceptJoined, refreshing } =
-    useEcashStatus(walletId);
+  const { cash, error, setError, load, refresh, accept, refreshing } = useEcashStatus(walletId);
   const [adding, setAdding] = useState(false);
+  const [dialog, setDialog] = useState<EcashDialog>(null);
+  const [token, setToken] = useState('');
+  const [fromToken, setFromToken] = useState<{ url: string; federationId: string } | null>(null);
 
   if (!walletId) return null;
   if (!cash) {
@@ -444,11 +491,46 @@ export function EcashScreen({ status }: EcashScreenProps) {
       network={metadata.network}
       walletId={walletId}
       joinedIds={federations.map((f) => f.federationId.toLowerCase())}
+      key={fromToken?.federationId ?? 'any'}
+      fromToken={fromToken}
       onJoined={(next) => {
-        acceptJoined(next);
+        accept(next);
         setAdding(false);
+        setFromToken(null);
+        // Back to the token that led here.
+        if (fromToken) setDialog('receive');
       }}
     />
+  );
+  const transfers = (
+    <EcashTransfers
+      cash={cash}
+      walletId={walletId}
+      unit={metadata.unit}
+      hideBalances={metadata.hideBalances}
+      dialog={dialog}
+      onDialog={setDialog}
+      token={token}
+      onToken={setToken}
+      onStatus={accept}
+      onJoin={(federation) => {
+        setDialog(null);
+        setFromToken(federation);
+        setAdding(true);
+      }}
+    />
+  );
+  const cancelToken = (
+    <Button
+      variant="ghost"
+      size="sm"
+      onClick={() => {
+        setFromToken(null);
+        setAdding(false);
+      }}
+    >
+      Not now
+    </Button>
   );
 
   if (federations.length === 0) {
@@ -459,6 +541,14 @@ export function EcashScreen({ status }: EcashScreenProps) {
           eCash this wallet’s recovery phrase already holds.
         </p>
         {join}
+        {fromToken ? (
+          cancelToken
+        ) : (
+          <Button variant="ghost" size="sm" onClick={() => setDialog('receive')}>
+            I have a token to claim
+          </Button>
+        )}
+        {transfers}
       </div>
     );
   }
@@ -510,7 +600,17 @@ export function EcashScreen({ status }: EcashScreenProps) {
               : 'Not fully checked yet'}
         </p>
         {error ? <ErrorText>{error}</ErrorText> : null}
+        <EcashActions canSend={BigInt(cash.totalUnspentGrains) > 0n} onOpen={setDialog} />
       </section>
+
+      {fromToken ? (
+        <>
+          {join}
+          {cancelToken}
+        </>
+      ) : null}
+
+      {transfers}
 
       <div className="border-t" style={{ borderColor: 'var(--divider)' }}>
         {federations.map((f) => (
@@ -526,11 +626,11 @@ export function EcashScreen({ status }: EcashScreenProps) {
       </div>
 
       <p className="text-[11px] leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
-        Mill shows your eCash balance for now. Sending and receiving are coming later. If you use
-        this recovery phrase in another app too, refresh here after using it there.
+        If you use this recovery phrase in another app too, use one app at a time, and refresh here
+        after using it there.
       </p>
 
-      {adding ? (
+      {fromToken ? null : adding ? (
         join
       ) : (
         <Button variant="ghost" size="sm" onClick={() => setAdding(true)}>

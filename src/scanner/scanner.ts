@@ -3,6 +3,7 @@ import { storageSessionSet, type ScannerPurpose } from '../lib/ext';
 import { decodeScannedSeedPhrase } from '../lib/seed-qr';
 import { extractNostrSecretFromText } from '../lib/nostr-secret-import';
 import { parkScannedSecret } from '../lib/scanned-secret';
+import { looksLikeScashToken, normalizeTokenInput } from '../ecash/token';
 import { createDetector } from './detect';
 
 export const STORAGE_KEY_SCANNED_QR = 'mill:scanned_qr';
@@ -65,10 +66,21 @@ const COPY: Record<ScannerPurpose, PurposeCopy> = {
     doneMessage:
       'Recovery phrase handed off to the Mill side panel. It is not shown here. Return to the side panel to finish restoring.',
   },
+  'ecash-token': {
+    title: 'Scan an eCash Token',
+    subtitle: 'A QR code holding a scashA token',
+    mode: 'eCash Token',
+    ready: 'Ready to scan an eCash token (scashA…).',
+    done: 'Token Captured',
+    doneMessage:
+      'Token handed off to the Mill side panel. It is not shown here. Return to the side panel to claim it.',
+  },
 };
 
 function parsePurpose(raw: string | null): ScannerPurpose {
-  return raw === 'nostr-secret' || raw === 'seed-phrase' ? raw : 'scruple-address';
+  return raw === 'nostr-secret' || raw === 'seed-phrase' || raw === 'ecash-token'
+    ? raw
+    : 'scruple-address';
 }
 
 const purpose = parsePurpose(new URLSearchParams(window.location.search).get('purpose'));
@@ -109,6 +121,12 @@ function judge(values: string[]): Verdict | null {
       kind: 'hint',
       message: 'Expected an nsec1…, ncryptsec1… or 64-character hex Nostr key.',
     };
+  }
+
+  if (purpose === 'ecash-token') {
+    const token = values.find(looksLikeScashToken);
+    if (token) return { kind: 'accept', payload: normalizeTokenInput(token) };
+    return { kind: 'hint', message: 'That QR code is not an eCash token.' };
   }
 
   // seed-phrase

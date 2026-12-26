@@ -42,8 +42,6 @@ const LONG_TIMEOUT_TYPES = new Set<EngineRequest['type']>([
   'ECASH_SYNC_FEDERATION',
   'ECASH_MINT_QUOTE',
   'ECASH_MINT_CLAIM',
-  'ECASH_SEND',
-  'ECASH_RECEIVE',
   'ECASH_MELT_QUOTE',
   'ECASH_MELT',
   'ECASH_RESTORE',
@@ -68,6 +66,8 @@ const LONG_TIMEOUT_TYPES = new Set<EngineRequest['type']>([
 const VERY_LONG_TIMEOUT_TYPES = new Set<EngineRequest['type']>([
   'ECASH_JOIN_FEDERATION',
   'ECASH_REFRESH',
+  'ECASH_SEND',
+  'ECASH_RECEIVE',
 ]);
 
 class ExtensionWalletClient {
@@ -511,6 +511,27 @@ class ExtensionWalletClient {
 
   getEcashTipKey(walletId?: string) {
     return this.request({ type: 'ECASH_TIP_KEY', payload: { walletId } });
+  }
+
+  sendEcash(payload: {
+    federationId: string;
+    amountGrains: string;
+    memo?: string;
+    walletId?: string;
+  }) {
+    return this.request({ type: 'ECASH_SEND', payload });
+  }
+
+  inspectEcashToken(payload: { token: string; walletId?: string }) {
+    return this.request({ type: 'ECASH_INSPECT_TOKEN', payload });
+  }
+
+  receiveEcash(payload: { token: string; walletId?: string }) {
+    return this.request({ type: 'ECASH_RECEIVE', payload });
+  }
+
+  dismissSentEcash(payload: { id: string; walletId?: string }) {
+    return this.request({ type: 'ECASH_OUTBOX_DISMISS', payload });
   }
 
   exportRecoveryWords(walletId?: string) {
@@ -1252,8 +1273,12 @@ const previewFallbackClient = (() => {
       case 'ECASH_PREVIEW_FEDERATION':
       case 'ECASH_JOIN_FEDERATION':
       case 'ECASH_TIP_KEY':
+      case 'ECASH_SEND':
+      case 'ECASH_INSPECT_TOKEN':
+      case 'ECASH_RECEIVE':
+      case 'ECASH_OUTBOX_DISMISS':
         if (!import.meta.env.DEV) throw new Error('eCash needs the installed extension');
-        return buildDevEcash(req.type, snapshot.metadata.network) as EngineResponseMap[R['type']];
+        return buildDevEcash(req, snapshot.metadata.network) as EngineResponseMap[R['type']];
       default:
         throw new Error('Unsupported request in wallet-only build');
     }

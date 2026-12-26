@@ -43,6 +43,8 @@ export const ECASH_HOST_METHODS = [
   'claimMintQuote',
   'consolidateNotes',
   'send',
+  'listCompletedSends',
+  'confirmSend',
   'inspectToken',
   'receive',
   'requestMeltQuote',
