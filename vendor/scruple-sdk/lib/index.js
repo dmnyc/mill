@@ -1,7 +1,7 @@
 import { OnChainWallet } from './chunk-G2MMY2VR.js';
 export { DEFAULT_MAX_ONCHAIN_FEE_RATE, OnChainWallet, SINGLE_SIG_AUTH_BYTES, estimateSingleSigTxBytes, outpointKey, outpointWireLength, outputWireLength, selectCoins, varintLength } from './chunk-G2MMY2VR.js';
-import { EcashWallet } from './chunk-XFCVFBXH.js';
-export { BEARER_LOCK_HASH_HEX, CHECKSTATE_PADDING_MULTIPLE, DEFAULT_RESTORE_GAP_LIMIT, EcashWallet, MAX_MINT_RESPONSE_BYTES, MAX_REASONABLE_SWAP_FEE_GRAINS, MAX_SWAP_INPUTS, MAX_SWAP_OUTPUTS, MIN_HTLC_LOCKTIME_MARGIN_SECS, RESTORE_PADDING_MULTIPLE, RESTORE_SAFETY_MARGIN, SUBTREE_BUCKET_SIZE, ScrupleMintClient, verifyHtlcLocktimeMargin } from './chunk-XFCVFBXH.js';
+import { EcashWallet } from './chunk-KRC3YGJT.js';
+export { BEARER_LOCK_HASH_HEX, CHECKSTATE_PADDING_MULTIPLE, DEFAULT_RESTORE_GAP_LIMIT, EcashWallet, MAX_MINT_RESPONSE_BYTES, MAX_REASONABLE_SWAP_FEE_GRAINS, MAX_SWAP_INPUTS, MAX_SWAP_OUTPUTS, MIN_HTLC_LOCKTIME_MARGIN_SECS, RESTORE_PADDING_MULTIPLE, RESTORE_SAFETY_MARGIN, SUBTREE_BUCKET_SIZE, ScrupleMintClient, verifyHtlcLocktimeMargin } from './chunk-KRC3YGJT.js';
 export { ScrupleElectrumClient } from './chunk-BT5QA3B6.js';
 export { MAX_RPC_ADDR_BATCH, MAX_RPC_BODY_BYTES, ScrupleRpcClient } from './chunk-QN6QKQBX.js';
 import './chunk-6MGQ2RMP.js';

@@ -1,0 +1,659 @@
+diff --git a/src/ecash/wallet.ts b/src/ecash/wallet.ts
+index 749adf8..61299f7 100644
+--- a/src/ecash/wallet.ts
++++ b/src/ecash/wallet.ts
+@@ -20,6 +20,7 @@
+  */
+ 
+ import {
++  blake3DomainHash,
+   computeContextSecret,
+   computeHtlcDigest,
+   computeNotePrimitives,
+@@ -71,10 +72,19 @@ import type {
+   MintQuote,
+   PendingMeltRecord,
+   PendingMintQuoteRecord,
++  PendingSendRecord,
+   ReceiveEcashResult,
+   SendEcashResult,
++  SwapRequest,
++  SwapResponse,
+ } from '../types/ecash.js';
+-import { AttestationError, InsufficientFundsError, ScrupleError } from '../types/errors.js';
++import {
++  AttestationError,
++  InsufficientFundsError,
++  MintApiError,
++  MintErrorCode,
++  ScrupleError,
++} from '../types/errors.js';
+ import { ScrupleMintClient } from './mint-client.js';
+ 
+ export const BEARER_LOCK_HASH_HEX = '0'.repeat(64);
+@@ -90,6 +100,18 @@ export const MIN_HTLC_LOCKTIME_MARGIN_SECS = 300n;
+ const MAX_NOTE_AMOUNT_EXCLUSIVE = 1n << 62n;
+ const SUBTREE_SYNC_MAX_ATTEMPTS = 4;
+ const MULTI_INPUT_ROOT_MAX_ATTEMPTS = 3;
++const MAX_TOKEN_MEMO_BYTES = 256;
++/** How long a send with a lost reply is assumed to be possibly still settling at the mint. */
++const SEND_SETTLE_WINDOW_SECS = 600;
++/** The mint looked at the request and refused it, so that submission changed nothing. */
++const REFUSED_CODES: ReadonlySet<number> = new Set([
++  MintErrorCode.INVALID_REQUEST,
++  MintErrorCode.STARK_VERIFICATION_FAILED,
++  MintErrorCode.PROOF_TOO_LARGE,
++  MintErrorCode.BODY_TOO_LARGE,
++  MintErrorCode.LOCK_VERIFICATION_FAILED,
++  MintErrorCode.INVALID_ANCHOR_ROOT,
++]);
+ 
+ export interface EcashWalletOptions {
+   network: NetworkId;
+@@ -157,6 +179,13 @@ interface PersistedEcashState {
+     createdAtUnix: number;
+   }>;
+   htlcSecrets?: Array<Omit<HtlcSecretRecord, 'amountGrains'> & { amountGrains: string }>;
++  pendingSends?: Array<
++    Omit<PendingSendRecord, 'amountGrains' | 'feeGrains' | 'change'> & {
++      amountGrains: string;
++      feeGrains: string;
++      change?: Omit<NonNullable<PendingSendRecord['change']>, 'amount'> & { amount: string };
++    }
++  >;
+ }
+ 
+ /** Verify SIP-0002 §7.1 cross-federation HTLC locktime safety margin. */
+@@ -230,6 +259,7 @@ export class EcashWallet extends TypedEventEmitter<EcashWalletEvents> {
+   private pendingMintQuotes = new Map<string, PendingMintQuoteRecord>();
+   private pendingMelts = new Map<string, PendingMeltRecord>();
+   private htlcSecrets = new Map<string, HtlcSecretRecord>();
++  private pendingSends = new Map<string, PendingSendRecord>();
+   private cachedUserLockKeypair: { pubkeyHex: string; secretKeyHex: string } | null = null;
+ 
+   private constructor(state: PersistedEcashState, options: EcashWalletOptions) {
+@@ -271,6 +301,14 @@ export class EcashWallet extends TypedEventEmitter<EcashWalletEvents> {
+           : undefined,
+       });
+     }
++    for (const s of state.pendingSends ?? []) {
++      this.pendingSends.set(s.requestId, {
++        ...s,
++        amountGrains: BigInt(s.amountGrains),
++        feeGrains: BigInt(s.feeGrains),
++        change: s.change ? { ...s.change, amount: BigInt(s.change.amount) } : undefined,
++      });
++    }
+     for (const h of state.htlcSecrets ?? []) {
+       this.htlcSecrets.set(h.htlcDigestHex.toLowerCase(), {
+         ...h,
+@@ -1175,11 +1213,12 @@ export class EcashWallet extends TypedEventEmitter<EcashWalletEvents> {
+   async send(
+     federationId: string,
+     amountGrains: bigint,
+-    options?: { memo?: string },
++    options?: { memo?: string; requestId?: string },
+   ): Promise<SendEcashResult> {
+     return this.sendLockedInternal(federationId, amountGrains, {
+       lockHashHex: BEARER_LOCK_HASH_HEX,
+       memo: options?.memo,
++      requestId: options?.requestId,
+     });
+   }
+ 
+@@ -1227,9 +1266,19 @@ export class EcashWallet extends TypedEventEmitter<EcashWalletEvents> {
+       lockDescHex?: string;
+       secretHex?: string;
+       memo?: string;
++      requestId?: string;
+     },
+   ): Promise<SendEcashResult> {
+     return this.mutex.run(async () => {
++      const requestId = params.requestId ?? `swap_${randomHex(16)}`;
++      if (this.pendingSends.has(requestId)) {
++        throw new ScrupleError('DUPLICATE_SEND', `Send ${requestId} already exists`);
++      }
++      const memo = params.memo ?? '';
++      // Checked first: a longer memo can't be encoded, and that would only show after the swap.
++      if (new TextEncoder().encode(memo).length > MAX_TOKEN_MEMO_BYTES) {
++        throw new ScrupleError('MEMO_TOO_LONG', `Memo is over ${MAX_TOKEN_MEMO_BYTES} bytes`);
++      }
+       if (amountGrains <= 0n || amountGrains >= MAX_NOTE_AMOUNT_EXCLUSIVE) {
+         throw new ScrupleError('INVALID_AMOUNT', 'Send amount must be in 1..2^62-1 grains');
+       }
+@@ -1239,72 +1288,389 @@ export class EcashWallet extends TypedEventEmitter<EcashWalletEvents> {
+       const totalIn = selected.reduce((acc, n) => acc + n.amount, 0n);
+       const changeGrains = totalIn - amountGrains - fee;
+ 
+-      const outputSpecs: Array<{
+-        amount: bigint;
+-        lockHashHex: string;
+-        lockDescHex?: string;
+-        secretHex?: string;
+-        saveToWallet: boolean;
+-      }> = [
+-        {
+-          amount: amountGrains,
+-          lockHashHex: params.lockHashHex,
+-          lockDescHex: params.lockDescHex,
+-          secretHex: params.secretHex,
+-          saveToWallet: false,
+-        },
+-      ];
++      const outTreeId = rec.info.trees.active_tree_id;
++      const secretHex = params.secretHex ?? randomHex(32);
++      const { noteIdHex } = await computeNotePrimitives({
++        federationId,
++        treeId: outTreeId,
++        amountGrains,
++        lockHashHex: params.lockHashHex,
++        secretHex,
++      });
++
++      let change: PendingSendRecord['change'];
+       if (changeGrains > 0n) {
+-        outputSpecs.push({
++        const hdCounter = await this.allocateNoteCounter(federationId, outTreeId);
++        const derived = await deriveEcashNoteSecret(
++          this.masterSeedHex,
++          federationId,
++          outTreeId,
++          hdCounter,
++        );
++        change = {
+           amount: changeGrains,
+-          lockHashHex: BEARER_LOCK_HASH_HEX,
+-          saveToWallet: true,
+-        });
++          secretHex: derived.secretHex,
++          noteIdHex: derived.noteIdHex,
++          hdCounter,
++          recoveryHint: await encryptRecoveryHint(
++            derived.secretHex,
++            changeGrains,
++            BEARER_LOCK_HASH_HEX,
++          ),
++        };
+       }
+ 
+-      const created = await this.executeInternalSwap(
++      // The recipient's secret exists nowhere else, so it's saved before anything is submitted.
++      this.pendingSends.set(requestId, {
++        requestId,
++        federationId: rec.info.federation_id,
++        inTreeId: treeId,
++        outTreeId,
++        inputNullifiers: selected.map((n) => n.nullifierHex),
++        amountGrains,
++        feeGrains: fee,
++        lockHashHex: params.lockHashHex,
++        lockDescHex: params.lockDescHex,
++        secretHex,
++        noteIdHex,
++        memo,
++        change,
++        searchFromLeaf: Math.max(
++          0,
++          ...selected.filter((n) => n.treeId === outTreeId).map((n) => n.leafIndex + 1),
++        ),
++        createdAtUnix: Math.floor(Date.now() / 1000),
++      });
++      for (const n of selected) n.state = 'PENDING_SEND';
++      try {
++        await this.save();
++      } catch (err) {
++        this.pendingSends.delete(requestId);
++        for (const n of selected) n.state = 'UNSPENT';
++        throw err;
++      }
++
++      return this.finishSend(requestId);
++    });
++  }
++
++  /**
++   * Submit a saved send, or finish one whose reply was lost. The mint answers a repeated
++   * `requestId` with its original response, so this is safe to call any number of times.
++   *
++   * Until a submission may have reached the mint, a failure cancels the send. Afterwards the
++   * send only goes forward, because that submission may still settle. It is given up only
++   * when it can't: something else spent its notes, or the mint refuses it long after the
++   * last submission whose outcome is unknown. Call with the mutex held.
++   */
++  private async finishSend(requestId: string): Promise<SendEcashResult> {
++    const send = this.pendingSends.get(requestId);
++    if (!send) throw new ScrupleError('UNKNOWN_SEND', `Unknown send ${requestId}`);
++    if (send.completed) return this.toSendResult(send);
++
++    const { federationId, outTreeId } = send;
++    const rec = this.requireFederation(federationId);
++    const client = this.makeClient(rec.gatewayUrls);
++    const inputs = send.inputNullifiers.map((nf) => {
++      const note = this.notes.find((n) => n.nullifierHex === nf);
++      if (!note) throw new ScrupleError('UNKNOWN_SEND', `Send ${requestId} is missing a note`);
++      return note;
++    });
++    const outputs: Array<ProveOutputNote & { secretHex: string }> = [
++      {
++        amount: send.amountGrains,
++        lockHashHex: send.lockHashHex,
++        secretHex: send.secretHex,
++        noteIdHex: send.noteIdHex,
++      },
++    ];
++    if (send.change) outputs.push({ ...send.change, lockHashHex: BEARER_LOCK_HASH_HEX });
++    const prims = await Promise.all(
++      outputs.map((o) =>
++        computeNotePrimitives({
++          federationId,
++          treeId: outTreeId,
++          amountGrains: o.amount,
++          lockHashHex: o.lockHashHex,
++          secretHex: o.secretHex,
++        }),
++      ),
++    );
++
++    const commitments = prims.map((p) => p.commitmentHex);
++    const previousSubmission = send.lastSubmittedAtUnix;
++    let leafIndices: number[] | null = null;
++
++    let swapReq: SwapRequest | undefined;
++    try {
++      const { anchorRootHex, siblingsList } = await this.fetchConsistentInputPaths(
+         federationId,
+-        treeId,
+-        rec.info.trees.active_tree_id,
+-        selected,
+-        outputSpecs,
+-        fee,
++        send.inTreeId,
++        inputs.map((n) => ({ leafIndex: n.leafIndex, commitmentHex: n.commitmentHex })),
+       );
++      swapReq = await prepareAndProveSwap({
++        federationId,
++        requestId,
++        inTreeId: send.inTreeId,
++        outTreeId,
++        anchorRootHex,
++        feeGrains: send.feeGrains,
++        inputs: inputs.map((n, i) => ({
++          amount: n.amount,
++          lockHashHex: n.lockHashHex,
++          secretHex: n.secretHex,
++          leafIndex: n.leafIndex,
++          merkleSiblingsHex: siblingsList[i]!,
++          lockAuth: { mode: 'bearer' },
++        })),
++        outputs: outputs.map((o) => ({
++          amount: o.amount,
++          lockHashHex: o.lockHashHex,
++          noteIdHex: o.noteIdHex,
++          recoveryHint: o.recoveryHint,
++        })),
++      });
++    } catch (err) {
++      if (previousSubmission === undefined) {
++        await this.dropSend(send, 'UNSPENT');
++        throw err;
++      }
++      // The old tree may be gone. The send may still have settled into the new one.
++      leafIndices = await this.findOutputLeaves(send, commitments).catch(() => null);
++      if (!leafIndices) throw err;
++    }
+ 
+-      const sendNote = created[0]!;
+-      const tokenStr = await encodeEcashToken({
+-        federationId: rec.info.federation_id,
+-        gatewayUrl: rec.gatewayUrls[0]!,
+-        memo: params.memo ?? '',
+-        notes: [
+-          {
+-            treeId: sendNote.treeId,
+-            leafIndex: sendNote.leafIndex,
+-            amount: sendNote.amount,
+-            secretHex: sendNote.secretHex,
+-            lockDescHex: sendNote.lockDescHex,
+-          },
+-        ],
++    if (swapReq) {
++      send.lastSubmittedAtUnix = Math.floor(Date.now() / 1000);
++      await this.save();
++      const outcome = await this.submitSend(rec, swapReq);
++
++      if ('response' in outcome) {
++        // An old response carries an old epoch, so only its signatures are checked here. The
++        // leaves are checked against a current root below.
++        await verifySwapResponseAttestation(
++          rec.info,
++          outcome.response,
++          outputs.length,
++          requestId,
++          outTreeId,
++          { minEpochId: 0, minEpochTimestamp: 0 },
++        );
++        leafIndices = outcome.response.leaf_indices;
++      } else if (outcome.kind === 'spent') {
++        // Either the mint has forgotten this request since it settled, or something else
++        // spent the notes. The tree tells which.
++        leafIndices = await this.findOutputLeaves(send, commitments);
++        if (!leafIndices) {
++          const { states } = await client.checkStateQuorum(
++            send.inTreeId,
++            send.inputNullifiers,
++            readQuorumSize(rec.info),
++          );
++          if (states.some((st) => st === 'SPENT' || st === 'PRUNED')) {
++            await this.dropSend(send, 'RECHECK');
++          }
++          throw outcome.error;
++        }
++      } else {
++        if (outcome.kind === 'refused') {
++          send.lastSubmittedAtUnix = previousSubmission;
++          if (previousSubmission === undefined) {
++            await this.dropSend(send, 'UNSPENT');
++          } else {
++            await this.save();
++            if (Date.now() / 1000 - previousSubmission > SEND_SETTLE_WINDOW_SECS) {
++              const { states } = await client.checkStateQuorum(
++                send.inTreeId,
++                send.inputNullifiers,
++                readQuorumSize(rec.info),
++              );
++              if (states.every((st) => st === 'UNSPENT')) await this.dropSend(send, 'UNSPENT');
++            }
++          }
++        }
++        throw outcome.error;
++      }
++    }
++    if (!leafIndices) throw new ScrupleError('UNKNOWN_SEND', `Send ${requestId} has no outputs`);
++    const leaves = leafIndices;
++
++    // C1: Mandatory Merkle inclusion verification for EVERY output leaf before persisting!
++    await this.verifyOutputLeafInclusions(
++      federationId,
++      outTreeId,
++      prims.map((p, i) => ({ leafIndex: leaves[i]!, commitmentHex: p.commitmentHex })),
++    );
++
++    const token = await encodeEcashToken({
++      federationId: rec.info.federation_id,
++      gatewayUrl: rec.gatewayUrls[0]!,
++      memo: send.memo,
++      notes: [
++        {
++          treeId: outTreeId,
++          leafIndex: leaves[0]!,
++          amount: send.amountGrains,
++          secretHex: send.secretHex,
++          lockDescHex: send.lockDescHex,
++        },
++      ],
++    });
++
++    // One save: the notes are spent, the change is ours, and the token is kept.
++    for (const n of inputs) n.state = 'SPENT';
++    if (send.change && !this.notes.some((n) => n.nullifierHex === prims[1]!.nullifierHex)) {
++      this.notes.push({
++        federationId: federationId.toLowerCase(),
++        treeId: outTreeId,
++        leafIndex: leaves[1]!,
++        amount: send.change.amount,
++        secretHex: send.change.secretHex,
++        noteIdHex: prims[1]!.noteIdHex,
++        commitmentHex: prims[1]!.commitmentHex,
++        nullifierHex: prims[1]!.nullifierHex,
++        lockHashHex: BEARER_LOCK_HASH_HEX,
++        state: 'UNSPENT',
++        hdCounter: send.change.hdCounter,
+       });
++    }
++    send.completed = { token, leafIndex: leaves[0]! };
++    await this.save();
+ 
+-      const result: SendEcashResult = {
+-        token: tokenStr,
+-        amountGrains,
+-        feeGrains: fee,
+-        federationId: rec.info.federation_id,
+-        notes: [
+-          {
+-            treeId: sendNote.treeId,
+-            leafIndex: sendNote.leafIndex,
+-            amount: sendNote.amount,
+-            secretHex: sendNote.secretHex,
+-            lockDescHex: sendNote.lockDescHex,
+-            lockHashHex: sendNote.lockHashHex,
+-          },
+-        ],
+-      };
+-      this.emit('ecash:sent', result);
+-      return result;
++    const result = this.toSendResult(send);
++    this.emit('ecash:sent', result);
++    return result;
++  }
++
++  /**
++   * Submit to one gateway after another. `refused` means every gateway that was tried
++   * answered with a refusal, so none of them can have settled this submission.
++   */
++  private async submitSend(
++    rec: StoredFederationRecord,
++    req: SwapRequest,
++  ): Promise<{ response: SwapResponse } | { kind: 'spent' | 'refused' | 'unknown'; error: unknown }> {
++    let error: unknown;
++    let kind: 'refused' | 'unknown' = 'refused';
++    for (const url of rec.gatewayUrls) {
++      try {
++        return { response: await this.makeClient([url]).submitSwap(req) };
++      } catch (err) {
++        error = err;
++        const code = err instanceof MintApiError ? err.apiCode : undefined;
++        if (code === MintErrorCode.NULLIFIER_ALREADY_SPENT || code === MintErrorCode.TREE_PRUNED) {
++          return { kind: 'spent', error };
++        }
++        if (code !== undefined && REFUSED_CODES.has(code)) break;
++        kind = 'unknown';
++      }
++    }
++    return { kind, error };
++  }
++
++  private toSendResult(send: PendingSendRecord): SendEcashResult {
++    return {
++      requestId: send.requestId,
++      token: send.completed!.token,
++      amountGrains: send.amountGrains,
++      feeGrains: send.feeGrains,
++      federationId: send.federationId,
++      notes: [
++        {
++          treeId: send.outTreeId,
++          leafIndex: send.completed!.leafIndex,
++          amount: send.amountGrains,
++          secretHex: send.secretHex,
++          lockDescHex: send.lockDescHex,
++          lockHashHex: send.lockHashHex,
++        },
++      ],
++    };
++  }
++
++  /**
++   * Forget a send that can't settle. `RECHECK` leaves its notes as they are, for
++   * `recoverPending` to look up one by one.
++   */
++  private async dropSend(send: PendingSendRecord, notes: 'UNSPENT' | 'RECHECK'): Promise<void> {
++    this.pendingSends.delete(send.requestId);
++    if (notes === 'UNSPENT') {
++      const nfs = new Set(send.inputNullifiers);
++      for (const n of this.notes) if (nfs.has(n.nullifierHex)) n.state = 'UNSPENT';
++    }
++    await this.save();
++  }
++
++  /**
++   * Look for a send's outputs in its tree. Each bucket is checked against a quorum-attested
++   * root, so one guardian can't hide them. Returns null only when they aren't there.
++   */
++  private async findOutputLeaves(
++    send: PendingSendRecord,
++    commitmentsHex: string[],
++  ): Promise<number[] | null> {
++    const rec = this.requireFederation(send.federationId);
++    const client = this.makeClient(rec.gatewayUrls);
++    const wanted = await Promise.all(
++      commitmentsHex.map((cm) => blake3DomainHash('scruple-ecash-mleaf-v1', cm)),
++    );
++    const found = new Map<string, number>();
++    const node = (l: string, r: string) => blake3DomainHash('scruple-ecash-mnode-v1', l + r);
++
++    let bucketIndex = Math.floor(send.searchFromLeaf / SUBTREE_BUCKET_SIZE);
++    for (;;) {
++      const root = await client.getMerkleRoot(send.outTreeId);
++      await verifyMerkleRootAttestation(rec.info, root, {
++        minEpochId: rec.attestedEpochId,
++        minEpochTimestamp: rec.attestedEpochTimestamp,
++      });
++      if (bucketIndex * SUBTREE_BUCKET_SIZE >= root.leaf_count) return null;
++
++      const subtree = await client.getMerkleSubtree(send.outTreeId, bucketIndex);
++      let level = subtree.leaves;
++      if (level.length !== SUBTREE_BUCKET_SIZE) {
++        throw new AttestationError(`Merkle bucket ${bucketIndex} has ${level.length} leaves`);
++      }
++      while (level.length > 1) {
++        const next: string[] = [];
++        for (let i = 0; i < level.length; i += 2) next.push(await node(level[i]!, level[i + 1]!));
++        level = next;
++      }
++      let cur = level[0]!;
++      let position = bucketIndex;
++      for (const sibling of subtree.upper_siblings) {
++        cur = position % 2 === 0 ? await node(cur, sibling) : await node(sibling, cur);
++        position = Math.floor(position / 2);
++      }
++      if (cur !== root.anchor_root) {
++        throw new AttestationError(`Merkle bucket ${bucketIndex} doesn't match the attested root`);
++      }
++
++      subtree.leaves.forEach((leaf, i) => {
++        if (wanted.includes(leaf)) found.set(leaf, bucketIndex * SUBTREE_BUCKET_SIZE + i);
++      });
++      if (found.size === wanted.length) return wanted.map((w) => found.get(w)!);
++      bucketIndex++;
++    }
++  }
++
++  /** Settled sends whose token the caller hasn't confirmed storing yet. */
++  listCompletedSends(federationId?: string): Array<SendEcashResult & { memo: string }> {
++    return [...this.pendingSends.values()]
++      .filter(
++        (s) =>
++          s.completed &&
++          (!federationId || s.federationId.toLowerCase() === federationId.toLowerCase()),
++      )
++      .map((s) => ({ ...this.toSendResult(s), memo: s.memo }));
++  }
++
++  /** Call once the token is stored somewhere durable. The wallet then forgets it. */
++  async confirmSend(requestId: string): Promise<void> {
++    await this.mutex.run(async () => {
++      if (!this.pendingSends.get(requestId)?.completed) return;
++      this.pendingSends.delete(requestId);
++      await this.save();
+     });
+   }
+ 
+@@ -2285,10 +2651,24 @@ export class EcashWallet extends TypedEventEmitter<EcashWalletEvents> {
+       if (q.state === 'CONFIRMED' || q.state === 'REFUNDED') settledMelts++;
+     }
+ 
++    for (const s of [...this.pendingSends.values()]) {
++      if (s.completed) continue;
++      if (federationId && s.federationId.toLowerCase() !== federationId.toLowerCase()) continue;
++      // Left pending on failure, and tried again next time.
++      await this.mutex.run(() => this.finishSend(s.requestId)).catch(() => undefined);
++    }
++
+     let reconciledNotes = 0;
+     await this.mutex.run(async () => {
++      // Notes in an unfinished send stay reserved: its submission may still go through.
++      const reserved = new Set(
++        [...this.pendingSends.values()]
++          .filter((s) => !s.completed)
++          .flatMap((s) => s.inputNullifiers),
++      );
+       const byFedTree = new Map<string, EcashNote[]>();
+       for (const n of this.notes) {
++        if (reserved.has(n.nullifierHex)) continue;
+         if (n.state !== 'UNSPENT' && n.state !== 'PENDING_SEND') continue;
+         if (federationId && n.federationId.toLowerCase() !== federationId.toLowerCase()) continue;
+         const key = `${n.federationId}:${n.treeId}`;
+@@ -2378,6 +2758,12 @@ export class EcashWallet extends TypedEventEmitter<EcashWalletEvents> {
+         ...h,
+         amountGrains: h.amountGrains.toString(),
+       })),
++      pendingSends: [...this.pendingSends.values()].map((s) => ({
++        ...s,
++        amountGrains: s.amountGrains.toString(),
++        feeGrains: s.feeGrains.toString(),
++        change: s.change ? { ...s.change, amount: s.change.amount.toString() } : undefined,
++      })),
+     };
+     await this.storage.set(this.storageKey, JSON.stringify(state));
+   }
+diff --git a/src/types/ecash.ts b/src/types/ecash.ts
+index 08ed8ac..8be0a62 100644
+--- a/src/types/ecash.ts
++++ b/src/types/ecash.ts
+@@ -391,6 +391,8 @@ export interface HtlcInvoice {
+ }
+ 
+ export interface SendEcashResult {
++  /** Identifies this send in `listCompletedSends()` and `confirmSend()`. */
++  requestId: string;
+   token: string;
+   amountGrains: bigint;
+   feeGrains: bigint;
+@@ -398,6 +400,37 @@ export interface SendEcashResult {
+   notes: TokenNote[];
+ }
+ 
++/** A send saved before it is submitted, so a lost reply can't lose the token. */
++export interface PendingSendRecord {
++  requestId: string;
++  federationId: string;
++  inTreeId: number;
++  outTreeId: number;
++  /** Order matters: the mint matches a repeated request on it. */
++  inputNullifiers: string[];
++  amountGrains: bigint;
++  feeGrains: bigint;
++  lockHashHex: string;
++  lockDescHex?: string;
++  secretHex: string;
++  noteIdHex: string;
++  memo: string;
++  change?: {
++    amount: bigint;
++    secretHex: string;
++    noteIdHex: string;
++    hdCounter: number;
++    recoveryHint: RecoveryHintEnvelope;
++  };
++  /** Last submission that may have reached the mint. Saved before submitting. */
++  lastSubmittedAtUnix?: number;
++  /** No output of this send can sit below this leaf. */
++  searchFromLeaf: number;
++  createdAtUnix: number;
++  /** Set once settled. Kept until the caller confirms it has stored the token. */
++  completed?: { token: string; leafIndex: number };
++}
++
+ export interface ReceiveEcashResult {
+   federationId: string;
+   receivedGrains: bigint;
