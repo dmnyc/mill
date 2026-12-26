@@ -92,6 +92,7 @@ export interface WalletTabProps {
   onToggleUnit: (unit: DisplayUnit) => void;
   onStatusChange: (next: EngineStatusSnapshot) => void;
   onOpenSettings?: () => void;
+  onOpenCoins: () => void;
 }
 
 function parseScrupleQrPayload(raw: string): { address: string; amount?: string } {
@@ -255,6 +256,7 @@ export function WalletTab({
   onToggleUnit,
   onStatusChange,
   onOpenSettings,
+  onOpenCoins,
 }: WalletTabProps) {
   const { pushToast } = useToast();
   const rootRef = useRef<HTMLDivElement | null>(null);
@@ -848,6 +850,11 @@ export function WalletTab({
     node.state === 'connected' &&
     !sendingTx;
 
+  // Unknown until the first sync, so an unsynced wallet doesn't claim to have none.
+  const coinCount =
+    activeWalletSync && activeWalletSync.syncedHeight !== null
+      ? activeWalletSync.utxos.length
+      : null;
   const activeAddressValue = activeReceiveRecord?.address || primaryAddress;
 
   return (
@@ -1253,101 +1260,125 @@ export function WalletTab({
         </div>
       )}
 
-      {/* Collapsible Receive Addresses — collapsed by default, flat hairline canvas */}
-      <section className="border-b" style={{ borderColor: 'var(--divider)' }}>
-        <div className="py-2">
-          <button
-            type="button"
-            onClick={() => setAddressesOpen((v) => !v)}
-            aria-expanded={addressesOpen}
-            className="flex w-full items-center justify-between gap-2 py-0.5 text-left cursor-pointer"
-          >
-            <div className="flex min-w-0 items-center gap-2">
-              <h2 className="mill-section-title">Receive addresses</h2>
-              <span
-                className="shrink-0 rounded-[var(--radius-chip)] px-1.5 py-0.5 font-mono text-[10px] leading-none whitespace-nowrap"
-                style={{
-                  backgroundColor: 'var(--surface-soft)',
-                  color: 'var(--text-subtle)',
-                }}
-              >
-                {receiveAddresses.length}
-              </span>
-            </div>
-
-            <div className="flex shrink-0 items-center gap-1.5">
-              <span
-                className="rounded-[var(--radius-chip)] px-1.5 py-0.5 font-mono text-[10px] leading-none whitespace-nowrap"
-                style={{
-                  backgroundColor: 'var(--accent-soft)',
-                  color: 'var(--accent-strong)',
-                }}
-                title="SQIsign Level 1 · scruple-hd-v1"
-              >
-                SQIsign L1
-              </span>
-              <ChevronDown
-                className={`h-3.5 w-3.5 shrink-0 transition-transform duration-150 ${addressesOpen ? 'rotate-180' : ''}`}
-                style={{ color: 'var(--text-subtle)' }}
-              />
-            </div>
-          </button>
-
-          <div className="mill-collapse" data-open={addressesOpen ? 'true' : 'false'}>
-            <div className="mill-collapse-inner">
-              <div className="space-y-2 pt-2.5">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="min-w-0 flex-1">
-                    <HiddenValue
-                      hidden={metadata.hideBalances}
-                      size="sm"
-                      grains={5}
-                      label="Hidden address"
-                      className="block max-w-full"
-                    >
-                      <code
-                        className="block truncate font-mono text-xs select-text cursor-text"
-                        style={{ color: 'var(--text-strong)' }}
-                        title={activeAddressValue}
-                      >
-                        {activeAddressValue || 'No address derived'}
-                      </code>
-                    </HiddenValue>
-                  </div>
-                  {activeAddressValue ? (
-                    <CopyButton
-                      value={activeAddressValue}
-                      label="Copy address"
-                      compact
-                      onCopied={() => pushToast('Bech32m address copied', 'success')}
-                    />
-                  ) : null}
-                </div>
-
-                <div
-                  className="flex items-center justify-between text-[11px]"
-                  style={{ color: 'var(--text-subtle)' }}
+      <div>
+        {/* Collapsible Receive Addresses — collapsed by default, flat hairline canvas */}
+        <section className="border-b" style={{ borderColor: 'var(--divider)' }}>
+          <div className="py-2">
+            <button
+              type="button"
+              onClick={() => setAddressesOpen((v) => !v)}
+              aria-expanded={addressesOpen}
+              className="flex w-full items-center justify-between gap-2 py-0.5 text-left cursor-pointer"
+            >
+              <div className="flex min-w-0 items-center gap-2">
+                <h2 className="mill-section-title">Receive addresses</h2>
+                <span
+                  className="shrink-0 rounded-[var(--radius-chip)] px-1.5 py-0.5 font-mono text-[10px] leading-none whitespace-nowrap"
+                  style={{
+                    backgroundColor: 'var(--surface-soft)',
+                    color: 'var(--text-subtle)',
+                  }}
                 >
-                  <span className="font-mono text-[10px]">
-                    Active #{activeReceiveRecord?.index ?? 0}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setRevealReceiveInModal(false);
-                      setReceiveOpen(true);
-                    }}
-                    className="font-medium cursor-pointer hover:underline"
-                    style={{ color: 'var(--accent-strong)' }}
+                  {receiveAddresses.length}
+                </span>
+              </div>
+
+              <div className="flex shrink-0 items-center gap-1.5">
+                <span
+                  className="rounded-[var(--radius-chip)] px-1.5 py-0.5 font-mono text-[10px] leading-none whitespace-nowrap"
+                  style={{
+                    backgroundColor: 'var(--accent-soft)',
+                    color: 'var(--accent-strong)',
+                  }}
+                  title="SQIsign Level 1 · scruple-hd-v1"
+                >
+                  SQIsign L1
+                </span>
+                <ChevronDown
+                  className={`h-3.5 w-3.5 shrink-0 transition-transform duration-150 ${addressesOpen ? 'rotate-180' : ''}`}
+                  style={{ color: 'var(--text-subtle)' }}
+                />
+              </div>
+            </button>
+
+            <div className="mill-collapse" data-open={addressesOpen ? 'true' : 'false'}>
+              <div className="mill-collapse-inner">
+                <div className="space-y-2 pt-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="min-w-0 flex-1">
+                      <HiddenValue
+                        hidden={metadata.hideBalances}
+                        size="sm"
+                        grains={5}
+                        label="Hidden address"
+                        className="block max-w-full"
+                      >
+                        <code
+                          className="block truncate font-mono text-xs select-text cursor-text"
+                          style={{ color: 'var(--text-strong)' }}
+                          title={activeAddressValue}
+                        >
+                          {activeAddressValue || 'No address derived'}
+                        </code>
+                      </HiddenValue>
+                    </div>
+                    {activeAddressValue ? (
+                      <CopyButton
+                        value={activeAddressValue}
+                        label="Copy address"
+                        compact
+                        onCopied={() => pushToast('Bech32m address copied', 'success')}
+                      />
+                    ) : null}
+                  </div>
+
+                  <div
+                    className="flex items-center justify-between text-[11px]"
+                    style={{ color: 'var(--text-subtle)' }}
                   >
-                    Manage addresses
-                  </button>
+                    <span className="font-mono text-[10px]">
+                      Active #{activeReceiveRecord?.index ?? 0}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setRevealReceiveInModal(false);
+                        setReceiveOpen(true);
+                      }}
+                      className="font-medium cursor-pointer hover:underline"
+                      style={{ color: 'var(--accent-strong)' }}
+                    >
+                      Manage addresses
+                    </button>
+                  </div>
                 </div>
               </div>
             </div>
           </div>
-        </div>
-      </section>
+        </section>
+
+        {/* Coins: opens this wallet's unspent outputs */}
+        <section className="border-b" style={{ borderColor: 'var(--divider)' }}>
+          <button
+            type="button"
+            onClick={onOpenCoins}
+            className="flex w-full items-center justify-between gap-2 py-2.5 text-left cursor-pointer"
+          >
+            <span className="flex min-w-0 items-center gap-2">
+              <h2 className="mill-section-title">Coins</h2>
+              {coinCount !== null ? (
+                <span
+                  className="shrink-0 rounded-[var(--radius-chip)] px-1.5 py-0.5 font-mono text-[10px] leading-none whitespace-nowrap"
+                  style={{ backgroundColor: 'var(--surface-soft)', color: 'var(--text-subtle)' }}
+                >
+                  {coinCount}
+                </span>
+              ) : null}
+            </span>
+            <ChevronRight className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--text-subtle)' }} />
+          </button>
+        </section>
+      </div>
 
       {/* Recent Activity — directly on canvas with hairline dividers */}
       <section className="space-y-2">

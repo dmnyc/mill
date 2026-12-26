@@ -428,8 +428,8 @@ export function ExplorerTab({ status, onStatusChange, onOpenSettings }: Explorer
               className="mill-row-interactive flex items-center justify-between gap-3 py-2.5 px-1"
             >
               <div className="min-w-0">
-                <p className="text-xs font-medium" style={{ color: 'var(--text-strong)' }}>
-                  Your primary address
+                <p className="truncate text-xs font-medium" style={{ color: 'var(--text-strong)' }}>
+                  Primary address{activeWallet ? ` · ${activeWallet.name}` : ''}
                 </p>
                 <p
                   className="font-mono text-[11px] truncate"

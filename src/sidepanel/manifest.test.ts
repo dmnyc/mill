@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { buildChromeManifest, buildFirefoxManifest, MILL_NAME } from '../../manifest.shared';
-import { getMainTabs } from './navigation';
+import { getMainTabs, tabForScreen } from './navigation';
 
 describe('Mill manifests and navigation', () => {
   it('builds Chrome and Firefox manifests with the wallet name, strict CSP, and no isolation headers', () => {
@@ -24,9 +24,18 @@ describe('Mill manifests and navigation', () => {
     expect(firefox.browser_specific_settings.gecko.id).toBe('mill@scruple.money');
   });
 
-  it('exposes the five main tabs', () => {
-    const tabs = getMainTabs();
-    expect(tabs.map((t) => t.id)).toEqual(['wallet', 'explorer', 'coins', 'nostr', 'settings']);
-    expect(tabs.map((t) => t.label)).toEqual(['Wallet', 'Explorer', 'Coins', 'Nostr', 'Settings']);
+  it('keeps the tab bar to four tabs', () => {
+    expect(getMainTabs()).toEqual([
+      { id: 'wallet', label: 'Wallet' },
+      { id: 'explorer', label: 'Explorer' },
+      { id: 'nostr', label: 'Nostr' },
+      { id: 'settings', label: 'Settings' },
+    ]);
+  });
+
+  it('highlights Wallet on the screens about a wallet', () => {
+    expect(tabForScreen('coins')).toBe('wallet');
+    expect(tabForScreen('explorer')).toBe('explorer');
+    expect(tabForScreen('settings')).toBe('settings');
   });
 });
