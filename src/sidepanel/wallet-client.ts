@@ -16,6 +16,7 @@ import {
   type SettingsPatch,
 } from '../engine/protocol';
 import { getRuntime, getWindows, hasExtensionRuntime } from '../lib/ext';
+import { buildDevEcash } from './dev-ecash-fixture';
 import { buildDevGalleryState, type DevGalleryState } from './dev-gallery-fixture';
 import type {
   PendingNostrPromptView,
@@ -37,6 +38,16 @@ interface PendingRequest {
 
 const LONG_TIMEOUT_TYPES = new Set<EngineRequest['type']>([
   'WALLET_SYNC',
+  // eCash: STARK proving (seconds per swap) plus multi-guardian round trips.
+  'ECASH_SYNC_FEDERATION',
+  'ECASH_MINT_QUOTE',
+  'ECASH_MINT_CLAIM',
+  'ECASH_SEND',
+  'ECASH_RECEIVE',
+  'ECASH_MELT_QUOTE',
+  'ECASH_MELT',
+  'ECASH_RESTORE',
+  'ECASH_MIGRATE_TREE',
   'TX_SEND',
   'NOSTR_PREVIEW_KEY',
   'NOSTR_IMPORT',
@@ -50,6 +61,13 @@ const LONG_TIMEOUT_TYPES = new Set<EngineRequest['type']>([
   'VAULT_EXPORT_ARCHIVE',
   'VAULT_RESTORE_ARCHIVE',
   'VAULT_CHANGE_PASSWORD',
+]);
+
+// Joining and refreshing make several rounds of guardian requests, and each round waits out an
+// unresponsive guardian (20 s) before carrying on with the rest.
+const VERY_LONG_TIMEOUT_TYPES = new Set<EngineRequest['type']>([
+  'ECASH_JOIN_FEDERATION',
+  'ECASH_REFRESH',
 ]);
 
 class ExtensionWalletClient {
@@ -367,7 +385,11 @@ class ExtensionWalletClient {
     let port = this.ensurePort();
     this.reqCounter += 1;
     const id = `ui-${Date.now()}-${this.reqCounter}`;
-    const timeoutMs = LONG_TIMEOUT_TYPES.has(request.type) ? 90_000 : 25_000;
+    const timeoutMs = VERY_LONG_TIMEOUT_TYPES.has(request.type)
+      ? 300_000
+      : LONG_TIMEOUT_TYPES.has(request.type)
+        ? 90_000
+        : 25_000;
 
     return new Promise<EngineResponseMap[R['type']]>((resolve, reject) => {
       const timer = setTimeout(() => {
@@ -469,6 +491,26 @@ class ExtensionWalletClient {
 
   deriveNextAddress(payload?: { walletId?: string; kind?: 'receive' | 'change' }) {
     return this.request({ type: 'WALLET_NEXT_ADDRESS', payload });
+  }
+
+  getEcashStatus(walletId?: string) {
+    return this.request({ type: 'ECASH_STATUS', payload: { walletId } });
+  }
+
+  previewEcashFederation(payload: { url: string; expectedFederationId?: string }) {
+    return this.request({ type: 'ECASH_PREVIEW_FEDERATION', payload });
+  }
+
+  joinEcashFederation(payload: { url: string; expectedFederationId: string; walletId?: string }) {
+    return this.request({ type: 'ECASH_JOIN_FEDERATION', payload });
+  }
+
+  refreshEcash(payload: { walletId?: string; background?: boolean }) {
+    return this.request({ type: 'ECASH_REFRESH', payload });
+  }
+
+  getEcashTipKey(walletId?: string) {
+    return this.request({ type: 'ECASH_TIP_KEY', payload: { walletId } });
   }
 
   exportRecoveryWords(walletId?: string) {
@@ -1205,6 +1247,13 @@ const previewFallbackClient = (() => {
         } as unknown as EngineResponseMap[R['type']];
       case 'NOSTR_HISTORY_CLEAR':
         return { entries: [] } as unknown as EngineResponseMap[R['type']];
+      case 'ECASH_STATUS':
+      case 'ECASH_REFRESH':
+      case 'ECASH_PREVIEW_FEDERATION':
+      case 'ECASH_JOIN_FEDERATION':
+      case 'ECASH_TIP_KEY':
+        if (!import.meta.env.DEV) throw new Error('eCash needs the installed extension');
+        return buildDevEcash(req.type, snapshot.metadata.network) as EngineResponseMap[R['type']];
       default:
         throw new Error('Unsupported request in wallet-only build');
     }

@@ -27,6 +27,8 @@ export default defineConfig({
     __MILL_VERSION__: JSON.stringify(MILL_VERSION),
     __MILL_BUILD__: JSON.stringify(MILL_BUILD),
   },
+  // Module workers: the eCash host Worker code-splits (the SDK uses dynamic imports).
+  worker: { format: 'es' },
   build: {
     outDir: 'dist',
     emptyOutDir: true,
@@ -37,6 +39,7 @@ export default defineConfig({
         scanner: path.resolve(__dirname, 'src/scanner/scanner.html'),
         dice: path.resolve(__dirname, 'src/dice/dice.html'),
         prompt: path.resolve(__dirname, 'src/prompt/prompt.html'),
+        'ecash-host': path.resolve(__dirname, 'src/offscreen/ecash-host.html'),
       },
     },
   },

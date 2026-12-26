@@ -1,11 +1,12 @@
-import { Coins, Compass, Eye, EyeOff, Lock, Moon, Radio, Settings, Sun, Wallet } from 'lucide-react';
+import { Compass, Eye, EyeOff, Lock, Moon, Radio, Settings, Sun, Wallet } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
 import type { EngineStatusSnapshot, SettingsPatch, ThemeMode } from '../src/engine/protocol';
 import { StatusDot } from '../src/sidepanel/components/ConnectionBar';
 import { MillLogo } from '../src/sidepanel/components/MillLogo';
 import { ToastProvider } from '../src/sidepanel/components/Toast';
 import { IconButton, ModalPortalContext } from '../src/sidepanel/components/ui';
-import type { MainTabId } from '../src/sidepanel/navigation';
+import { WalletSubscreen } from '../src/sidepanel/components/WalletSubscreen';
+import { tabForScreen, type MainTabId, type ScreenId } from '../src/sidepanel/navigation';
 import { CoinsTab } from '../src/sidepanel/screens/CoinsTab';
 import { ExplorerTab } from '../src/sidepanel/screens/ExplorerTab';
 import { NostrTab } from '../src/sidepanel/screens/NostrTab';
@@ -277,7 +278,7 @@ function SidePanelFrame({
   title: string;
   subtitle?: string;
   width: number;
-  activeTab?: MainTabId;
+  activeTab?: ScreenId;
   status: EngineStatusSnapshot;
   theme: ThemeMode;
   onTogglePrivacy?: () => void;
@@ -286,10 +287,11 @@ function SidePanelFrame({
   const tabs: Array<{ id: MainTabId; label: string; Icon: typeof Wallet }> = [
     { id: 'wallet', label: 'Wallet', Icon: Wallet },
     { id: 'explorer', label: 'Explorer', Icon: Compass },
-    { id: 'coins', label: 'Coins', Icon: Coins },
     { id: 'nostr', label: 'Nostr', Icon: Radio },
     { id: 'settings', label: 'Settings', Icon: Settings },
   ];
+  const highlightedTab = activeTab ? tabForScreen(activeTab) : null;
+  const activeTabIndex = tabs.findIndex((t) => t.id === highlightedTab);
 
   const [frameEl, setFrameEl] = useState<HTMLDivElement | null>(null);
 
@@ -364,20 +366,17 @@ function SidePanelFrame({
                 className="mill-nav mill-chrome relative z-20 shrink-0 border-t px-2 py-1.5"
                 style={{ borderColor: 'var(--border-default)' }}
               >
-                <div className="relative grid grid-cols-5">
+                <div className="relative grid grid-cols-4">
                   <span
                     aria-hidden="true"
                     className="mill-nav-indicator pointer-events-none absolute inset-y-0 left-0"
                     style={{
                       width: `calc(100% / ${tabs.length})`,
-                      transform: `translateX(calc(${Math.max(
-                        0,
-                        tabs.findIndex((t) => t.id === activeTab),
-                      )} * 100%))`,
+                      transform: `translateX(calc(${activeTabIndex} * 100%))`,
                     }}
                   />
                   {tabs.map(({ id, label, Icon }) => {
-                    const active = id === activeTab;
+                    const active = id === highlightedTab;
                     return (
                       <div
                         key={id}
@@ -700,6 +699,8 @@ export function DesignBoard() {
                 onToggleUnit={(unit) => void patchStatus(setWalletStatus, { unit })}
                 onStatusChange={setWalletStatus}
                 onOpenSettings={() => setScreen('settings-explorer')}
+                onOpenEcash={() => {}}
+                onOpenCoins={() => setScreen('coins')}
               />
             </SidePanelFrame>
           ) : null}
@@ -730,11 +731,17 @@ export function DesignBoard() {
               theme={theme}
               onTogglePrivacy={() => setHideBalances((v) => !v)}
             >
-              <CoinsTab
-                status={walletStatus}
-                onStatusChange={setWalletStatus}
-                onOpenSettings={() => setScreen('settings-explorer')}
-              />
+              <WalletSubscreen
+                title="Coins"
+                walletName={walletStatus.activeWallet?.name}
+                onBack={() => setScreen('wallet')}
+              >
+                <CoinsTab
+                  status={walletStatus}
+                  onStatusChange={setWalletStatus}
+                  onOpenSettings={() => setScreen('settings-explorer')}
+                />
+              </WalletSubscreen>
             </SidePanelFrame>
           ) : null}
 

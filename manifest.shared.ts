@@ -64,7 +64,8 @@ export function buildChromeManifest() {
   return {
     ...buildSharedManifest(),
     minimum_chrome_version: '116',
-    permissions: ['sidePanel', 'storage', 'alarms'],
+    // `offscreen` hosts the eCash proving Worker (MV3 service workers cannot spawn Workers).
+    permissions: ['sidePanel', 'storage', 'alarms', 'offscreen'],
     side_panel: {
       default_path: 'src/sidepanel/index.html',
     },

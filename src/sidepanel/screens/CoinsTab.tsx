@@ -79,7 +79,7 @@ export function CoinsTab({ status, onStatusChange, onOpenSettings }: CoinsTabPro
       <section className="mill-hero p-4 space-y-3">
         <div className="flex items-center justify-between gap-2">
           <div className="min-w-0">
-            <h2 className="mill-section-title truncate">Coins</h2>
+            <h2 className="mill-section-title truncate">Balance</h2>
             <p
               className="font-mono text-[10px] mt-0.5 whitespace-nowrap"
               style={{ color: 'var(--text-subtle)' }}

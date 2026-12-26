@@ -164,7 +164,7 @@ Testing Mill requires no external account or paid service:
 
 1. Click the Mill toolbar icon to open Chrome's Side Panel.
 2. Create a new local vault by choosing a password and generating a 24-word Scruple wallet (all cryptography runs locally via bundled WebAssembly).
-3. Mill defaults to the Scruple Electrum RPC server (https://electrum.scruple.money), so the Wallet, Explorer, Coins, and Settings tabs work immediately (including sending) without running a local Scruple node.
+3. Mill defaults to the Scruple Electrum RPC server (https://electrum.scruple.money), so the Wallet, Explorer, and Settings tabs work immediately (including sending) without running a local Scruple node.
 4. Open the Nostr tab to create an independent Nostr identity and inspect relay and profile management. Visiting any Nostr web client (such as https://primal.net or https://coracle.social) and choosing "Log in with extension (NIP-07)" triggers Mill's explicit window.nostr approval prompt.
 5. Mill is strictly wallet-only and contains no cryptocurrency miner. All WASM and font assets are statically bundled inside the package.
 ```

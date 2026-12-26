@@ -1,5 +1,4 @@
 import {
-  Coins,
   Compass,
   Eclipse,
   Eye,
@@ -26,8 +25,16 @@ import { MillScene } from './components/MillScene';
 import { NostrApprovalQueue } from './components/NostrApprovalQueue';
 import { ToastProvider, useToast } from './components/Toast';
 import { IconButton, Spinner, StatusDot } from './components/ui';
-import { getMainTabs, type MainTabId } from './navigation';
+import { WalletSubscreen } from './components/WalletSubscreen';
+import {
+  getMainTabs,
+  isScreenId,
+  tabForScreen,
+  type MainTabId,
+  type ScreenId,
+} from './navigation';
 import { CoinsTab } from './screens/CoinsTab';
+import { EcashScreen } from './screens/EcashScreen';
 import { ExplorerTab, getNodeStatusTone } from './screens/ExplorerTab';
 import { NostrTab } from './screens/NostrTab';
 import { OnboardingScreen } from './screens/Onboarding';
@@ -62,11 +69,11 @@ const THEME_CYCLE: Record<ThemeMode, { next: ThemeMode; label: string }> = {
   pitch: { next: 'dark', label: 'Dark Umber' },
 };
 
-function resolveInitialTab(tabs: ReturnType<typeof getMainTabs>): MainTabId {
+function resolveInitialScreen(): ScreenId {
   if (import.meta.env.DEV && !hasExtensionRuntime() && typeof window !== 'undefined') {
     const requested = new URLSearchParams(window.location.search).get('tab');
-    if (requested && tabs.some((t) => t.id === requested)) {
-      return requested as MainTabId;
+    if (isScreenId(requested)) {
+      return requested;
     }
   }
   return 'wallet';
@@ -87,8 +94,6 @@ function renderTabIcon(id: MainTabId, node: NodeStatusSnapshot) {
         </span>
       );
     }
-    case 'coins':
-      return <Coins className="h-4 w-4" />;
     case 'nostr':
       return <Radio className="h-4 w-4" />;
     case 'settings':
@@ -101,7 +106,9 @@ function MillSidePanelShell() {
   const tabs = getMainTabs();
   const [status, setStatus] = useState<EngineStatusSnapshot | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [activeTab, setActiveTab] = useState<MainTabId>(() => resolveInitialTab(tabs));
+  const [activeTab, setActiveTab] = useState<ScreenId>(resolveInitialScreen);
+  const highlightedTab = tabForScreen(activeTab);
+  const activeTabIndex = tabs.findIndex((t) => t.id === highlightedTab);
   const [pendingPrompts, setPendingPrompts] = useState<PendingNostrPromptView[]>([]);
   const [promptsMinimized, setPromptsMinimized] = useState(false);
   const seenPromptIdsRef = useRef<Set<string>>(new Set());
@@ -456,7 +463,17 @@ function MillSidePanelShell() {
                   onToggleUnit={(unit) => void handleUpdateSettings({ unit })}
                   onStatusChange={applyStatus}
                   onOpenSettings={() => setActiveTab('settings')}
+                  onOpenEcash={() => setActiveTab('ecash')}
+                  onOpenCoins={() => setActiveTab('coins')}
                 />
+              ) : activeTab === 'ecash' ? (
+                <WalletSubscreen
+                  title="eCash"
+                  walletName={status.activeWallet?.name}
+                  onBack={() => setActiveTab('wallet')}
+                >
+                  <EcashScreen key={`${activeWalletId}|${activeNetwork}`} status={status} />
+                </WalletSubscreen>
               ) : activeTab === 'explorer' ? (
                 <ExplorerTab
                   status={status}
@@ -464,11 +481,17 @@ function MillSidePanelShell() {
                   onOpenSettings={() => setActiveTab('settings')}
                 />
               ) : activeTab === 'coins' ? (
-                <CoinsTab
-                  status={status}
-                  onStatusChange={applyStatus}
-                  onOpenSettings={() => setActiveTab('settings')}
-                />
+                <WalletSubscreen
+                  title="Coins"
+                  walletName={status.activeWallet?.name}
+                  onBack={() => setActiveTab('wallet')}
+                >
+                  <CoinsTab
+                    status={status}
+                    onStatusChange={applyStatus}
+                    onOpenSettings={() => setActiveTab('settings')}
+                  />
+                </WalletSubscreen>
               ) : activeTab === 'nostr' ? (
                 <NostrTab status={status} onStatusChange={applyStatus} />
               ) : (
@@ -482,36 +505,31 @@ function MillSidePanelShell() {
             </div>
           </main>
 
-          {/* Bottom-Docked Tab Bar (5 tabs in both store and full) */}
+          {/* Bottom-Docked Tab Bar */}
           <nav
             aria-label="Mill sections"
             className="mill-nav mill-chrome relative z-20 shrink-0 border-t px-2 py-1.5"
             style={{ borderColor: 'var(--border-default)' }}
           >
             <div
-              className={[
-                'relative grid',
-                tabs.length >= 5 ? 'grid-cols-5' : 'grid-cols-4',
-              ].join(' ')}
+              className="relative grid"
+              style={{ gridTemplateColumns: `repeat(${tabs.length}, minmax(0, 1fr))` }}
             >
               <span
                 aria-hidden="true"
                 className="mill-nav-indicator pointer-events-none absolute inset-y-0 left-0"
                 style={{
                   width: `calc(100% / ${tabs.length})`,
-                  transform: `translateX(calc(${Math.max(
-                    0,
-                    tabs.findIndex((t) => t.id === activeTab),
-                  )} * 100%))`,
+                  transform: `translateX(calc(${activeTabIndex} * 100%))`,
                 }}
               />
               {tabs.map(({ id, label }) => {
-                const active = activeTab === id;
+                const active = highlightedTab === id;
                 return (
                   <button
                     key={id}
                     type="button"
-                    aria-current={active ? 'page' : undefined}
+                    aria-current={activeTab === id ? 'page' : active ? 'true' : undefined}
                     data-active={active ? 'true' : undefined}
                     onClick={() => setActiveTab(id)}
                     className="mill-tab min-w-0 cursor-pointer select-none"

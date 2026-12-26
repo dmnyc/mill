@@ -13,6 +13,15 @@ import type {
   WalletSummary,
 } from '../keystore/migrations';
 import type { SignedNostrEvent, UnsignedNostrEvent } from '../nostr/crypto';
+import type { FederationPreview } from '../ecash/federation-preview';
+import type {
+  EcashFederationView,
+  EcashInboxEntry,
+  EcashOutboxEntry,
+  EcashPendingMeltView,
+  EcashPendingMintView,
+  EcashStatus,
+} from '../ecash/service';
 import type {
   AuthorizedAppEntry,
   IdentityPermissionsSnapshot,
@@ -32,6 +41,13 @@ import type {
 
 export type {
   AuthorizedAppEntry,
+  EcashFederationView,
+  EcashInboxEntry,
+  EcashOutboxEntry,
+  EcashPendingMeltView,
+  EcashPendingMintView,
+  EcashStatus,
+  FederationPreview,
   DerivedAddressRecord,
   DisplayUnit,
   EventKindClassification,
@@ -64,6 +80,8 @@ export const MILL_UI_PORT = 'mill-ui' as const;
 export const MILL_PROMPT_PORT = 'mill-prompt' as const;
 export const AUTO_LOCK_ALARM_NAME = 'mill-auto-lock' as const;
 export const NOSTR_RELAX_ALARM_NAME = 'mill-nostr-relax' as const;
+/** Polls open eCash mint quotes, melts, and queued receives while the vault is unlocked. */
+export const ECASH_WATCH_ALARM_NAME = 'mill-ecash-watch' as const;
 /** Longest wallet label accepted at creation and rename. */
 export const WALLET_NAME_MAX_LENGTH = 40;
 
@@ -534,7 +552,75 @@ export type EngineRequest =
     }
   | { type: 'SETTINGS_UPDATE'; payload: SettingsPatch }
   | { type: 'NODE_PING'; payload?: { nodeId?: string } }
-  | { type: 'VAULT_RESET' };
+  | { type: 'VAULT_RESET' }
+  // ---- eCash (SIP-0002). walletId defaults to the active wallet. Amounts are decimal grain strings.
+  | { type: 'ECASH_STATUS'; payload?: { walletId?: string } }
+  | { type: 'ECASH_PREVIEW_FEDERATION'; payload: { url: string; expectedFederationId?: string } }
+  | {
+      /** Check every joined federation: find new notes, drop spent ones, advance counters. */
+      type: 'ECASH_REFRESH';
+      payload?: {
+        walletId?: string;
+        /** Automatic refreshes don't count as activity for auto-lock. */
+        background?: boolean;
+      };
+    }
+  | { type: 'ECASH_TIP_KEY'; payload?: { walletId?: string } }
+  | {
+      type: 'ECASH_JOIN_FEDERATION';
+      payload: { url: string; expectedFederationId?: string; walletId?: string };
+    }
+  | { type: 'ECASH_SYNC_FEDERATION'; payload: { federationId: string; walletId?: string } }
+  | {
+      type: 'ECASH_MINT_QUOTE';
+      payload: { federationId: string; amountGrains: string; walletId?: string };
+    }
+  | { type: 'ECASH_MINT_CLAIM'; payload: { federationId: string; quoteId: string; walletId?: string } }
+  | {
+      type: 'ECASH_SEND';
+      payload: { federationId: string; amountGrains: string; memo?: string; walletId?: string };
+    }
+  | { type: 'ECASH_OUTBOX_DISMISS'; payload: { id: string; walletId?: string } }
+  | { type: 'ECASH_INSPECT_TOKEN'; payload: { token: string; walletId?: string } }
+  | { type: 'ECASH_RECEIVE'; payload: { token: string; walletId?: string } }
+  | {
+      type: 'ECASH_MELT_QUOTE';
+      payload: {
+        federationId: string;
+        address: string;
+        amountGrains: string;
+        speed?: 'batched' | 'immediate';
+        walletId?: string;
+      };
+    }
+  | {
+      type: 'ECASH_MELT';
+      payload: { quoteId: string; refundMode?: 'pathA' | 'pathB'; walletId?: string };
+    }
+  | { type: 'ECASH_RESTORE'; payload: { federationId: string; walletId?: string } }
+  | { type: 'ECASH_MIGRATE_TREE'; payload: { federationId: string; walletId?: string } }
+  | { type: 'ECASH_WATCH_TICK' };
+
+export interface EcashTokenInspection {
+  federationId: string;
+  gatewayUrl: string;
+  totalGrains: string;
+  memo: string;
+  noteCount: number;
+  joined: boolean;
+  locked: boolean;
+}
+
+export interface EcashMeltQuoteView {
+  quoteId: string;
+  federationId: string;
+  address: string;
+  amountGrains: string;
+  feeReserveGrains: string;
+  speed: string;
+  state: string;
+  expiryUnix: number;
+}
 
 export interface EngineResponseMap {
   WALLET_STATUS: EngineStatusSnapshot;
@@ -679,6 +765,29 @@ export interface EngineResponseMap {
   SETTINGS_UPDATE: EngineStatusSnapshot;
   NODE_PING: NodeStatusSnapshot;
   VAULT_RESET: EngineStatusSnapshot;
+  ECASH_STATUS: EcashStatus;
+  ECASH_PREVIEW_FEDERATION: FederationPreview;
+  ECASH_REFRESH: EcashStatus;
+  ECASH_TIP_KEY: { pubkeyHex: string };
+  ECASH_JOIN_FEDERATION: { preview: FederationPreview; status: EcashStatus };
+  ECASH_SYNC_FEDERATION: EcashStatus;
+  ECASH_MINT_QUOTE: { quote: EcashPendingMintView; status: EcashStatus };
+  ECASH_MINT_CLAIM: EcashStatus;
+  ECASH_SEND: { entry: EcashOutboxEntry; status: EcashStatus };
+  ECASH_OUTBOX_DISMISS: EcashStatus;
+  ECASH_INSPECT_TOKEN: EcashTokenInspection;
+  ECASH_RECEIVE: {
+    receivedGrains: string | null;
+    feeGrains: string | null;
+    /** True when the federation was unreachable and the token was kept for a retry. */
+    queued: boolean;
+    status: EcashStatus;
+  };
+  ECASH_MELT_QUOTE: EcashMeltQuoteView;
+  ECASH_MELT: EcashStatus;
+  ECASH_RESTORE: { recoveredGrains: string; status: EcashStatus };
+  ECASH_MIGRATE_TREE: EcashStatus;
+  ECASH_WATCH_TICK: { pending: boolean };
 }
 
 export type EngineRequestType = EngineRequest['type'];
@@ -725,6 +834,11 @@ export type EngineEvent =
       type: 'NOSTR_HISTORY_CHANGED';
       pubkey?: string;
       host?: string;
+    }
+  | {
+      /** eCash state for a wallet changed (balance, quotes, outbox, inbox). */
+      type: 'ECASH_CHANGED';
+      walletId: string;
     };
 
 export interface PortEventEnvelope {

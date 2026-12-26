@@ -77,6 +77,7 @@ two zips with the same contents can have different hashes.
 | `background.js`, `nostr-content.js`, `assets/*.js`, `assets/*.css` | `src/` (TypeScript, React, Tailwind CSS) and npm dependencies pinned in `pnpm-lock.yaml` | `scripts/build-firefox.ts` (Vite, minified) |
 | `src/**/*.html` | `src/sidepanel/index.html`, `src/scanner/scanner.html`, `src/prompt/prompt.html` | Vite |
 | `assets/scruple_wasm_bg-*.wasm` | `crates/scruple-wasm/` (Rust) | `scripts/build-wasm.mjs` (wasm-pack), committed to `src/wasm/scruple-wasm/` |
+| `assets/scruple_sdk_wasm_bg-*.wasm`, `assets/host.worker-*.js` | `@scruple/sdk` (MIT), vendored in `vendor/scruple-sdk/` | `scripts/vendor-scruple-sdk.mjs` (cargo + wasm-bindgen + tsup), committed |
 | `assets/*.woff2` | `@fontsource-variable/jetbrains-mono` and `@fontsource-variable/plus-jakarta-sans` | copied from npm by Vite |
 | `nostr-page.js`, `icons/` | `public/` | copied as-is |
 | `manifest.json` | `manifest.shared.ts` | `scripts/build-firefox.ts` |
@@ -102,6 +103,26 @@ different binary with the same behavior.
 The crate implements Scruple's HD key derivation, address encoding, and SQIsign
 transaction signing. Its dependencies (including `sqisign-rs`) are pinned in
 `crates/scruple-wasm/Cargo.lock`.
+
+### Rebuilding the vendored eCash SDK
+
+eCash (SIP-0002) uses `@scruple/sdk` from
+https://github.com/scruple-money/scruple-ts-sdk. The SDK isn't published to npm,
+so its ESM build and WebAssembly engine are committed under `vendor/scruple-sdk/`
+(`VENDORED.md` there records the upstream commit and the wasm SHA-256). The SDK
+runs only inside a dedicated Worker, which on Chrome is started by the offscreen
+document `src/offscreen/ecash-host.html`. To rebuild it from the pinned commit:
+
+```sh
+cargo install wasm-bindgen-cli --version 0.2.130 --locked
+shasum -a 256 vendor/scruple-sdk/lib/wasm/scruple_sdk_wasm_bg.wasm
+node scripts/vendor-scruple-sdk.mjs
+shasum -a 256 vendor/scruple-sdk/lib/wasm/scruple_sdk_wasm_bg.wasm   # same hash
+```
+
+The script clones the SDK, checks out the pinned commit, builds its Rust crate
+(dependencies pinned in its `wasm/Cargo.lock`) and TypeScript, and rewrites
+`vendor/scruple-sdk/`.
 
 ## 5. No remote code
 

@@ -291,6 +291,21 @@ export async function openScannerTab(purpose: ScannerPurpose = 'scruple-address'
 }
 
 /**
+ * Request several optional host permissions in one prompt. Call this straight from a click
+ * handler with nothing awaited first: Firefox only allows the prompt during the click itself.
+ * Resolves true without a prompt when everything is already granted.
+ */
+export async function requestHostPermissions(originPatterns: string[]): Promise<boolean> {
+  const permissions = getPermissions();
+  if (!permissions?.request) return true;
+  try {
+    return await permissions.request({ origins: originPatterns });
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Request optional MV3 host permission for a user-configured Scruple RPC URL.
  * Loopback hosts (`127.0.0.1` and `localhost`) and `https://electrum.scruple.money`
  * are already granted statically.

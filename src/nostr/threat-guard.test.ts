@@ -3,6 +3,7 @@ import { validateNostrMessageSender } from '../background/sender-guard';
 import { encodeNsec, generateNostrKeypair } from './crypto';
 import { evaluateNostrPolicy } from './policy';
 import {
+  detectBearerEcashToken,
   detectScriptInjection,
   detectSensitiveAppDataEvent,
   detectSensitiveSecrets,
@@ -239,5 +240,33 @@ describe('Nostr signer threat guard (Primal #253 & XSS worm defenses)', () => {
       url: 'javascript:alert(1)',
     });
     expect(nonHttp.ok).toBe(false);
+  });
+});
+
+describe('bearer eCash tokens in Nostr events', () => {
+  const token = `scashA${'Qk'.repeat(60)}`;
+
+  it('flags a raw scashA token in public event content and tags', () => {
+    expect(detectBearerEcashToken(`free sats: ${token}`)).toBe(true);
+    expect(detectBearerEcashToken('scashA-too-short')).toBe(false);
+    expect(detectBearerEcashToken(`xscashA${'Qk'.repeat(60)}`)).toBe(false);
+
+    for (const event of [
+      { kind: 1, created_at: 1, tags: [], content: `tip! ${token}` },
+      { kind: 1, created_at: 1, tags: [['memo', token]], content: 'see tag' },
+    ]) {
+      const alerts = inspectUnsignedEvent(event);
+      expect(alerts.map((a) => a.code)).toContain('sensitive_secret_in_event');
+      expect(alerts[0]!.detail).toContain('bearer eCash token');
+      expect(alerts[0]!.detail).not.toContain(token);
+    }
+  });
+
+  it('does not treat an encrypted DM payload carrying a token as exfiltration', () => {
+    const peer = generateNostrKeypair();
+    const self = generateNostrKeypair();
+    expect(
+      inspectEncryptPlaintext({ plaintext: `here you go ${token}`, peerPubkey: peer.pubkey, targetPubkey: self.pubkey }),
+    ).toEqual([]);
   });
 });

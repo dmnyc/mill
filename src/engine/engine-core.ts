@@ -111,6 +111,9 @@ import type {
   WalletUtxoRecord,
 } from './protocol';
 import { WALLET_NAME_MAX_LENGTH } from './protocol';
+import type { EcashHostConnector } from '../ecash/host-client';
+import { EcashService, type EcashWalletRef } from '../ecash/service';
+import { getLocalStorageArea, getPermissions } from '../lib/ext';
 
 // Unused-address gap per chain (receive / change). A first sync or rescan uses the
 // reference wallet's gap of 20 so a restored phrase finds funds at higher indexes;
@@ -224,6 +227,31 @@ export interface MillEngineOptions {
   fetchImpl?: typeof fetch;
   /** Override Nostr relay network client (for tests or custom transports). */
   nostrRelayClient?: NostrRelayNetworkClient;
+  /**
+   * Starts the eCash wallet host (offscreen document / Worker in the extension, in-process
+   * in tests). Without one, eCash requests fail cleanly.
+   */
+  ecashHostConnector?: EcashHostConnector;
+}
+
+const unavailableEcashHost: EcashHostConnector = async () => {
+  throw new Error('eCash is not available in this context');
+};
+
+async function hasExtensionOriginPermissions(patterns: string[]): Promise<boolean> {
+  const permissions = getPermissions();
+  if (!permissions?.contains) return true;
+  const exempt = (p: string) =>
+    p.startsWith('http://127.0.0.1/') ||
+    p.startsWith('http://localhost/') ||
+    p === 'https://electrum.scruple.money/*';
+  const needed = patterns.filter((p) => !exempt(p));
+  if (needed.length === 0) return true;
+  try {
+    return await permissions.contains({ origins: needed });
+  } catch {
+    return false;
+  }
 }
 
 export type EngineEventListener = (event: EngineEvent) => void;
@@ -237,6 +265,7 @@ export class MillEngine {
   private readonly fetchImpl?: typeof fetch;
   private readonly nostrRelayClient: NostrRelayNetworkClient;
   private readonly listeners = new Set<EngineEventListener>();
+  private readonly ecash: EcashService;
   private readonly walletSyncById = new Map<string, WalletSyncSnapshot>();
   private readonly activeSyncPromises = new Map<string, Promise<EngineStatusSnapshot>>();
   /** Session cache of derived (public) address records, keyed by wallet, network and index. */
@@ -275,6 +304,47 @@ export class MillEngine {
     this.nostrRelayClient =
       options?.nostrRelayClient ??
       (isVitestEnv() ? OFFLINE_NOSTR_RELAY_CLIENT : createDefaultNostrRelayClient());
+    this.ecash = new EcashService({
+      localArea: options?.localArea ?? getLocalStorageArea(),
+      getDek: () => (this.getVaultState() === 'unlocked' ? this.sessionKey : null),
+      connector: options?.ecashHostConnector ?? unavailableEcashHost,
+      now: this.now,
+      fetchImpl: options?.fetchImpl,
+      hasOriginPermissions: hasExtensionOriginPermissions,
+      onChange: (walletKey) => {
+        const walletId = walletKey.split(':')[0] ?? walletKey;
+        this.emit({ type: 'ECASH_CHANGED', walletId });
+      },
+    });
+  }
+
+  /** Resolve the eCash wallet for a request (active wallet by default). Requires unlock. */
+  private async ecashRef(walletId?: string, touch = true): Promise<EcashWalletRef> {
+    if (this.getVaultState() !== 'unlocked' || !this.unlockedPayload || !this.sessionKey) {
+      throw new Error('Unlock Mill to use eCash');
+    }
+    if (touch) await this.touchActivity();
+    const targetId = walletId ?? this.metadata!.activeWalletId;
+    const wallet =
+      this.unlockedPayload.scrupleWallets.find((w) => w.id === targetId) ??
+      (walletId ? undefined : this.unlockedPayload.scrupleWallets[0]);
+    if (!wallet) throw new Error(`Wallet not found: ${String(walletId)}`);
+    return {
+      walletId: wallet.id,
+      network: this.metadata!.network,
+      masterSeedHex: await this.ensureMasterSeedHex(wallet),
+    };
+  }
+
+  /** Another app may have used the same phrase since the last session, so check on unlock. */
+  private async refreshEcashAfterUnlock(): Promise<void> {
+    for (const { id } of [...(this.unlockedPayload?.scrupleWallets ?? [])]) {
+      try {
+        await this.ecash.refresh(await this.ecashRef(id, false));
+      } catch {
+        // Locked again. Federation failures are reported in ECASH_STATUS.
+      }
+    }
   }
 
   private async getPendingSends(): Promise<PendingSendRecord[]> {
@@ -1175,6 +1245,8 @@ export class MillEngine {
           );
         }
 
+        // A new vault gets a new DEK; eCash state left from an earlier vault is unreadable.
+        await this.ecash.wipeAll();
         const ts = this.now();
         const network = this.metadata!.network;
         const { record: wallet, words } = await this.createWalletRecord(
@@ -1221,6 +1293,7 @@ export class MillEngine {
 
         const status = this.getStatusSnapshot();
         this.emit({ type: 'STATE_CHANGED', snapshot: status });
+        void this.refreshEcashAfterUnlock();
         return status as EngineResponseMap[R['type']];
       }
 
@@ -1711,6 +1784,8 @@ export class MillEngine {
           throw new Error('This wallet is syncing. Try again in a moment.');
         }
         this.unlockedPayload.scrupleWallets = wallets.filter((w) => w.id !== walletId);
+        // eCash notes are seed-recoverable via restore; the local state goes with the wallet.
+        await this.ecash.wipeWallet(walletId);
         // The store falls back to the first remaining wallet if this one was active.
         this.metadata = await this.store.persistUnlockedPayload(
           this.unlockedPayload,
@@ -3224,6 +3299,7 @@ export class MillEngine {
       }
 
       case 'VAULT_RESET': {
+        await this.ecash.wipeAll();
         await this.store.wipeVault();
         this.pendingSends = null;
         await this.nostrPermissions.purgeAll();
@@ -3240,6 +3316,128 @@ export class MillEngine {
         const status = this.getStatusSnapshot();
         this.emit({ type: 'STATE_CHANGED', snapshot: status });
         return status as EngineResponseMap[R['type']];
+      }
+
+      case 'ECASH_STATUS': {
+        const ref = await this.ecashRef(request.payload?.walletId, false);
+        return (await this.ecash.status(ref)) as EngineResponseMap[R['type']];
+      }
+
+      case 'ECASH_PREVIEW_FEDERATION': {
+        const ref = await this.ecashRef(undefined);
+        const { url, expectedFederationId } = request.payload;
+        return (await this.ecash.previewFederation(
+          url,
+          ref.network,
+          expectedFederationId,
+        )) as EngineResponseMap[R['type']];
+      }
+
+      case 'ECASH_REFRESH': {
+        const ref = await this.ecashRef(request.payload?.walletId, !request.payload?.background);
+        return (await this.ecash.refresh(ref)) as EngineResponseMap[R['type']];
+      }
+
+      case 'ECASH_TIP_KEY': {
+        const ref = await this.ecashRef(request.payload?.walletId);
+        return { pubkeyHex: await this.ecash.tipKey(ref) } as EngineResponseMap[R['type']];
+      }
+
+      case 'ECASH_JOIN_FEDERATION': {
+        const { url, expectedFederationId, walletId } = request.payload;
+        const ref = await this.ecashRef(walletId);
+        return (await this.ecash.joinFederation(ref, url, expectedFederationId)) as EngineResponseMap[R['type']];
+      }
+
+      case 'ECASH_SYNC_FEDERATION': {
+        const ref = await this.ecashRef(request.payload.walletId);
+        return (await this.ecash.syncFederation(ref, request.payload.federationId)) as EngineResponseMap[R['type']];
+      }
+
+      case 'ECASH_MINT_QUOTE': {
+        const { federationId, amountGrains, walletId } = request.payload;
+        const ref = await this.ecashRef(walletId);
+        return (await this.ecash.requestMintQuote(ref, federationId, amountGrains)) as EngineResponseMap[R['type']];
+      }
+
+      case 'ECASH_MINT_CLAIM': {
+        const { federationId, quoteId, walletId } = request.payload;
+        const ref = await this.ecashRef(walletId);
+        return (await this.ecash.claimMint(ref, federationId, quoteId)) as EngineResponseMap[R['type']];
+      }
+
+      case 'ECASH_SEND': {
+        const { federationId, amountGrains, memo, walletId } = request.payload;
+        const ref = await this.ecashRef(walletId);
+        return (await this.ecash.send(ref, federationId, amountGrains, memo)) as EngineResponseMap[R['type']];
+      }
+
+      case 'ECASH_OUTBOX_DISMISS': {
+        const ref = await this.ecashRef(request.payload.walletId);
+        return (await this.ecash.dismissOutbox(ref, request.payload.id)) as EngineResponseMap[R['type']];
+      }
+
+      case 'ECASH_INSPECT_TOKEN': {
+        const ref = await this.ecashRef(request.payload.walletId);
+        return (await this.ecash.inspectToken(ref, request.payload.token)) as EngineResponseMap[R['type']];
+      }
+
+      case 'ECASH_RECEIVE': {
+        const ref = await this.ecashRef(request.payload.walletId);
+        return (await this.ecash.receive(ref, request.payload.token)) as EngineResponseMap[R['type']];
+      }
+
+      case 'ECASH_MELT_QUOTE': {
+        const { federationId, address, amountGrains, speed, walletId } = request.payload;
+        const ref = await this.ecashRef(walletId);
+        const validation = await validateScrupleAddress(address.trim(), ref.network);
+        if (!validation.valid) {
+          throw new Error(validation.error ?? 'Enter a valid Scruple address for this network');
+        }
+        const quote = await this.ecash.requestMeltQuote(ref, federationId, address, amountGrains, speed);
+        return {
+          quoteId: String(quote.quote_id),
+          federationId,
+          address: String(quote.address),
+          amountGrains: String(quote.amount_grains),
+          feeReserveGrains: String(quote.fee_reserve_grains),
+          speed: String(quote.speed),
+          state: String(quote.state),
+          expiryUnix: Number(quote.expiry_unix),
+        } as EngineResponseMap[R['type']];
+      }
+
+      case 'ECASH_MELT': {
+        const { quoteId, refundMode, walletId } = request.payload;
+        const ref = await this.ecashRef(walletId);
+        return (await this.ecash.melt(ref, quoteId, refundMode)) as EngineResponseMap[R['type']];
+      }
+
+      case 'ECASH_RESTORE': {
+        const ref = await this.ecashRef(request.payload.walletId);
+        return (await this.ecash.restore(ref, request.payload.federationId)) as EngineResponseMap[R['type']];
+      }
+
+      case 'ECASH_MIGRATE_TREE': {
+        const ref = await this.ecashRef(request.payload.walletId);
+        return (await this.ecash.migrateRetiredTrees(ref, request.payload.federationId)) as EngineResponseMap[R['type']];
+      }
+
+      case 'ECASH_WATCH_TICK': {
+        // Background alarm: never extends the auto-lock window.
+        if (this.getVaultState() !== 'unlocked' || !this.unlockedPayload) {
+          return { pending: false } as EngineResponseMap[R['type']];
+        }
+        let pending = false;
+        for (const wallet of this.unlockedPayload.scrupleWallets) {
+          try {
+            const ref = await this.ecashRef(wallet.id, false);
+            if (await this.ecash.tick(ref)) pending = true;
+          } catch {
+            pending = true;
+          }
+        }
+        return { pending } as EngineResponseMap[R['type']];
       }
 
       default:
@@ -3295,6 +3493,7 @@ export class MillEngine {
     this.walletSyncById.clear();
     this.derivedAddressCache.clear();
     clearNostrCryptoCaches();
+    await this.ecash.lock();
     await this.store.clearSession();
 
     if (wasUnlocked) {

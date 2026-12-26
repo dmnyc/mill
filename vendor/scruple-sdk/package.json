@@ -1,0 +1,28 @@
+{
+  "name": "@scruple/sdk",
+  "version": "0.1.0",
+  "description": "Universal TypeScript SDK for building Scruple (XSL / ℈) post-quantum on-chain and SIP-0002 federated eCash wallets",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "types": "./lib/index.d.ts",
+      "import": "./lib/index.js"
+    },
+    "./crypto": {
+      "types": "./lib/crypto/index.d.ts",
+      "import": "./lib/crypto/index.js"
+    },
+    "./ecash": {
+      "types": "./lib/ecash/index.d.ts",
+      "import": "./lib/ecash/index.js"
+    },
+    "./storage": {
+      "types": "./lib/storage/index.d.ts",
+      "import": "./lib/storage/index.js"
+    },
+    "./wasm": "./lib/wasm/scruple_sdk_wasm_bg.wasm"
+  }
+}
