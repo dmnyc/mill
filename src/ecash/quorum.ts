@@ -1,7 +1,15 @@
 // SIP-0002 5.1 BFT quorum verification (pure, browser-safe).
 // Shared design with crumbs/src/ecash.mjs isValidBftQuorum.
 
-export type QuorumMode = 'federated_xsl2_tiered' | 'single_xsl1';
+export type QuorumMode = 'federated_xsl2_tiered' | 'single_node_dev';
+
+/**
+ * Normalize a `/v1/info` custody mode. The mint serializes the 1-of-1 developer mode
+ * as `single_node_dev` and also accepts the legacy alias `single_xsl1`.
+ */
+export function normalizeCustodyMode(raw: unknown): QuorumMode {
+  return raw === 'single_node_dev' || raw === 'single_xsl1' ? 'single_node_dev' : 'federated_xsl2_tiered';
+}
 
 /** SIP-0002 5.1 MAX_MULTISIG_KEYS. */
 export const MAX_MULTISIG_KEYS = 15n;
@@ -18,7 +26,7 @@ function toPositiveIntBig(v: unknown): bigint | null {
 
 /**
  * Strict SIP-0002 5.1 check: 1 <= M <= N <= 15 and 3M > 2N.
- * single_xsl1 (1-of-1) valid only in explicit single-operator mode;
+ * single_node_dev (1-of-1) valid only in explicit single-operator mode;
  * federated_xsl2_tiered requires N >= 2. Rejects unsafe quorums
  * (2-of-3, 2-of-4, 3-of-5, 4-of-7, ...) per SIP-0002 5.1.
  */
@@ -31,7 +39,7 @@ export function isValidBftQuorum(
   const n = toPositiveIntBig(totalN);
   if (m === null || n === null || m > n) return false;
   if (n > MAX_MULTISIG_KEYS) return false;
-  if (mode === 'single_xsl1') return m === 1n && n === 1n;
+  if (mode === 'single_node_dev') return m === 1n && n === 1n;
   if (n < 2n) return false;
   return 3n * m > 2n * n;
 }
@@ -114,8 +122,7 @@ export function verifyFederationJoin(
   if (!allowedFederationIds.includes(federationId)) {
     throw new Error('federation_id not in allowlist');
   }
-  const custodyMode: string = info.custody?.mode ?? info.mode ?? 'federated_xsl2_tiered';
-  const mode: QuorumMode = custodyMode === 'single_xsl1' ? 'single_xsl1' : 'federated_xsl2_tiered';
+  const mode = normalizeCustodyMode(info.custody?.mode ?? info.mode);
   const quorum = extractQuorum(info);
   if (!quorum || !isValidBftQuorum(quorum.m, quorum.n, mode)) {
     const detail = quorum ? `M=${quorum.m}, N=${quorum.n}, mode=${mode}` : 'missing/inconsistent M or N';

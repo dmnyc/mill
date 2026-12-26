@@ -20,7 +20,7 @@ describe('Mill manifests and navigation', () => {
     }
 
     expect(chrome.minimum_chrome_version).toBe('116');
-    expect(chrome.permissions).toEqual(['sidePanel', 'storage', 'alarms']);
+    expect(chrome.permissions).toEqual(['sidePanel', 'storage', 'alarms', 'offscreen']);
     expect(firefox.browser_specific_settings.gecko.id).toBe('mill@scruple.money');
   });
 

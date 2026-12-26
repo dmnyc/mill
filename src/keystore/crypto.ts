@@ -10,6 +10,9 @@ export const DEK_BYTES = 32;
 
 const DEK_VERIFIER_PLAINTEXT = 'mill-keystore-v2:dek-ok';
 
+/** Collections whose items are encrypted individually under the vault DEK (bound via AAD). */
+export type VaultItemCollection = 'scruple' | 'nostr' | 'ecash';
+
 export interface EncryptedField {
   iv: string; // base64 (12 bytes)
   ciphertext: string; // base64 (ciphertext + 16-byte GCM tag)
@@ -142,7 +145,7 @@ function buildVerifierAad(): Uint8Array<ArrayBuffer> {
   return encodeAad(`${KEYSTORE_FORMAT}:verifier`);
 }
 
-function buildItemAad(collection: 'scruple' | 'nostr', id: string): Uint8Array<ArrayBuffer> {
+function buildItemAad(collection: VaultItemCollection, id: string): Uint8Array<ArrayBuffer> {
   return encodeAad(`${KEYSTORE_FORMAT}:item:${collection}:${id}`);
 }
 
@@ -279,7 +282,7 @@ async function decryptFieldWithDek(
 }
 
 export async function encryptJsonItemWithDek<T>(
-  collection: 'scruple' | 'nostr',
+  collection: VaultItemCollection,
   id: string,
   item: T,
   dek: CryptoKey,
@@ -297,7 +300,7 @@ export async function encryptJsonItemWithDek<T>(
 }
 
 export async function decryptJsonItemWithDek<T>(
-  collection: 'scruple' | 'nostr',
+  collection: VaultItemCollection,
   id: string,
   field: EncryptedField,
   dek: CryptoKey,

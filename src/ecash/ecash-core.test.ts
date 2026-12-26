@@ -1,7 +1,7 @@
 // Tests for the Mill eCash policy/quorum/trail core (ported from crumbs, bigint-native).
 import { describe, it, expect, vi } from 'vitest';
 import { validatePolicy, enforce, toBigInt } from './policy-core';
-import { isValidBftQuorum, extractQuorum, verifyFederationJoin } from './quorum';
+import { isValidBftQuorum, extractQuorum, normalizeCustodyMode, verifyFederationJoin } from './quorum';
 import { Trail, MemoryTrailSink, tokenFingerprint } from './trail';
 
 const FED = 'a'.repeat(64);
@@ -88,10 +88,16 @@ describe('quorum (SIP-0002 5.1)', () => {
   it('rejects N > 15', () => {
     expect(isValidBftQuorum(11, 16)).toBe(false);
   });
-  it('single_xsl1 only for explicit 1-of-1 mode', () => {
+  it('single_node_dev only for explicit 1-of-1 mode (single_xsl1 is an alias)', () => {
     expect(isValidBftQuorum(1, 1)).toBe(false);
-    expect(isValidBftQuorum(1, 1, 'single_xsl1')).toBe(true);
-    expect(isValidBftQuorum(2, 2, 'single_xsl1')).toBe(false);
+    expect(isValidBftQuorum(1, 1, 'single_node_dev')).toBe(true);
+    expect(isValidBftQuorum(2, 2, 'single_node_dev')).toBe(false);
+    expect(normalizeCustodyMode('single_node_dev')).toBe('single_node_dev');
+    expect(normalizeCustodyMode('single_xsl1')).toBe('single_node_dev');
+    expect(normalizeCustodyMode('federated_xsl2_tiered')).toBe('federated_xsl2_tiered');
+    expect(normalizeCustodyMode(undefined)).toBe('federated_xsl2_tiered');
+    const devInfo = { federation_id: FED, custody: { mode: 'single_node_dev', threshold: 1, guardians_total: 1 } };
+    expect(verifyFederationJoin(devInfo, FED, [FED]).mode).toBe('single_node_dev');
   });
   it('extractQuorum reads the custody info shape', () => {
     const q = extractQuorum({ federation_id: FED, custody: { threshold: 5, guardians_total: 7 } });
