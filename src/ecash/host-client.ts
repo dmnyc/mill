@@ -6,7 +6,7 @@
  * state into {@link EcashStateStore}, and reopens wallets after the host restarts.
  * This module never imports the SDK, so the background bundle stays small.
  */
-import type { EcashHostMethod, EcashNetwork } from './host-core';
+import type { EcashHostExtra, EcashHostMethod, EcashNetwork } from './host-core';
 import type { EcashStateStore } from './state-store';
 import { WireChannel, WireClosedError, type WireTransport } from './wire';
 
@@ -107,7 +107,7 @@ export class EcashHostClient {
 
   async call<T = unknown>(
     walletKey: string,
-    method: EcashHostMethod | 'listNoteSummaries',
+    method: EcashHostMethod | EcashHostExtra,
     ...args: unknown[]
   ): Promise<T> {
     if (!this.openWallets.has(walletKey)) throw new Error('eCash wallet is not open');

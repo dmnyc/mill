@@ -2,7 +2,8 @@
 //
 // The SDK is not published to npm and its repository does not commit build output,
 // so Mill vendors the ESM build (plus its WebAssembly engine) under vendor/scruple-sdk.
-// This script reproduces that directory from source:
+// Changes Mill needs before upstream has them are patches in vendor/patches, applied to the
+// pinned commit. This script reproduces that directory from source:
 //
 //   node scripts/vendor-scruple-sdk.mjs [--src <existing checkout>]
 //
@@ -18,6 +19,7 @@ import { fileURLToPath } from 'node:url';
 export const SDK_REPO = 'https://github.com/scruple-money/scruple-ts-sdk';
 export const SDK_COMMIT = 'b3a683f550df553f71833460833aeb2f4e9d1f53';
 export const SDK_WASM_BINDGEN = '0.2.130';
+export const SDK_PATCHES = ['scruple-sdk-saved-sends.patch'];
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(__dirname, '..');
@@ -44,6 +46,11 @@ run('git', ['checkout', '--quiet', SDK_COMMIT], srcDir);
 const head = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: srcDir }).toString().trim();
 if (head !== SDK_COMMIT) {
   throw new Error(`SDK checkout is at ${head}, expected ${SDK_COMMIT}`);
+}
+const dirty = execFileSync('git', ['status', '--porcelain'], { cwd: srcDir }).toString().trim();
+if (dirty) throw new Error(`SDK checkout has local changes:\n${dirty}`);
+for (const patch of SDK_PATCHES) {
+  run('git', ['apply', path.join(rootDir, 'vendor', 'patches', patch)], srcDir);
 }
 const bindgen = execFileSync('wasm-bindgen', ['--version']).toString().trim();
 if (!bindgen.endsWith(SDK_WASM_BINDGEN)) {
@@ -109,7 +116,8 @@ fs.writeFileSync(
   `# Vendored @scruple/sdk
 
 Built from ${SDK_REPO} at commit \`${SDK_COMMIT}\` (MIT license, see LICENSE)
-by \`scripts/vendor-scruple-sdk.mjs\`. Do not edit these files by hand; rerun the script.
+by \`scripts/vendor-scruple-sdk.mjs\`, with these patches from \`vendor/patches/\` applied:
+${SDK_PATCHES.map((p) => `\`${p}\``).join(', ')}. Do not edit these files by hand; rerun the script.
 
 - \`lib/\`: the SDK's ESM build (tsup) and type declarations
 - \`lib/wasm/scruple_sdk_wasm_bg.wasm\`: the SDK's WebAssembly engine (wasm-bindgen ${SDK_WASM_BINDGEN})

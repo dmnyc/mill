@@ -11,6 +11,7 @@
  */
 import { EcashWallet } from '@scruple/sdk/ecash';
 import { initScrupleCrypto, type WasmInitSource } from '@scruple/sdk/crypto';
+import { findClaimedTokens } from './claimed-tokens';
 import type { StorageAdapter } from '@scruple/sdk/storage';
 import { WireChannel, type WireTransport } from './wire';
 
@@ -26,7 +27,7 @@ export interface HostOpenParams {
 
 export interface HostCallParams {
   walletKey: string;
-  method: EcashHostMethod | 'listNoteSummaries';
+  method: EcashHostMethod | EcashHostExtra;
   args: unknown[];
 }
 
@@ -43,6 +44,8 @@ export const ECASH_HOST_METHODS = [
   'claimMintQuote',
   'consolidateNotes',
   'send',
+  'listCompletedSends',
+  'confirmSend',
   'inspectToken',
   'receive',
   'requestMeltQuote',
@@ -53,6 +56,8 @@ export const ECASH_HOST_METHODS = [
   'migrateRetiredTrees',
 ] as const;
 export type EcashHostMethod = (typeof ECASH_HOST_METHODS)[number];
+/** Calls the host answers itself. */
+export type EcashHostExtra = 'listNoteSummaries' | 'findClaimedTokens';
 
 const SECRET_KEYS = new Set(['secretHex', 'masterSeedHex', 'secretKeyHex', 'preimageHex']);
 
@@ -244,6 +249,13 @@ export class EcashHostCore {
           locked: !/^0+$/.test(n.lockHashHex),
         })),
       );
+    }
+
+    if (method === 'findClaimedTokens') {
+      return findClaimedTokens(wallet.listFederations(), args[0] as string[], {
+        fetch: this.options.fetchImpl,
+        timeoutMs: this.options.timeoutMs,
+      });
     }
 
     if (!(ECASH_HOST_METHODS as readonly string[]).includes(method)) {

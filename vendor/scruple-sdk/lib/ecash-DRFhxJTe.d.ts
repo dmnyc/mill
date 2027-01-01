@@ -340,11 +340,46 @@ interface HtlcInvoice {
     receiverPkHex: string;
 }
 interface SendEcashResult {
+    /** Identifies this send in `listCompletedSends()` and `confirmSend()`. */
+    requestId: string;
     token: string;
     amountGrains: bigint;
     feeGrains: bigint;
     federationId: string;
     notes: TokenNote[];
+}
+/** A send saved before it is submitted, so a lost reply can't lose the token. */
+interface PendingSendRecord {
+    requestId: string;
+    federationId: string;
+    inTreeId: number;
+    outTreeId: number;
+    /** Order matters: the mint matches a repeated request on it. */
+    inputNullifiers: string[];
+    amountGrains: bigint;
+    feeGrains: bigint;
+    lockHashHex: string;
+    lockDescHex?: string;
+    secretHex: string;
+    noteIdHex: string;
+    memo: string;
+    change?: {
+        amount: bigint;
+        secretHex: string;
+        noteIdHex: string;
+        hdCounter: number;
+        recoveryHint: RecoveryHintEnvelope;
+    };
+    /** Last submission that may have reached the mint. Saved before submitting. */
+    lastSubmittedAtUnix?: number;
+    /** No output of this send can sit below this leaf. */
+    searchFromLeaf: number;
+    createdAtUnix: number;
+    /** Set once settled. Kept until the caller confirms it has stored the token. */
+    completed?: {
+        token: string;
+        leafIndex: number;
+    };
 }
 interface ReceiveEcashResult {
     federationId: string;
@@ -353,4 +388,4 @@ interface ReceiveEcashResult {
     notes: EcashNote[];
 }
 
-export type { SwapRequest as A, SwapResponse as B, CheckStateResponse as C, DecodedToken as D, EcashFederationBalance as E, FederationInfo as F, GuardianDescriptor as G, HtlcInvoice as H, TreeState as I, TreesInfo as J, L1Policy as L, MintQuote as M, NullifierState as N, PendingMeltRecord as P, ReceiveEcashResult as R, SendEcashResult as S, TokenNote as T, WalletNoteState as W, MeltSpeed as a, MeltQuote as b, MeltResponse as c, CustodyConfig as d, CustodyMode as e, EcashNote as f, FederationStatus as g, FeePolicy as h, GuardianSignature as i, HtlcSecretRecord as j, LockDescriptor as k, MeltRequest as l, MeltState as m, MerklePathResponse as n, MerkleRootResponse as o, MerkleSubtreeResponse as p, MintLimits as q, MintOutputSpec as r, MintQuoteState as s, MintRequest as t, MintResponse as u, PendingMintQuoteRecord as v, RecoveryHintEnvelope as w, RestoreHintEntry as x, RestoreResponse as y, RetiredTreeInfo as z };
+export type { RetiredTreeInfo as A, SwapRequest as B, CheckStateResponse as C, DecodedToken as D, EcashFederationBalance as E, FederationInfo as F, GuardianDescriptor as G, HtlcInvoice as H, SwapResponse as I, TreeState as J, TreesInfo as K, L1Policy as L, MintQuote as M, NullifierState as N, PendingMeltRecord as P, ReceiveEcashResult as R, SendEcashResult as S, TokenNote as T, WalletNoteState as W, MeltSpeed as a, MeltQuote as b, MeltResponse as c, CustodyConfig as d, CustodyMode as e, EcashNote as f, FederationStatus as g, FeePolicy as h, GuardianSignature as i, HtlcSecretRecord as j, LockDescriptor as k, MeltRequest as l, MeltState as m, MerklePathResponse as n, MerkleRootResponse as o, MerkleSubtreeResponse as p, MintLimits as q, MintOutputSpec as r, MintQuoteState as s, MintRequest as t, MintResponse as u, PendingMintQuoteRecord as v, PendingSendRecord as w, RecoveryHintEnvelope as x, RestoreHintEntry as y, RestoreResponse as z };

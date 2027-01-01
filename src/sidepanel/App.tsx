@@ -472,7 +472,11 @@ function MillSidePanelShell() {
                   walletName={status.activeWallet?.name}
                   onBack={() => setActiveTab('wallet')}
                 >
-                  <EcashScreen key={`${activeWalletId}|${activeNetwork}`} status={status} />
+                  <EcashScreen
+                    key={`${activeWalletId}|${activeNetwork}`}
+                    status={status}
+                    onUnit={(unit) => void handleUpdateSettings({ unit })}
+                  />
                 </WalletSubscreen>
               ) : activeTab === 'explorer' ? (
                 <ExplorerTab

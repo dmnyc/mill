@@ -8,8 +8,8 @@ import {
 } from './ext';
 
 /**
- * One-time handoff for secrets scanned in the camera tab (a recovery phrase or a Nostr
- * private key). The scanner tab can't talk to the side panel directly, so it parks the
+ * One-time handoff for secrets scanned in the camera tab (a recovery phrase, a Nostr
+ * private key or an eCash token). The scanner tab can't talk to the side panel directly, so it parks the
  * value in `storage.session`, which only Mill's own extension pages can read (content
  * scripts cannot). Secrets use their own key, separate from scanned addresses, so code
  * that handles addresses never sees one.
@@ -24,7 +24,7 @@ export const SCANNED_SECRET_TTL_MS = 90_000;
 /** Background alarm that removes a parked secret nobody claimed once it expires. */
 export const SCANNED_SECRET_ALARM_NAME = 'mill:scanned-secret-expiry';
 
-export type ScannedSecretPurpose = 'seed-phrase' | 'nostr-secret' | 'dice-phrase';
+export type ScannedSecretPurpose = 'seed-phrase' | 'nostr-secret' | 'dice-phrase' | 'ecash-token';
 
 /**
  * A dice phrase takes minutes of rolling to produce, so it waits longer for the side

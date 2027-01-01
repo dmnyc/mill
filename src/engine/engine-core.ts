@@ -3377,6 +3377,18 @@ export class MillEngine {
         return (await this.ecash.dismissOutbox(ref, request.payload.id)) as EngineResponseMap[R['type']];
       }
 
+      case 'ECASH_CHECK_SENT': {
+        const ref = await this.ecashRef(request.payload?.walletId, false);
+        return { claimed: await this.ecash.checkSent(ref) } as EngineResponseMap[R['type']];
+      }
+
+      case 'ECASH_TOKEN_CLAIMED': {
+        const ref = await this.ecashRef(request.payload.walletId);
+        return {
+          claimed: await this.ecash.isTokenClaimed(ref, request.payload.token),
+        } as EngineResponseMap[R['type']];
+      }
+
       case 'ECASH_INSPECT_TOKEN': {
         const ref = await this.ecashRef(request.payload.walletId);
         return (await this.ecash.inspectToken(ref, request.payload.token)) as EngineResponseMap[R['type']];

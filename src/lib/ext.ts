@@ -276,7 +276,7 @@ export function openMillPanel(windowId: number | null): boolean {
   return false;
 }
 
-export type ScannerPurpose = 'scruple-address' | 'nostr-secret' | 'seed-phrase';
+export type ScannerPurpose = 'scruple-address' | 'nostr-secret' | 'seed-phrase' | 'ecash-token';
 
 export async function openScannerTab(purpose: ScannerPurpose = 'scruple-address'): Promise<void> {
   const url = `${getExtensionUrl('src/scanner/scanner.html')}?purpose=${encodeURIComponent(purpose)}`;

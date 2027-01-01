@@ -1,4 +1,4 @@
-import { F as FederationInfo, o as MerkleRootResponse, p as MerkleSubtreeResponse, n as MerklePathResponse, M as MintQuote, t as MintRequest, u as MintResponse, A as SwapRequest, B as SwapResponse, a as MeltSpeed, b as MeltQuote, l as MeltRequest, c as MeltResponse, C as CheckStateResponse, y as RestoreResponse, S as SendEcashResult, R as ReceiveEcashResult, f as EcashNote, E as EcashFederationBalance, D as DecodedToken, H as HtlcInvoice } from '../ecash-tSrU8jOJ.js';
+import { F as FederationInfo, o as MerkleRootResponse, p as MerkleSubtreeResponse, n as MerklePathResponse, M as MintQuote, t as MintRequest, u as MintResponse, B as SwapRequest, I as SwapResponse, a as MeltSpeed, b as MeltQuote, l as MeltRequest, c as MeltResponse, C as CheckStateResponse, z as RestoreResponse, S as SendEcashResult, R as ReceiveEcashResult, f as EcashNote, E as EcashFederationBalance, D as DecodedToken, H as HtlcInvoice } from '../ecash-DRFhxJTe.js';
 import { StorageAdapter } from '../storage/index.js';
 import { T as TypedEventEmitter, N as NetworkId } from '../common-BiFH6-9l.js';
 
@@ -161,6 +161,7 @@ declare class EcashWallet extends TypedEventEmitter<EcashWalletEvents> {
     private pendingMintQuotes;
     private pendingMelts;
     private htlcSecrets;
+    private pendingSends;
     private cachedUserLockKeypair;
     private constructor();
     static create(options: EcashWalletOptions): Promise<{
@@ -228,6 +229,7 @@ declare class EcashWallet extends TypedEventEmitter<EcashWalletEvents> {
     private executeInternalSwap;
     send(federationId: string, amountGrains: bigint, options?: {
         memo?: string;
+        requestId?: string;
     }): Promise<SendEcashResult>;
     sendP2pk(federationId: string, amountGrains: bigint, receiverPkHex: string, options?: {
         locktime?: bigint;
@@ -237,6 +239,38 @@ declare class EcashWallet extends TypedEventEmitter<EcashWalletEvents> {
         contextSaltHex?: string;
     }): Promise<SendEcashResult>;
     private sendLockedInternal;
+    /**
+     * Submit a saved send, or finish one whose reply was lost. The mint answers a repeated
+     * `requestId` with its original response, so this is safe to call any number of times.
+     *
+     * Until a submission may have reached the mint, a failure cancels the send. Afterwards the
+     * send only goes forward, because that submission may still settle. It is given up only
+     * when it can't: something else spent its notes, or the mint refuses it long after the
+     * last submission whose outcome is unknown. Call with the mutex held.
+     */
+    private finishSend;
+    /**
+     * Submit to one gateway after another. `refused` means every gateway that was tried
+     * answered with a refusal, so none of them can have settled this submission.
+     */
+    private submitSend;
+    private toSendResult;
+    /**
+     * Forget a send that can't settle. `RECHECK` leaves its notes as they are, for
+     * `recoverPending` to look up one by one.
+     */
+    private dropSend;
+    /**
+     * Look for a send's outputs in its tree. Each bucket is checked against a quorum-attested
+     * root, so one guardian can't hide them. Returns null only when they aren't there.
+     */
+    private findOutputLeaves;
+    /** Settled sends whose token the caller hasn't confirmed storing yet. */
+    listCompletedSends(federationId?: string): Array<SendEcashResult & {
+        memo: string;
+    }>;
+    /** Call once the token is stored somewhere durable. The wallet then forgets it. */
+    confirmSend(requestId: string): Promise<void>;
     inspectToken(tokenStr: string): Promise<DecodedToken>;
     /**
      * Receive a `scashA...` token via SIP-0002's mandatory swap-on-receipt into fresh HD-recoverable
