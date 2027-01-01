@@ -1923,20 +1923,24 @@ export function WalletTab({
               </div>
             ) : null}
 
-            <div className="flex items-center justify-between gap-2 pt-1">
-              <Button
-                type="button"
-                variant="secondary"
-                size="sm"
-                disabled={sendingTx}
-                onClick={() => {
-                  void openScannerTab();
-                }}
-              >
-                <ScanLine className="h-3.5 w-3.5" />
-                <span>Scan QR</span>
+            <div className="space-y-2 pt-1">
+              <Button type="submit" fullWidth loading={sendingTx} disabled={!canBroadcast}>
+                <Send className="h-3.5 w-3.5" />
+                <span>Sign &amp; Send</span>
               </Button>
-              <div className="flex items-center gap-2">
+              <div className="grid grid-cols-2 gap-2">
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  disabled={sendingTx}
+                  onClick={() => {
+                    void openScannerTab();
+                  }}
+                >
+                  <ScanLine className="h-3.5 w-3.5" />
+                  <span>Scan QR</span>
+                </Button>
                 <Button
                   type="button"
                   variant="ghost"
@@ -1945,16 +1949,6 @@ export function WalletTab({
                   onClick={closeSendModal}
                 >
                   Cancel
-                </Button>
-                <Button
-                  type="submit"
-                  variant="primary"
-                  size="sm"
-                  loading={sendingTx}
-                  disabled={!canBroadcast}
-                >
-                  <Send className="h-3.5 w-3.5" />
-                  <span>Sign &amp; Send</span>
                 </Button>
               </div>
             </div>
