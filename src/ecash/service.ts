@@ -21,13 +21,15 @@ import { previewFederation } from './federation-preview';
 import { EcashHostClient, type EcashHostConnector, type EcashWalletEvent } from './host-client';
 import type { EcashNetwork } from './host-core';
 import { EcashStateStore, ecashWalletKey } from './state-store';
-import { normalizeTokenInput, looksLikeScashToken } from './token';
+import { findScashTokens } from './token';
 import { tokenFingerprint, type TrailEvent } from './trail';
 import type { StorageAreaLike } from '../lib/ext';
 
 const ACTIVITY_CAP = 200;
 const INBOX_MAX_ATTEMPTS = 50;
 const MEMO_MAX_BYTES = 256;
+/** Sent tokens kept in the list after they've been claimed or taken back. */
+const SETTLED_OUTBOX_CAP = 50;
 /** Most merges one send may do when the balance is spread over many small notes. */
 const MAX_MERGES_PER_SEND = 8;
 
@@ -118,7 +120,21 @@ export interface EcashOutboxEntry {
   memo: string;
   token: string;
   createdAt: number;
-  state: 'outstanding' | 'reclaimed' | 'claimed';
+  /** `spent` when it's gone but a lost reply leaves it unclear who got it. */
+  state: 'outstanding' | 'reclaimed' | 'claimed' | 'spent';
+  /** How many times this wallet has tried to take it back. */
+  takeBacks?: number;
+}
+
+/** What became of a sent token that turns out to be spent, `own` of the attempts being ours. */
+function settleAsSpent(entry: EcashOutboxEntry, own: number): void {
+  if (entry.state === 'outstanding') entry.state = own > 0 ? 'spent' : 'claimed';
+}
+
+function trimOutbox(outbox: EcashOutboxEntry[]): EcashOutboxEntry[] {
+  const settled = outbox.filter((o) => o.state !== 'outstanding');
+  const dropped = new Set(settled.slice(0, -SETTLED_OUTBOX_CAP));
+  return outbox.filter((o) => !dropped.has(o));
 }
 
 export interface EcashInboxEntry {
@@ -408,6 +424,7 @@ export class EcashService {
       const meta = await this.loadMeta(walletKey);
       const result = await fn(meta);
       meta.activity = meta.activity.slice(-ACTIVITY_CAP);
+      meta.outbox = trimOutbox(meta.outbox);
       await this.store.save(this.metaKey(walletKey), JSON.stringify(meta));
       return result;
     });
@@ -501,7 +518,7 @@ export class EcashService {
           memo: String(s.memo ?? ''),
           createdAtUnix: Number(s.createdAtUnix ?? 0),
         })),
-      outbox: meta.outbox.filter((o) => o.state === 'outstanding'),
+      outbox: meta.outbox,
       inbox,
       activity: meta.activity.slice(-50).reverse(),
     };
@@ -812,7 +829,66 @@ export class EcashService {
     return this.status(ref);
   }
 
-  async inspectToken(ref: EcashWalletRef, rawToken: string): Promise<{
+  /**
+   * Ask the guardians whether any sent tokens have been claimed. Returns how many were.
+   * One that's being taken back is left alone, since the claim may be this wallet's.
+   */
+  async checkSent(ref: EcashWalletRef): Promise<number> {
+    const walletKey = this.keyOf(ref);
+    const { outbox } = await this.loadMeta(walletKey);
+    const tokens = outbox.filter((o) => o.state === 'outstanding').map((o) => o.token);
+    if (tokens.length === 0) return 0;
+    await this.open(ref);
+    const claimed = await this.host.call<Array<boolean | null>>(
+      walletKey,
+      'findClaimedTokens',
+      tokens,
+    );
+    const gone = new Set(tokens.filter((_, i) => claimed[i]));
+    if (gone.size === 0) return 0;
+    const settled = await this.updateMeta(walletKey, (meta) => {
+      const busy = new Set(meta.inbox.map((e) => e.token));
+      const entries = meta.outbox.filter(
+        (o) => o.state === 'outstanding' && gone.has(o.token) && !busy.has(o.token),
+      );
+      for (const o of entries) settleAsSpent(o, o.takeBacks ?? 0);
+      return entries.length;
+    });
+    if (settled > 0) this.options.onChange?.(walletKey);
+    return settled;
+  }
+
+  /** Whether a token has been claimed, or null if its federation isn't joined or can't say. */
+  async isTokenClaimed(ref: EcashWalletRef, token: string): Promise<boolean | null> {
+    const walletKey = await this.open(ref);
+    const [claimed] = await this.host.call<Array<boolean | null>>(walletKey, 'findClaimedTokens', [
+      token,
+    ]);
+    return claimed ?? null;
+  }
+
+  /** The first valid token in pasted text, which may hide it in an emoji. */
+  private async decodeToken(walletKey: string, text: string) {
+    let firstError: unknown;
+    for (const token of findScashTokens(text)) {
+      try {
+        const decoded = await this.host.call<{
+          federationId: string;
+          gatewayUrl: string;
+          memo: string;
+          notes: Array<{ lock?: unknown }>;
+          totalGrains: bigint;
+        }>(walletKey, 'inspectToken', token);
+        return { token, decoded };
+      } catch (err) {
+        firstError ??= err;
+      }
+    }
+    throw firstError ?? new EcashError('ECASH_BAD_TOKEN', 'There’s no eCash token in this');
+  }
+
+  async inspectToken(ref: EcashWalletRef, text: string): Promise<{
+    token: string;
     federationId: string;
     gatewayUrl: string;
     totalGrains: string;
@@ -821,21 +897,12 @@ export class EcashService {
     joined: boolean;
     locked: boolean;
   }> {
-    const token = normalizeTokenInput(rawToken);
-    if (!looksLikeScashToken(token)) {
-      throw new EcashError('ECASH_BAD_TOKEN', 'This is not a scashA eCash token');
-    }
     const walletKey = await this.open(ref);
-    const decoded = await this.host.call<{
-      federationId: string;
-      gatewayUrl: string;
-      memo: string;
-      notes: Array<{ lock?: unknown }>;
-      totalGrains: bigint;
-    }>(walletKey, 'inspectToken', token);
+    const { token, decoded } = await this.decodeToken(walletKey, text);
     const state = await this.loadState(walletKey);
     const fedId = decoded.federationId.toLowerCase();
     return {
+      token,
       federationId: fedId,
       gatewayUrl: decoded.gatewayUrl,
       totalGrains: decoded.totalGrains.toString(),
@@ -853,13 +920,10 @@ export class EcashService {
    */
   async receive(
     ref: EcashWalletRef,
-    rawToken: string,
+    text: string,
   ): Promise<{ receivedGrains: string | null; feeGrains: string | null; queued: boolean; status: EcashStatus }> {
-    const token = normalizeTokenInput(rawToken);
-    if (!looksLikeScashToken(token)) {
-      throw new EcashError('ECASH_BAD_TOKEN', 'This is not a scashA eCash token');
-    }
     const walletKey = await this.open(ref);
+    const { token } = await this.decodeToken(walletKey, text);
     const entryId = await this.updateMeta(walletKey, (meta) => {
       const existing = meta.inbox.find((e) => e.token === token);
       if (existing) return existing.id;
@@ -888,6 +952,13 @@ export class EcashService {
     | { kind: 'failed'; error: unknown }
   > {
     const walletKey = this.keyOf(ref);
+    // Counted before the swap, so a lost reply can't make our own claim look like someone else's.
+    const earlierTakeBacks = await this.updateMeta(walletKey, (meta) => {
+      const own = meta.outbox.find((o) => o.token === token);
+      const earlier = own?.takeBacks ?? 0;
+      if (own) own.takeBacks = earlier + 1;
+      return earlier;
+    });
     try {
       const { federationId } = await this.host.call<{ federationId: string }>(
         walletKey,
@@ -921,7 +992,7 @@ export class EcashService {
       let keep = transient;
       await this.updateMeta(walletKey, (meta) => {
         if (errorCode(error) === 'ECASH_TOKEN_SPENT') {
-          for (const o of meta.outbox) if (o.token === token) o.state = 'claimed';
+          for (const o of meta.outbox) if (o.token === token) settleAsSpent(o, earlierTakeBacks);
         }
         const entry = meta.inbox.find((e) => e.id === entryId);
         if (!entry) return;
@@ -932,6 +1003,7 @@ export class EcashService {
           meta.inbox = meta.inbox.filter((e) => e.id !== entryId);
         }
       });
+      this.options.onChange?.(walletKey);
       return keep ? { kind: 'queued', error } : { kind: 'failed', error };
     }
   }

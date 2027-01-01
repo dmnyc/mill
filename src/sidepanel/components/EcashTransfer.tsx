@@ -1,20 +1,38 @@
 import { ArrowDownLeft, ArrowUpRight, ChevronRight, ScanLine } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
-import { looksLikeScashToken, normalizeTokenInput } from '../../ecash/token';
+import { DEFAULT_TOKEN_EMOJI } from '../../ecash/emoji-token';
+import { findScashTokens } from '../../ecash/token';
 import type { EcashFederationView, EcashStatus, EngineResponseMap } from '../../engine/protocol';
 import { formatScruple, parseScrupleToGrains, type DisplayUnit } from '../../lib/amount';
 import { openScannerTab } from '../../lib/ext';
 import { claimScannedSecret } from '../../lib/scanned-secret';
 import { walletClient } from '../wallet-client';
+import { EmojiToken } from './EmojiToken';
 import { HiddenValue } from './HiddenValue';
 import { QrDisplay } from './QrDisplay';
 import { useToast } from './Toast';
-import { Button, CopyButton, ErrorText, Field, Input, LoadingPill, Modal, Select, Textarea } from './ui';
+import { Button, CopyButton, ErrorText, Field, Input, LoadingPill, Modal, Select, Switch, Textarea } from './ui';
 
 type SentToken = EcashStatus['outbox'][number];
 type TokenInspection = EngineResponseMap['ECASH_INSPECT_TOKEN'];
 
 const MEMO_MAX_BYTES = 256;
+/** How often to ask whether sent tokens have been claimed while the list is on screen. */
+const CHECK_SENT_MS = 30_000;
+
+const SENT_STATE_LABEL: Record<SentToken['state'], string> = {
+  outstanding: 'Not claimed yet',
+  claimed: 'Claimed',
+  reclaimed: 'Taken back',
+  spent: 'Already claimed',
+};
+
+const SENT_STATE_NOTE: Record<Exclude<SentToken['state'], 'outstanding'>, string> = {
+  claimed: 'This token has been claimed.',
+  reclaimed: 'You took this token back.',
+  spent:
+    'This token has been used, but the federation’s reply to your take-back was lost. If it worked, the money is already in your balance. If not, someone else claimed it first.',
+};
 
 function messageOf(err: unknown, fallback: string): string {
   return err instanceof Error ? err.message : fallback;
@@ -45,7 +63,9 @@ function SentTokenView({
   const { pushToast } = useToast();
   const [busy, setBusy] = useState<'take-back' | 'remove' | null>(null);
   const [confirming, setConfirming] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<{ kind: 'take-back' | 'remove'; text: string } | null>(null);
+  const [inEmoji, setInEmoji] = useState(false);
+  const [emoji, setEmoji] = useState(DEFAULT_TOKEN_EMOJI);
 
   async function run(kind: 'take-back' | 'remove') {
     setBusy(kind);
@@ -63,42 +83,84 @@ function SentTokenView({
       }
       onClose();
     } catch (err) {
-      setError(messageOf(err, 'Something went wrong'));
+      setError({ kind, text: messageOf(err, 'Something went wrong') });
       setBusy(null);
     }
   }
 
+  const heading = (
+    <div className="text-center">
+      <p className="font-mono text-lg font-semibold" style={{ color: 'var(--text-strong)' }}>
+        {show(sent.amountGrains, unit)}
+      </p>
+      {sent.memo ? (
+        <p className="break-words text-xs" style={{ color: 'var(--text-secondary)' }}>
+          {sent.memo}
+        </p>
+      ) : null}
+    </div>
+  );
+
+  // Keep the buttons in place while a take-back finishes.
+  if (sent.state !== 'outstanding' && busy !== 'take-back') {
+    return (
+      <div className="space-y-3">
+        {heading}
+        <p
+          className="text-center text-xs leading-relaxed"
+          style={{ color: 'var(--text-secondary)' }}
+        >
+          {SENT_STATE_NOTE[sent.state]}
+        </p>
+        {error?.kind === 'remove' ? <ErrorText>{error.text}</ErrorText> : null}
+        <Button
+          variant="secondary"
+          size="sm"
+          fullWidth
+          loading={busy === 'remove'}
+          onClick={() => void run('remove')}
+        >
+          Remove from list
+        </Button>
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-3">
-      <div className="text-center">
-        <p className="font-mono text-lg font-semibold" style={{ color: 'var(--text-strong)' }}>
-          {show(sent.amountGrains, unit)}
-        </p>
-        {sent.memo ? (
-          <p className="break-words text-xs" style={{ color: 'var(--text-secondary)' }}>
-            {sent.memo}
-          </p>
-        ) : null}
-      </div>
-      <QrDisplay value={sent.token} size={208} label="eCash token QR code" />
-      <div
-        className="flex items-center justify-between gap-2 rounded-[var(--radius-control)] border px-2.5 py-2"
-        style={{ backgroundColor: 'var(--surface-soft)', borderColor: 'var(--border-default)' }}
-      >
-        <code className="truncate font-mono text-[11px]" style={{ color: 'var(--text-strong)' }}>
-          {sent.token}
-        </code>
-        <CopyButton
-          value={sent.token}
-          label="Copy token"
-          onCopied={() => pushToast('Token copied', 'success')}
-        />
+      {heading}
+      {inEmoji ? (
+        <EmojiToken token={sent.token} emoji={emoji} onEmoji={setEmoji} />
+      ) : (
+        <>
+          <QrDisplay value={sent.token} size={208} label="eCash token QR code" />
+          <div
+            className="flex items-center justify-between gap-2 rounded-[var(--radius-control)] border px-2.5 py-2"
+            style={{ backgroundColor: 'var(--surface-soft)', borderColor: 'var(--border-default)' }}
+          >
+            <code className="truncate font-mono text-[11px]" style={{ color: 'var(--text-strong)' }}>
+              {sent.token}
+            </code>
+            <CopyButton
+              value={sent.token}
+              label="Copy token"
+              onCopied={() => pushToast('Token copied', 'success')}
+            />
+          </div>
+        </>
+      )}
+      <div className="flex items-center justify-between gap-3">
+        <span className="text-xs font-medium" style={{ color: 'var(--text-strong)' }}>
+          Hide in an emoji
+        </span>
+        <Switch checked={inEmoji} onChange={setInEmoji} ariaLabel="Hide in an emoji" />
       </div>
       <p className="text-[11px] leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
-        This token is the money. Whoever claims it first gets it, so give it to one person only.
-        Until then you can take it back.
+        {inEmoji
+          ? 'Paste the emoji into a post or message. It looks like any other, but whoever claims the eCash inside first keeps it. Until then you can take it back.'
+          : 'This token is the money. Whoever claims it first gets it, so give it to one person only. Until then you can take it back.'}
       </p>
-      {error ? <ErrorText>{error}</ErrorText> : null}
+      {error ? <ErrorText>{error.text}</ErrorText> : null}
       {confirming ? (
         <div className="space-y-2">
           <p className="text-[11px] leading-relaxed" style={{ color: 'var(--warning-text)' }}>
@@ -309,6 +371,7 @@ function ReceiveForm({
 }) {
   const { pushToast } = useToast();
   const [seen, setSeen] = useState<TokenInspection | null>(null);
+  const [claimed, setClaimed] = useState(false);
   const [checking, setChecking] = useState(false);
   const [claiming, setClaiming] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -330,11 +393,12 @@ function ReceiveForm({
 
   useEffect(() => {
     setSeen(null);
+    setClaimed(false);
     setError(null);
     setChecking(false);
     if (!token.trim()) return;
-    if (!looksLikeScashToken(token)) {
-      setError('That isn’t an eCash token. Tokens start with scashA.');
+    if (findScashTokens(token).length === 0) {
+      setError('There’s no eCash token in that.');
       return;
     }
     let stale = false;
@@ -343,7 +407,16 @@ function ReceiveForm({
       .inspectEcashToken({ token, walletId })
       .then(
         (res) => {
-          if (!stale) setSeen(res);
+          if (stale) return;
+          setSeen(res);
+          if (!res.joined) return;
+          // Only saves a wasted try, so claiming doesn't wait for it.
+          walletClient
+            .isEcashTokenClaimed({ token: res.token, walletId })
+            .then((answer) => {
+              if (!stale && answer.claimed) setClaimed(true);
+            })
+            .catch(() => undefined);
         },
         (err: unknown) => {
           if (!stale) setError(messageOf(err, 'Mill can’t read this token'));
@@ -358,10 +431,11 @@ function ReceiveForm({
   }, [token, walletId]);
 
   async function claim() {
+    if (!seen) return;
     setClaiming(true);
     setError(null);
     try {
-      const res = await walletClient.receiveEcash({ token: normalizeTokenInput(token), walletId });
+      const res = await walletClient.receiveEcash({ token: seen.token, walletId });
       pushToast(
         res.queued || !res.receivedGrains
           ? 'The federation didn’t answer. Mill saved the token and will keep trying.'
@@ -382,7 +456,7 @@ function ReceiveForm({
           id="ecash-receive-token"
           rows={4}
           value={token}
-          placeholder="scashA…"
+          placeholder="scashA… or an emoji with eCash in it"
           spellCheck={false}
           autoComplete="off"
           disabled={claiming}
@@ -419,7 +493,11 @@ function ReceiveForm({
           This token is locked to one person’s key. It only works if that key is this wallet’s.
         </p>
       ) : null}
-      {error ? <ErrorText>{error}</ErrorText> : null}
+      {error ? (
+        <ErrorText>{error}</ErrorText>
+      ) : claimed && !claiming ? (
+        <ErrorText>This token was already claimed.</ErrorText>
+      ) : null}
       {seen && !seen.joined ? (
         <>
           <p className="text-[11px] leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
@@ -434,11 +512,11 @@ function ReceiveForm({
           </Button>
         </>
       ) : (
-        <Button fullWidth loading={claiming} disabled={!seen} onClick={() => void claim()}>
+        <Button fullWidth loading={claiming} disabled={!seen || claimed} onClick={() => void claim()}>
           {claiming ? 'Claiming…' : 'Claim'}
         </Button>
       )}
-      {seen?.joined && !claiming ? (
+      {seen?.joined && !claiming && !claimed ? (
         <p className="text-[11px] leading-relaxed" style={{ color: 'var(--text-subtle)' }}>
           Claiming takes a small federation fee. The money isn’t yours until you claim it.
         </p>
@@ -501,8 +579,16 @@ function ListRow({
   );
 }
 
-const when = (ms: number) =>
-  new Date(ms).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
+/** Short enough to share a line with a token's status at 320px. */
+function when(ms: number): string {
+  const date = new Date(ms);
+  const thisYear = date.getFullYear() === new Date().getFullYear();
+  return date.toLocaleDateString([], {
+    month: 'short',
+    day: 'numeric',
+    year: thisYear ? undefined : '2-digit',
+  });
+}
 
 export type EcashDialog = 'send' | 'receive' | null;
 
@@ -559,6 +645,31 @@ export function EcashTransfers({
     setSentShown(entry);
     setSent(entry);
   };
+  const shownNow = cash.outbox.find((o) => o.id === sentShown?.id) ?? sentShown;
+
+  // Learn of claims while this is on screen. A change arrives as a new status.
+  const awaitingClaim = cash.outbox.some((o) => o.state === 'outstanding');
+  useEffect(() => {
+    if (!awaitingClaim) return;
+    let checking = false;
+    const check = () => {
+      if (checking || document.visibilityState === 'hidden') return;
+      checking = true;
+      walletClient
+        .checkSentEcash(walletId)
+        .catch(() => undefined)
+        .finally(() => {
+          checking = false;
+        });
+    };
+    check();
+    const timer = window.setInterval(check, CHECK_SENT_MS);
+    document.addEventListener('visibilitychange', check);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', check);
+    };
+  }, [awaitingClaim, walletId]);
 
   return (
     <>
@@ -592,7 +703,7 @@ export function EcashTransfers({
             <ListRow
               key={entry.id}
               title={entry.memo || 'eCash token'}
-              detail={when(entry.createdAt)}
+              detail={`${SENT_STATE_LABEL[entry.state]} · ${when(entry.createdAt)}`}
               amount={show(entry.amountGrains, unit)}
               hidden={hideBalances}
               onClick={() => openSent(entry)}
@@ -633,10 +744,10 @@ export function EcashTransfers({
       </Modal>
 
       <Modal open={sent !== null} title="eCash token" onClose={() => setSent(null)}>
-        {sentShown ? (
+        {shownNow ? (
           <SentTokenView
-            key={sentShown.id}
-            sent={sentShown}
+            key={shownNow.id}
+            sent={shownNow}
             walletId={walletId}
             unit={unit}
             onStatus={onStatus}

@@ -82,6 +82,8 @@ export async function startMockMint(
     dropSwaps: 0,
     /** Refuse this many swaps as invalid. */
     refuseSwaps: 0,
+    /** Guardians that say every note is spent. Needs a URL per guardian. */
+    lyingGuardians: [] as number[],
   };
   const mintQuotes = new Map<string, MintQuote>();
   const meltQuotes = new Map<string, MeltQuote>();
@@ -450,10 +452,12 @@ export async function startMockMint(
             tree_id: number;
             nullifiers: string[];
           };
+          const guardian = Number(/^\/g(\d)\//.exec(req.url ?? '')?.[1] ?? -1);
+          const lying = faults.lyingGuardians.includes(guardian);
           return sendJson(200, {
             tree_id,
             states: nullifiers.map((nf) =>
-              spentNullifiers.has(nf)
+              lying || spentNullifiers.has(nf)
                 ? 'SPENT'
                 : pendingNullifiers.has(nf)
                   ? 'PENDING'

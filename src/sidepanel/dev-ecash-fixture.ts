@@ -1,5 +1,6 @@
 import type { FederationPreview } from '../ecash/federation-preview';
 import { KNOWN_FEDERATIONS } from '../ecash/known-federations';
+import { findScashTokens } from '../ecash/token';
 import type { EcashStatus, EngineRequest, EngineResponseMap } from '../engine/protocol';
 
 type DevEcashRequest = Extract<
@@ -12,7 +13,9 @@ type DevEcashRequest = Extract<
       | 'ECASH_JOIN_FEDERATION'
       | 'ECASH_TIP_KEY'
       | 'ECASH_SEND'
+      | 'ECASH_CHECK_SENT'
       | 'ECASH_INSPECT_TOKEN'
+      | 'ECASH_TOKEN_CLAIMED'
       | 'ECASH_RECEIVE'
       | 'ECASH_OUTBOX_DISMISS';
   }
@@ -135,8 +138,15 @@ export function buildDevEcash(
       outbox = [...outbox, entry];
       return { entry, status: status() };
     }
+    case 'ECASH_CHECK_SENT':
+      return { claimed: 0 };
+    case 'ECASH_TOKEN_CLAIMED':
+      return {
+        claimed: outbox.some((o) => o.token === req.payload.token && o.state !== 'outstanding'),
+      };
     case 'ECASH_INSPECT_TOKEN':
       return {
+        token: findScashTokens(req.payload.token)[0]!,
         federationId: known.federationId,
         gatewayUrl: known.guardians[0]!.url,
         totalGrains: '5000',
@@ -148,7 +158,7 @@ export function buildDevEcash(
     case 'ECASH_RECEIVE': {
       const own = outbox.find((o) => o.token === req.payload.token);
       const received = BigInt(own?.amountGrains ?? 5_000) - 1n;
-      outbox = outbox.filter((o) => o !== own);
+      outbox = outbox.map((o) => (o === own ? { ...o, state: 'reclaimed' } : o));
       balance += received;
       return {
         receivedGrains: received.toString(),

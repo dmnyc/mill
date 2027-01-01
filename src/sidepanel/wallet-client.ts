@@ -64,6 +64,7 @@ const LONG_TIMEOUT_TYPES = new Set<EngineRequest['type']>([
 // Joining and refreshing make several rounds of guardian requests, and each round waits out an
 // unresponsive guardian (20 s) before carrying on with the rest.
 const VERY_LONG_TIMEOUT_TYPES = new Set<EngineRequest['type']>([
+  'ECASH_CHECK_SENT',
   'ECASH_JOIN_FEDERATION',
   'ECASH_REFRESH',
   'ECASH_SEND',
@@ -524,6 +525,14 @@ class ExtensionWalletClient {
 
   inspectEcashToken(payload: { token: string; walletId?: string }) {
     return this.request({ type: 'ECASH_INSPECT_TOKEN', payload });
+  }
+
+  checkSentEcash(walletId?: string) {
+    return this.request({ type: 'ECASH_CHECK_SENT', payload: { walletId } });
+  }
+
+  isEcashTokenClaimed(payload: { token: string; walletId?: string }) {
+    return this.request({ type: 'ECASH_TOKEN_CLAIMED', payload });
   }
 
   receiveEcash(payload: { token: string; walletId?: string }) {
@@ -1274,7 +1283,9 @@ const previewFallbackClient = (() => {
       case 'ECASH_JOIN_FEDERATION':
       case 'ECASH_TIP_KEY':
       case 'ECASH_SEND':
+      case 'ECASH_CHECK_SENT':
       case 'ECASH_INSPECT_TOKEN':
+      case 'ECASH_TOKEN_CLAIMED':
       case 'ECASH_RECEIVE':
       case 'ECASH_OUTBOX_DISMISS':
         if (!import.meta.env.DEV) throw new Error('eCash needs the installed extension');

@@ -581,7 +581,11 @@ export type EngineRequest =
       payload: { federationId: string; amountGrains: string; memo?: string; walletId?: string };
     }
   | { type: 'ECASH_OUTBOX_DISMISS'; payload: { id: string; walletId?: string } }
+  /** Ask the guardians which sent tokens have been claimed. Doesn't count as activity for auto-lock. */
+  | { type: 'ECASH_CHECK_SENT'; payload?: { walletId?: string } }
+  /** `token` may be any text with a token in it, or an emoji hiding one. */
   | { type: 'ECASH_INSPECT_TOKEN'; payload: { token: string; walletId?: string } }
+  | { type: 'ECASH_TOKEN_CLAIMED'; payload: { token: string; walletId?: string } }
   | { type: 'ECASH_RECEIVE'; payload: { token: string; walletId?: string } }
   | {
       type: 'ECASH_MELT_QUOTE';
@@ -602,6 +606,8 @@ export type EngineRequest =
   | { type: 'ECASH_WATCH_TICK' };
 
 export interface EcashTokenInspection {
+  /** The token found in the text. */
+  token: string;
   federationId: string;
   gatewayUrl: string;
   totalGrains: string;
@@ -775,7 +781,10 @@ export interface EngineResponseMap {
   ECASH_MINT_CLAIM: EcashStatus;
   ECASH_SEND: { entry: EcashOutboxEntry; status: EcashStatus };
   ECASH_OUTBOX_DISMISS: EcashStatus;
+  ECASH_CHECK_SENT: { claimed: number };
   ECASH_INSPECT_TOKEN: EcashTokenInspection;
+  /** Null when its federation isn't joined or can't say. */
+  ECASH_TOKEN_CLAIMED: { claimed: boolean | null };
   ECASH_RECEIVE: {
     receivedGrains: string | null;
     feeGrains: string | null;

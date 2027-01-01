@@ -3,7 +3,7 @@ import { storageSessionSet, type ScannerPurpose } from '../lib/ext';
 import { decodeScannedSeedPhrase } from '../lib/seed-qr';
 import { extractNostrSecretFromText } from '../lib/nostr-secret-import';
 import { parkScannedSecret } from '../lib/scanned-secret';
-import { looksLikeScashToken, normalizeTokenInput } from '../ecash/token';
+import { findScashTokens } from '../ecash/token';
 import { createDetector } from './detect';
 
 export const STORAGE_KEY_SCANNED_QR = 'mill:scanned_qr';
@@ -124,8 +124,8 @@ function judge(values: string[]): Verdict | null {
   }
 
   if (purpose === 'ecash-token') {
-    const token = values.find(looksLikeScashToken);
-    if (token) return { kind: 'accept', payload: normalizeTokenInput(token) };
+    const text = values.find((v) => findScashTokens(v).length > 0);
+    if (text) return { kind: 'accept', payload: text };
     return { kind: 'hint', message: 'That QR code is not an eCash token.' };
   }
 

@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { MillEngine } from '../engine/engine-core';
 import { MemoryStorageArea } from '../lib/ext';
+import { hideTokenInEmoji } from './emoji-token';
 import { createInProcessEcashHostConnector } from './in-process-host';
 import { startMockMint } from './test-support/mock-mint';
 
@@ -86,12 +87,66 @@ describe('eCash send and claim (real STARK proofs, mock mint)', () => {
     });
     expect(seen).toMatchObject({ totalGrains: '25000', memo: '🌾'.repeat(64), joined: true });
 
-    // Someone else claims it. Trying to take it back explains that and clears it.
+    // Someone else claims it. Trying to take it back explains that and marks it claimed.
     const recipient = await openApp();
     await recipient.handle({ type: 'ECASH_JOIN_FEDERATION', payload: { url: mint.baseUrl } });
     await receive(recipient, sent.entry.token);
     await expect(receive(engine, sent.entry.token)).rejects.toThrow(/already claimed/);
-    expect((await engine.handle({ type: 'ECASH_STATUS' })).outbox).toEqual([]);
+    expect((await engine.handle({ type: 'ECASH_STATUS' })).outbox).toMatchObject([
+      { id: sent.entry.id, state: 'claimed' },
+    ]);
+  }, 120_000);
+
+  it('learns that a token hidden in an emoji was claimed, without trusting one guardian', async () => {
+    const mint = await startMint({ unreachableGuardians: 0 });
+    const engine = await joinWith(mint, '100000');
+    const claimedCount = async () =>
+      (await engine.handle({ type: 'ECASH_CHECK_SENT' })).claimed;
+    const first = (await send(engine, mint, '25000')).entry;
+    const second = (await send(engine, mint, '10000')).entry;
+
+    mint.faults.lyingGuardians = [0, 1];
+    expect(await claimedCount()).toBe(0);
+    mint.faults.lyingGuardians = [];
+
+    const recipient = await openApp();
+    const post = `gm ${hideTokenInEmoji(first.token, '❤️')} friends`;
+    // Nobody is asked about a token from a federation that isn't joined.
+    const isClaimed = async () =>
+      (await recipient.handle({ type: 'ECASH_TOKEN_CLAIMED', payload: { token: first.token } }))
+        .claimed;
+    expect(await isClaimed()).toBeNull();
+    await recipient.handle({ type: 'ECASH_JOIN_FEDERATION', payload: { url: mint.baseUrl } });
+    const seen = await recipient.handle({ type: 'ECASH_INSPECT_TOKEN', payload: { token: post } });
+    expect(seen).toMatchObject({ token: first.token, totalGrains: '25000', joined: true });
+    expect(await isClaimed()).toBe(false);
+    expect((await receive(recipient, post)).queued).toBe(false);
+    expect(await isClaimed()).toBe(true);
+
+    expect(await claimedCount()).toBe(1);
+    await receive(engine, second.token);
+    expect(await claimedCount()).toBe(0);
+    expect((await engine.handle({ type: 'ECASH_STATUS' })).outbox).toMatchObject([
+      { id: first.id, state: 'claimed' },
+      { id: second.id, state: 'reclaimed' },
+    ]);
+  }, 120_000);
+
+  it('doesn’t blame someone else when the reply to a take-back is lost', async () => {
+    const mint = await startMint({ unreachableGuardians: 0 });
+    const engine = await joinWith(mint, '100000');
+    const { entry } = await send(engine, mint, '25000');
+    mint.faults.dropSwapReplies = 99;
+    expect((await receive(engine, entry.token)).queued).toBe(true);
+    // The claim that spent it may be this wallet's own, which is still being retried.
+    expect(await engine.handle({ type: 'ECASH_CHECK_SENT' })).toEqual({ claimed: 0 });
+
+    mint.faults.dropSwapReplies = 0;
+    await engine.handle({ type: 'ECASH_WATCH_TICK' });
+    const after = await engine.handle({ type: 'ECASH_STATUS' });
+    expect(after.inbox).toEqual([]);
+    expect(after.outbox).toMatchObject([{ id: entry.id, state: 'spent' }]);
+    expect(BigInt(after.totalUnspentGrains)).toBeGreaterThan(99_000n);
   }, 120_000);
 
   it('gives up an unsettled send only after another app spends its notes', async () => {

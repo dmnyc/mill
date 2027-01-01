@@ -14,6 +14,8 @@ First slice of Mill's SIP-0002 eCash support, per [docs/mill-ecash-gap-analysis.
 - **`src/ecash/service.ts`** and the `ECASH_*` engine requests: join, refresh, deposit, send, receive, withdraw and restore, with state encrypted under the vault key.
 - **eCash card and screen** (`src/sidepanel/components/EcashCard.tsx`, `src/sidepanel/screens/EcashScreen.tsx`): the selected wallet's balance on the Wallet screen, which opens a screen to review and join a federation.
 - **Send and Receive** (`src/sidepanel/components/EcashTransfer.tsx`): create a token, claim one by pasting or scanning it, and a list of sent tokens that can be shown again or taken back.
+- **Emoji tokens** (`src/ecash/emoji-token.ts`): a token can be hidden in an emoji as invisible variation selectors, one per byte. Receive accepts that emoji, a bare token, or any text with either in it.
+- **Claimed status** (`src/ecash/claimed-tokens.ts`): see below.
 
 ## Refresh
 
@@ -37,6 +39,15 @@ A token's secret isn't derived from the recovery phrase, so if it's lost, the mo
 6. The SDK keeps the finished token until Mill has stored it in its own encrypted outbox.
 
 Drop the patch once upstream has an equivalent fix.
+
+## Knowing when a token was claimed
+
+While the eCash screen is open, Mill asks the guardians every 30 seconds whether sent tokens have been spent. Receive asks the same about a pasted token.
+
+- A token only counts as claimed when the federation's threshold of guardians say so. One guardian could be wrong, and a claimed token is one the user may remove.
+- Made-up notes are mixed into each request, as the SDK does, so a guardian can't tell how many are real.
+- Only joined federations are asked. A token's own address could be anything.
+- If the reply to a take-back is lost, Mill can't tell who claimed the token, and says so.
 
 ## Not exposed in the UI yet
 
