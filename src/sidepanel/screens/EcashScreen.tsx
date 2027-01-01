@@ -458,9 +458,10 @@ function FederationSection({
 
 export interface EcashScreenProps {
   status: EngineStatusSnapshot;
+  onUnit: (unit: DisplayUnit) => void;
 }
 
-export function EcashScreen({ status }: EcashScreenProps) {
+export function EcashScreen({ status, onUnit }: EcashScreenProps) {
   const { metadata, activeWallet } = status;
   const walletId = activeWallet?.id ?? null;
   const { cash, error, setError, load, refresh, accept, refreshing } = useEcashStatus(walletId);
@@ -507,6 +508,7 @@ export function EcashScreen({ status }: EcashScreenProps) {
       cash={cash}
       walletId={walletId}
       unit={metadata.unit}
+      onUnit={onUnit}
       hideBalances={metadata.hideBalances}
       dialog={dialog}
       onDialog={setDialog}

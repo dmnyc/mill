@@ -41,7 +41,7 @@ import { WALLET_NAME_MAX_LENGTH } from '../../engine/protocol';
 import {
   formatCompactScruple,
   formatScruple,
-  GRAINS_PER_XSL,
+  convertAmountText,
   parseScrupleToGrains,
   XSL_GLYPH,
   XSL_TICKER,
@@ -66,6 +66,7 @@ import { QrDisplay } from '../components/QrDisplay';
 import { RecoveryWords } from '../components/RecoveryWords';
 import { SeedPhraseQrImport } from '../components/SeedPhraseQrImport';
 import { useToast } from '../components/Toast';
+import { UnitSwitch } from '../components/UnitSwitch';
 import {
   Button,
   CopyButton,
@@ -646,24 +647,7 @@ export function WalletTab({
 
   function handleSwitchSendUnit(targetUnit: DisplayUnit) {
     if (targetUnit === unit) return;
-    const trimmed = sendAmount.trim();
-    if (trimmed) {
-      try {
-        const grains = parseScrupleToGrains(trimmed, unit);
-        if (grains >= 0n) {
-          if (targetUnit === 'grains') {
-            setSendAmount(grains.toString());
-          } else {
-            const whole = grains / GRAINS_PER_XSL;
-            const rem = grains % GRAINS_PER_XSL;
-            const frac = rem.toString().padStart(8, '0').replace(/0+$/, '');
-            setSendAmount(frac.length > 0 ? `${whole}.${frac}` : whole.toString());
-          }
-        }
-      } catch {
-        // Keep partially entered text if it is not yet a valid number.
-      }
-    }
+    setSendAmount(convertAmountText(sendAmount, unit, targetUnit));
     setSendError(null);
     onToggleUnit(targetUnit);
   }
@@ -1835,39 +1819,7 @@ export function WalletTab({
               label="Amount"
               htmlFor="mill-send-preview"
               trailing={
-                <div
-                  className="inline-flex shrink-0 rounded-[var(--radius-chip)] border p-0.5"
-                  style={{
-                    backgroundColor: 'var(--surface-soft)',
-                    borderColor: 'var(--border-default)',
-                  }}
-                  role="group"
-                  aria-label="Send amount unit"
-                >
-                  {(
-                    [
-                      { id: 'xsl' as DisplayUnit, label: `${XSL_GLYPH} XSL` },
-                      { id: 'grains' as DisplayUnit, label: 'grains' },
-                    ] as const
-                  ).map(({ id, label }) => {
-                    const active = unit === id;
-                    return (
-                      <button
-                        key={id}
-                        type="button"
-                        disabled={sendingTx}
-                        onClick={() => handleSwitchSendUnit(id)}
-                        className="mill-tactile rounded-[4px] px-2 py-0.5 font-mono text-[10px] font-semibold leading-tight cursor-pointer transition-colors"
-                        style={{
-                          backgroundColor: active ? 'var(--accent-soft)' : 'transparent',
-                          color: active ? 'var(--accent-strong)' : 'var(--text-subtle)',
-                        }}
-                      >
-                        {label}
-                      </button>
-                    );
-                  })}
-                </div>
+                <UnitSwitch unit={unit} onChange={handleSwitchSendUnit} disabled={sendingTx} />
               }
               hint={
                 parsedSendPreview.grains !== null && !parsedSendPreview.error

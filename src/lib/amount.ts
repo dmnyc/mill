@@ -218,3 +218,15 @@ export function parseScrupleToGrains(input: string, unit: DisplayUnit = 'xsl'): 
   const total = BigInt(wholePart) * GRAINS_PER_XSL + BigInt(paddedFrac || '0');
   return signStr === '-' ? -total : total;
 }
+
+/** The same amount typed in another unit. Text that isn't a valid amount yet is left as it is. */
+export function convertAmountText(text: string, from: DisplayUnit, to: DisplayUnit): string {
+  if (from === to) return text;
+  try {
+    const grains = parseScrupleToGrains(text, from);
+    if (grains < 0n) return text;
+    return formatScruple(grains, { unit: to, showSymbol: false, minDecimals: 0 }).replace(/,/g, '');
+  } catch {
+    return text;
+  }
+}

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  convertAmountText,
   formatCompactScruple,
   formatScruple,
   GRAINS_PER_XSL,
@@ -123,4 +124,12 @@ describe('Scruple exact BigInt formatting & parsing (1 ℈ = 100,000,000 grains)
     expect(() => parseScrupleToGrains('1.5', 'grains')).toThrow(RangeError);
   });
 
+  it('converts a typed amount to the other unit without changing its value', () => {
+    expect(convertAmountText('1,234.5', 'xsl', 'grains')).toBe('123450000000');
+    expect(convertAmountText('100,000,000', 'grains', 'xsl')).toBe('1');
+    expect(convertAmountText('1', 'grains', 'xsl')).toBe('0.00000001');
+    for (const text of ['', '.', 'abc', '-1']) {
+      expect(convertAmountText(text, 'xsl', 'grains')).toBe(text);
+    }
+  });
 });

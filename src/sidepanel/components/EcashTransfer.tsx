@@ -3,7 +3,12 @@ import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { DEFAULT_TOKEN_EMOJI } from '../../ecash/emoji-token';
 import { findScashTokens } from '../../ecash/token';
 import type { EcashFederationView, EcashStatus, EngineResponseMap } from '../../engine/protocol';
-import { formatScruple, parseScrupleToGrains, type DisplayUnit } from '../../lib/amount';
+import {
+  convertAmountText,
+  formatScruple,
+  parseScrupleToGrains,
+  type DisplayUnit,
+} from '../../lib/amount';
 import { openScannerTab } from '../../lib/ext';
 import { claimScannedSecret } from '../../lib/scanned-secret';
 import { walletClient } from '../wallet-client';
@@ -11,6 +16,7 @@ import { EmojiToken } from './EmojiToken';
 import { HiddenValue } from './HiddenValue';
 import { QrDisplay } from './QrDisplay';
 import { useToast } from './Toast';
+import { UnitSwitch } from './UnitSwitch';
 import { Button, CopyButton, ErrorText, Field, Input, LoadingPill, Modal, Select, Switch, Textarea } from './ui';
 
 type SentToken = EcashStatus['outbox'][number];
@@ -207,13 +213,16 @@ function SentTokenView({
 function SendForm({
   federations,
   walletId,
-  unit,
+  unit: shownUnit,
+  onUnit,
   hideBalances,
   onSent,
 }: {
   federations: EcashFederationView[];
   walletId: string;
   unit: DisplayUnit;
+  /** Saves the unit as the one Mill shows everywhere. */
+  onUnit: (unit: DisplayUnit) => void;
   hideBalances: boolean;
   onSent: (entry: SentToken, status: EcashStatus) => void;
 }) {
@@ -223,6 +232,8 @@ function SendForm({
         BigInt(f.unspentGrains) > BigInt(best.unspentGrains) ? f : best,
       ).federationId,
   );
+  // Kept here too, so the amount and its unit always change together.
+  const [unit, setUnit] = useState(shownUnit);
   const [amount, setAmount] = useState('');
   const [memo, setMemo] = useState('');
   const [sending, setSending] = useState(false);
@@ -288,26 +299,39 @@ function SendForm({
         </Field>
       ) : null}
       <Field
-        label={unit === 'xsl' ? 'Amount (XSL)' : 'Amount (grains)'}
+        label="Amount"
         htmlFor="ecash-send-amount"
-        hint={
-          parsed.grains !== null
-            ? `= ${show(parsed.grains, otherUnit)} · fee ${show(fee, 'grains')}`
-            : `Fee ${show(fee, 'grains')}`
-        }
         trailing={
-          <button
-            type="button"
-            disabled={sending || spendable === 0n}
-            onClick={() => setAmount(formatScruple(spendable, { unit, showSymbol: false }))}
-            className="mill-tactile inline-flex items-baseline gap-1.5 text-[11px] font-medium cursor-pointer hover:underline"
-            style={{ color: 'var(--accent-strong)' }}
-          >
-            Send all
-            <HiddenValue hidden={hideBalances} size="sm" grains={3}>
-              <span className="font-mono">{show(spendable, unit)}</span>
-            </HiddenValue>
-          </button>
+          <UnitSwitch
+            unit={unit}
+            disabled={sending}
+            onChange={(next) => {
+              setAmount(convertAmountText(amount, unit, next));
+              setUnit(next);
+              onUnit(next);
+            }}
+          />
+        }
+        hint={
+          <span className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+            <span>
+              {parsed.grains !== null
+                ? `= ${show(parsed.grains, otherUnit)} · fee ${show(fee, 'grains')}`
+                : `Fee ${show(fee, 'grains')}`}
+            </span>
+            <button
+              type="button"
+              disabled={sending || spendable === 0n}
+              onClick={() => setAmount(formatScruple(spendable, { unit, showSymbol: false }))}
+              className="mill-tactile inline-flex items-baseline gap-1.5 font-medium cursor-pointer hover:underline"
+              style={{ color: 'var(--accent-strong)' }}
+            >
+              Send all
+              <HiddenValue hidden={hideBalances} size="sm" grains={3}>
+                <span className="font-mono">{show(spendable, unit)}</span>
+              </HiddenValue>
+            </button>
+          </span>
         }
       >
         <Input
@@ -618,6 +642,7 @@ export function EcashTransfers({
   cash,
   walletId,
   unit,
+  onUnit,
   hideBalances,
   dialog,
   onDialog,
@@ -629,6 +654,7 @@ export function EcashTransfers({
   cash: EcashStatus;
   walletId: string;
   unit: DisplayUnit;
+  onUnit: (unit: DisplayUnit) => void;
   hideBalances: boolean;
   dialog: EcashDialog;
   onDialog: (dialog: EcashDialog) => void;
@@ -718,6 +744,7 @@ export function EcashTransfers({
             federations={cash.federations}
             walletId={walletId}
             unit={unit}
+            onUnit={onUnit}
             hideBalances={hideBalances}
             onSent={(entry, status) => {
               onStatus(status);
